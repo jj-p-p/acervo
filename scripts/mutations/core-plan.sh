@@ -8,10 +8,10 @@ S=crates/acervo-core/src/scan.rs
 PL=crates/acervo-core/src/pipeline.rs
 
 # --- escaneo
+# Quitar el `is_symlink` es equivalente en Windows (symlink_metadata de una unión no es
+# carpeta ni archivo); lo que de verdad seguiría uniones es leer los metadatos siguiéndolas.
 run_mutation "scan sigue enlaces y uniones" $S \
-  'if meta.file_type().is_symlink() {
-                continue;
-            }' '' "$CORE"
+  'let meta = match std::fs::symlink_metadata(&path) {' 'let meta = match std::fs::metadata(&path) {' "$CORE"
 run_mutation "scan no omite ocultos" $S \
   'if attrs & (ATTR_HIDDEN | ATTR_SYSTEM) != 0 {' 'if attrs & ATTR_SYSTEM != 0 {' "$CORE"
 run_mutation "scan no excluye la biblioteca" $S \

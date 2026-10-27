@@ -91,8 +91,8 @@ implementaciones falsas en las pruebas. `acervo-win` implementa esos traits con 
      renombrar sin reemplazo al destino final.
    - Mover en el mismo volumen: renombrar sin reemplazo (el contenido no cambia) y comprobar
      tamaño y hash del destino.
-   - Mover entre volúmenes: copia verificada como arriba y recién entonces se elimina el
-     origen.
+   - Mover con el origen en otro disco: se copia con verificación y el original **no se
+     toca**. Acervo nunca elimina un original.
    - Lo que no entra (duplicados, JPG gemelos, parecidas descartadas) en modo mover va a
      `.acervo/cuarentena/<lote>/` reproduciendo la ruta original; en modo copiar no se toca.
 7. **Registro**: cada medio importado queda en `items`; lo excluido queda en `excluded` con el

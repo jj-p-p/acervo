@@ -12,9 +12,15 @@ Estado: aceptada. Fecha: 2026-10-27.
   con `MoveFileExW` sin `MOVEFILE_REPLACE_EXISTING`. `std::fs::rename` no se usa porque en
   Windows reemplaza el destino.
 - **Copia verificada.** Se copia a `destino.acervo-parcial`, se relee y se compara el BLAKE3
-  con el del origen; solo si coincide se renombra al nombre final. Mover entre volúmenes es
-  una copia verificada seguida de eliminar el origen (único caso en que se elimina un
-  original, y solo después de verificar la copia).
+  con el del origen; solo si coincide se renombra al nombre final.
+- **Ningún original se elimina, nunca** (pedido explícito del usuario, 2026-10-27). Mover
+  solo existe como renombre dentro del mismo volumen. Si el origen está en otro disco que la
+  biblioteca, en modo mover ese archivo se copia con verificación y el original queda donde
+  estaba; el informe lo indica. Lo excluido en otro volumen tampoco se mueve a cuarentena.
+- **Eliminar** solo se permite sobre archivos que Acervo creó: sus `.acervo-parcial` y, al
+  deshacer, sus copias dentro de la biblioteca cuyo hash coincide con el del diario. Una
+  salvaguarda rechaza cualquier ruta fuera de la raíz de la biblioteca o que no figure en el
+  diario como destino de una copia del propio lote. Sin papelera, sin borrado recursivo.
 - **Diario.** Cada operación se escribe en la tabla `ops` como `pendiente` antes de tocar el
   disco y como `hecha` después, en SQLite modo WAL con `synchronous=FULL`.
 - **Recuperación.** Al abrir, cada `pendiente` se reconcilia mirando el disco: si el destino

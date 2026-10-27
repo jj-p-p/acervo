@@ -107,3 +107,39 @@ run_mutation "cámara repite la marca" src/lib/format.ts \
   'if (!mk || md.toLowerCase().includes(mk.toLowerCase())) return md;' 'if (!mk) return md;' "$TS"
 run_mutation "instante sin pasar a hora local" src/lib/format.ts \
   'const d = new Date(utc - offsetMinutes * 60_000);' 'const d = new Date(utc);' "$TS"
+
+# --- eta.ts (porcentaje global y tiempo restante)
+run_mutation "eta: ignora los bytes y mide por cantidad" src/lib/eta.ts \
+  'if (p.bytesTotal > 0) return clamp01(p.bytesDone / p.bytesTotal);' '' "$TS"
+run_mutation "eta: no suma el peso de las etapas previas" src/lib/eta.ts \
+  'const before = stages.slice(0, idx).reduce((a, s) => a + s.weight, 0);' 'const before = 0;' "$TS"
+run_mutation "eta: el avance puede retroceder" src/lib/eta.ts \
+  's.progress = Math.max(s.progress, Math.min(overallFraction(p), MAX_UNFINISHED));' 's.progress = Math.min(overallFraction(p), MAX_UNFINISHED);' "$TS"
+run_mutation "eta: muestra 100 antes de terminar" src/lib/eta.ts \
+  'const percent = s.finished ? 100 : Math.min(99, Math.floor(s.progress * 100));' 'const percent = s.finished ? 100 : Math.round(overallFractionSafe(s) * 100);
+  function overallFractionSafe(x: EtaState) { return x.progress >= MAX_UNFINISHED ? 1 : x.progress; }' "$TS"
+run_mutation "eta: la pausa cuenta como trabajo" src/lib/eta.ts \
+  'if (gap > PAUSE_GAP_MS) {' 'if (false) {' "$TS"
+run_mutation "eta: muestrea la velocidad en cada evento" src/lib/eta.ts \
+  'if (s.sampleAt !== null && now - s.sampleAt >= RATE_INTERVAL_MS) {' 'if (s.sampleAt !== null && now > s.sampleAt) {' "$TS"
+run_mutation "eta: estima sin tiempo mínimo" src/lib/eta.ts \
+  'if (s.workedMs < MIN_ELAPSED_MS || s.samples < MIN_SAMPLES) return null;' 'if (s.samples < MIN_SAMPLES) return null;' "$TS"
+run_mutation "eta: estima sin muestras suficientes" src/lib/eta.ts \
+  'if (s.workedMs < MIN_ELAPSED_MS || s.samples < MIN_SAMPLES) return null;' 'if (s.workedMs < MIN_ELAPSED_MS) return null;' "$TS"
+run_mutation "eta: media móvil sin peso temporal" src/lib/eta.ts \
+  'const alpha = 1 - Math.exp(-dtMs / TAU_MS);' 'const alpha = 0.5;' "$TS"
+run_mutation "eta: el texto salta con cualquier variación" src/lib/eta.ts \
+  'Math.abs(rounded - prev) / prev > SHOW_TOLERANCE' 'rounded !== prev' "$TS"
+run_mutation "eta: un trabajo nuevo no reinicia" src/lib/eta.ts \
+  'if (s.job !== p.job) Object.assign(s, newEta(), { job: p.job });' 'if (s.job === null) s.job = p.job;' "$TS"
+run_mutation "eta: tramo de 15 min mal redondeado" src/lib/eta.ts \
+  'if (min < 600) return Math.round(min / 15) * 15 * 60;' 'if (min < 600) return Math.round(min) * 60;' "$TS"
+run_mutation "eta: un minuto en plural" src/lib/eta.ts \
+  'if (h === 0) return m === 1 ? "un minuto" : `unos ${m} min`;' 'if (h === 0) return `unos ${m} min`;' "$TS"
+run_mutation "eta: recorte de ruta pierde el nombre del archivo" src/lib/eta.ts \
+  'const tail = Math.ceil(keep * 0.6);' 'const tail = 3;' "$TS"
+run_mutation "eta: caras con total sin pendientes" src/lib/eta.ts \
+  'total: s.done + s.pending,' 'total: s.pending,' "$TS"
+run_mutation "eta: velocidad de etapa no se reinicia al cambiar" src/lib/eta.ts \
+  '    s.speedAt = null;
+    s.filesPerSec = null;' '    s.speedAt = s.speedAt;' "$TS"

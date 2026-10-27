@@ -414,6 +414,9 @@ export interface JobProgress {
   done: number;
   total: number;
   detail: string | null;
+  /** Bytes procesados y total de la etapa; 0 si la etapa no mide bytes. */
+  bytesDone: number;
+  bytesTotal: number;
 }
 
 // ---------------------------------------------------------------- liberar espacio (ADR-0014)

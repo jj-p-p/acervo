@@ -4,7 +4,7 @@ Ver `docs/decisiones/ADR-0012-instaladores-e-identidad.md`.
 
 | Archivo | Qué es |
 |---|---|
-| `acervo-icon.svg` | Fuente del ícono: una foto tipo Polaroid (montaña y sol) sobre otra, en azul pizarra con acento ámbar `#f2a93b`. Formas gruesas para que se lea en 16 px. |
+| `acervo-icon.svg` | Fuente del ícono: la caja isométrica con zigzag del logo de la interfaz (`Icon name="logo"`), en el naranja del tema oscuro `#e8954a` sobre `#141412`. Trazo algo más grueso que en la interfaz para que se lea en 16 px. Elegido por el usuario el 2026-10-27. |
 | `acervo-icon-1024.png` | El SVG rasterizado a 1024x1024 con fondo transparente. Es la entrada de `tauri icon` y del arte de los instaladores. |
 | `build-installer-art.ps1` | Genera `installer/*.bmp` con System.Drawing (incluido en Windows PowerShell 5.1). |
 | `installer/` | Cabecera y barra lateral de NSIS; banner y fondo del diálogo de WiX (MSI). |

@@ -1,21 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Acervo: una foto tipo Polaroid sobre otra, con montaña y sol. Formas gruesas para que
-       se lea en 16 px. Fondo azul pizarra, acento ámbar. -->
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#26374a"/>
-      <stop offset="1" stop-color="#111a24"/>
-    </linearGradient>
-    <clipPath id="pic">
-      <rect x="282" y="362" width="460" height="300" rx="28"/>
-    </clipPath>
-  </defs>
-  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
-  <rect x="232" y="252" width="560" height="470" rx="56" fill="#4b6884" transform="rotate(-9 512 487)"/>
-  <rect x="232" y="312" width="560" height="470" rx="56" fill="#f1f4f7"/>
-  <g clip-path="url(#pic)">
-    <rect x="282" y="362" width="460" height="300" fill="#2d4d69"/>
-    <circle cx="640" cy="440" r="46" fill="#f2a93b"/>
-    <path d="M262 680 L438 488 L548 606 L610 546 L762 680 Z" fill="#8cbcdc"/>
+  <!-- Acervo: la caja isométrica del logo de la interfaz (Icon "logo", viewBox 24), con el
+       zigzag de montaña adentro, en el naranja del tema oscuro sobre su fondo. El trazo es más
+       grueso que en la interfaz (2,1 frente a 1,75) para que se lea en 16 px. -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="#141412"/>
+  <g transform="translate(112 112) scale(33.3333)" fill="none" stroke="#e8954a"
+     stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/>
+    <path d="M4 7.5 12 12l8-4.5"/>
+    <path d="M12 12v9"/>
+    <path d="M8.5 14.5l2-2.5 2 2 1.5-1.5 2 2.5"/>
   </g>
 </svg>

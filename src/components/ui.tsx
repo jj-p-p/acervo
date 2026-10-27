@@ -1,10 +1,11 @@
 // Componentes pequeños reutilizables: diálogo, barra de progreso, estrellas, vacío.
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon.tsx";
 import type { JobProgress } from "../api/types.ts";
-import { progressRatio, stageLabel } from "../lib/importFlow.ts";
+import { stageLabel } from "../lib/importFlow.ts";
 import { formatCount } from "../lib/format.ts";
+import { etaView, formatRate, middleEllipsis, newEta, observe, type EtaView } from "../lib/eta.ts";
 
 interface DialogProps {
   title: string;
@@ -92,14 +93,43 @@ export function ProgressBar({ ratio, label }: { ratio: number | null; label?: st
   );
 }
 
-/** Avance de un trabajo con etapa, conteo y archivo actual. */
+/**
+ * Sigue un trabajo y devuelve su porcentaje y tiempo restante. Se refresca cada segundo para
+ * que el tiempo transcurrido avance aunque no lleguen eventos.
+ */
+export function useEta(progress: JobProgress | null): EtaView | null {
+  const state = useRef(newEta());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    // Sin progreso (trabajo nuevo o terminado) se empieza de cero.
+    if (progress) observe(state.current, progress, Date.now());
+    else state.current = newEta();
+  }, [progress]);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  return state.current.startedAt === null ? null : etaView(state.current, Math.max(now, state.current.lastEventAt ?? now));
+}
+
+/** Avance de un trabajo: porcentaje, tiempo restante, velocidad, etapa y archivo actual. */
 export function JobProgressView({ progress, fallback, mode }: { progress: JobProgress | null; fallback: string; mode?: "copy" | "move" | null }) {
-  const ratio = progressRatio(progress);
+  const eta = useEta(progress);
+  const label = progress ? stageLabel(progress.stage, mode ?? null) : fallback;
+  const speed = [
+    formatRate(eta?.filesPerSec ?? null, "archivos/s"),
+    formatRate(eta && eta.bytesPerSec !== null ? eta.bytesPerSec / 1e6 : null, "MB/s"),
+  ].filter(Boolean);
   return (
-    <div className="stack" aria-live="polite">
+    <div className="job-progress" aria-live="polite">
       <div className="row">
-        <Icon name="spinner" />
-        <strong>{progress ? stageLabel(progress.stage, mode ?? null) : fallback}</strong>
+        <span className="job-percent">{eta ? `${eta.percent} %` : "…"}</span>
+        <div className="stack" style={{ gap: 2, minWidth: 0 }}>
+          <strong className="row" style={{ gap: 6 }}>
+            <Icon name="spinner" size={14} /> {label}
+          </strong>
+          <span className="muted">{eta ? eta.remainingText : "Calculando…"}</span>
+        </div>
         <span className="spacer" />
         {progress && progress.total > 0 && (
           <span className="muted">
@@ -108,9 +138,14 @@ export function JobProgressView({ progress, fallback, mode }: { progress: JobPro
         )}
         {progress && progress.total === 0 && progress.done > 0 && <span className="muted">{formatCount(progress.done)}</span>}
       </div>
-      <ProgressBar ratio={ratio} label={progress ? stageLabel(progress.stage, mode ?? null) : fallback} />
-      <div className="mono faint ellipsis" title={progress?.detail ?? undefined}>
-        {progress?.detail ?? " "}
+      <ProgressBar ratio={eta ? eta.percent / 100 : null} label={label} />
+      <div className="row muted job-meta">
+        {speed.length > 0 && <span>{speed.join(" · ")}</span>}
+        <span className="spacer" />
+        {eta && <span>Transcurrido: {eta.elapsedText}</span>}
+      </div>
+      <div className="mono faint" title={progress?.detail ?? undefined}>
+        {progress?.detail ? middleEllipsis(progress.detail, 110) : " "}
       </div>
     </div>
   );

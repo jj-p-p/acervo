@@ -1,9 +1,9 @@
 // Ajuste de fecha: desfase de reloj (sumar o restar) o fecha fija, con vista previa.
 
-import { useState } from "react";
-import type { DateAdjustment, ItemSummary } from "../api/types.ts";
+import { useEffect, useState } from "react";
+import type { DateAdjustment, ItemSummary, JobProgress } from "../api/types.ts";
 import { useApp, useCall } from "../context.tsx";
-import { Dialog, Notice } from "../components/ui.tsx";
+import { Dialog, JobProgressView, Notice } from "../components/ui.tsx";
 import { applyAdjustment, fromDatetimeLocal, libraryStem, offsetSeconds, type Offset } from "../lib/datetime.ts";
 import { formatCapture, plural } from "../lib/format.ts";
 
@@ -23,6 +23,19 @@ export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
   const [offset, setOffset] = useState<Offset>({ negative: false, days: 0, hours: 0, minutes: 0, seconds: 0 });
   const [fixed, setFixed] = useState("");
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<JobProgress | null>(null);
+
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let alive = true;
+    void backend
+      .onProgress((p) => p.job === "adjust" && setProgress(p))
+      .then((u) => (alive ? (off = u) : u()));
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, [backend]);
 
   const adjustment: DateAdjustment | null =
     kind === "shift"
@@ -38,9 +51,11 @@ export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
 
   const apply = async () => {
     if (!adjustment) return;
+    setProgress(null);
     setBusy(true);
     const r = await call(() => backend.itemsAdjustDate(ids, adjustment));
     setBusy(false);
+    setProgress(null);
     if (!r) return;
     if (r.problems.length) {
       window.alert(
@@ -166,6 +181,7 @@ export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
             {ids.length > preview.length && <p className="faint">y {plural(ids.length - preview.length, "más", "más")}.</p>}
           </div>
         )}
+        {busy && <JobProgressView progress={progress} fallback="Ajustando fechas" />}
         <Notice>
           Se renombran los archivos de la biblioteca con sus compañeros y se anota la fecha en su .xmp. El original
           nunca se modifica y puedes deshacerlo desde el Historial.

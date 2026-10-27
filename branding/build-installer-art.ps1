@@ -19,11 +19,11 @@ $icon = Join-Path $PSScriptRoot "acervo-icon-1024.png"
 $out = Join-Path $PSScriptRoot "installer"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-$dark1 = [System.Drawing.ColorTranslator]::FromHtml("#26374a")
-$dark2 = [System.Drawing.ColorTranslator]::FromHtml("#111a24")
-$ink = [System.Drawing.ColorTranslator]::FromHtml("#f1f4f7")
-$muted = [System.Drawing.ColorTranslator]::FromHtml("#9fb2c4")
-$accent = [System.Drawing.ColorTranslator]::FromHtml("#f2a93b")
+$dark1 = [System.Drawing.ColorTranslator]::FromHtml("#22211e")
+$dark2 = [System.Drawing.ColorTranslator]::FromHtml("#141412")
+$ink = [System.Drawing.ColorTranslator]::FromHtml("#f3efe8")
+$muted = [System.Drawing.ColorTranslator]::FromHtml("#b4ab9c")
+$accent = [System.Drawing.ColorTranslator]::FromHtml("#e8954a")
 $logo = [System.Drawing.Image]::FromFile($icon)
 
 function New-Canvas([int]$w, [int]$h) {

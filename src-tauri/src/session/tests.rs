@@ -219,3 +219,38 @@ fn near_decisions_are_validated_per_group() {
     s.set_near_decision(7, &[]).unwrap();
     assert_eq!(s.plan.summary.near_discarded, 0);
 }
+
+#[test]
+fn companions_of_an_excluded_file_and_discarded_raws_appear_under_excluded() {
+    // El .xmp del JPG gemelo queda fuera con su propia razón; con "Solo el JPG", el RAW
+    // descartado también. Ambos deben verse en "excluded" y la partición seguir completa.
+    let d = dt(2019, 3, 12, 18, 42, 7);
+    let mut s = session(
+        vec![
+            shot(r"D:\Fotos\DSC0001.ARW", 1, d, 6000, 4000),
+            shot(r"D:\Fotos\DSC0001.JPG", 2, d, 6000, 4000),
+            file(r"D:\Fotos\DSC0001.JPG.xmp", 9),
+        ],
+        &[r"D:\Fotos"],
+    );
+    let all = |s: &ImportSession| -> u64 {
+        ["import", "duplicates", "raw_twins", "exports", "resized", "undated", "screenshots", "companions", "excluded"]
+            .iter()
+            .map(|sec| s.rows(sec, 0, 100).unwrap().total)
+            .sum()
+    };
+    assert_eq!(all(&s), s.plan.entries.len() as u64);
+    let ex = s.rows("excluded", 0, 10).unwrap();
+    assert_eq!(sources_of(&ex), vec![r"D:\Fotos\DSC0001.JPG.xmp"]);
+    assert_eq!(ex.rows[0].reason, Some(ExclusionReason::CompanionOfExcluded));
+    assert_eq!(s.plan.summary.companions_excluded, 1);
+
+    s.set_retention(RetentionPolicy {
+        priority: vec![VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Raw, VersionKind::Resized],
+        ..RetentionPolicy::default()
+    })
+    .unwrap();
+    assert_eq!(all(&s), s.plan.entries.len() as u64);
+    let ex = s.rows("excluded", 0, 10).unwrap();
+    assert!(ex.rows.iter().any(|r| r.reason == Some(ExclusionReason::RawDiscarded)), "{:?}", sources_of(&ex));
+}

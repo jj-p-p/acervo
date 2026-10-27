@@ -279,7 +279,7 @@ pub(crate) mod tests {
         fs.content.insert(PathBuf::from("C:/a.jpg"), b"AAA".to_vec());
         fs.content.insert(PathBuf::from("C:/b.jpg"), b"AAA".to_vec());
         let lib = LibraryIndex {
-            files: vec![LibraryFile { item_id: 42, rel_path: "2019/03/x.jpg".into(), size: 3, hash: Hash32([1; 32]) }],
+            files: vec![LibraryFile::basic(42, "2019/03/x.jpg", 3, Hash32([1; 32]))],
             taken_stems: Default::default(),
         };
         let mut v = vec![src("C:/b.jpg", 3, 1), src("C:/a.jpg", 3, 1)];

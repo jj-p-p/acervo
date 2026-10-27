@@ -20,6 +20,10 @@ export type ExclusionReason =
   | "near_duplicate_discarded"
   | "export"
   | "resized"
+  /** RAW descartado porque se conservó su JPG (ajuste "Solo el JPG"). */
+  | "raw_discarded"
+  /** Compañero de algo que quedó fuera: queda en su lugar y nunca se propone para eliminar. */
+  | "companion_of_excluded"
   | "excluded_folder";
 export type CompanionKind = "sony_xml" | "thm" | "aae" | "xmp" | "srt" | "live_video";
 
@@ -215,6 +219,9 @@ export interface PlanSummary {
   duplicates: number;
   alreadyInLibrary: number;
   rawTwins: number;
+  rawDiscarded: number;
+  /** Compañeros de algo que quedó fuera: quedan en su lugar y nunca se eliminan. */
+  companionsExcluded: number;
   exports: number;
   resized: number;
   cloneBytes: number;
@@ -416,6 +423,8 @@ export type ReleaseClass =
   | "in_library"
   | "duplicates"
   | "raw_twins"
+  /** RAW descartados porque se conservó su JPG. */
+  | "raw_discarded"
   | "exports"
   | "resized"
   | "near_discarded";

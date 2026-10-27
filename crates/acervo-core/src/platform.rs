@@ -56,6 +56,23 @@ pub trait FsOps: Send + Sync {
     fn hash_file(&self, path: &Path) -> io::Result<Hash32>;
     /// Comparación byte a byte.
     fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool>;
+
+    /// Lleva al disco físico los datos de un archivo (`FlushFileBuffers`). Por defecto usa
+    /// `crate::hash::flush_file`.
+    fn flush_file(&self, path: &Path) -> io::Result<()> {
+        crate::hash::flush_file(path)
+    }
+    /// Lleva al disco físico las entradas de una carpeta (un renombre recién hecho). Por
+    /// defecto usa `crate::hash::flush_dir`.
+    fn flush_dir(&self, dir: &Path) -> io::Result<()> {
+        crate::hash::flush_dir(dir)
+    }
+    /// BLAKE3 leyendo del disco y no de la caché del sistema. Se usa justo antes de eliminar
+    /// un origen, para no confiar en datos que podrían no estar escritos todavía. Por defecto
+    /// usa `crate::hash::hash_file_uncached`.
+    fn hash_file_uncached(&self, path: &Path) -> io::Result<Hash32> {
+        crate::hash::hash_file_uncached(path)
+    }
 }
 
 /// Inferencia de los modelos de caras (ADR-0010). La preparación de tensores y la

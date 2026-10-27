@@ -146,7 +146,7 @@ export function sections(plan: PlanView): SectionInfo[] {
     { section: "undated", label: "Sin fecha", count: s.undated },
     { section: "screenshots", label: "Capturas", count: s.screenshots },
     { section: "companions", label: "Compañeros", count: s.companions },
-    { section: "excluded", label: "Excluidos", count: s.excludedFolder + s.nearDiscarded },
+    { section: "excluded", label: "Excluidos", count: s.excludedFolder + s.nearDiscarded + s.rawDiscarded + s.companionsExcluded },
     { section: "errors", label: "Errores", count: plan.errors },
   ];
 }

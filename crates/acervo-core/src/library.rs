@@ -19,6 +19,21 @@ pub const PARTIAL_SUFFIX: &str = ".acervo-parcial";
 pub struct Library {
     root: PathBuf,
     db: Db,
+    /// Trabajo que modifica archivos en curso (importar, deshacer, preparar o eliminar clones,
+    /// ajustar fechas). Solo uno a la vez (revisión independiente, hallazgo 7).
+    job: std::sync::Mutex<Option<&'static str>>,
+}
+
+/// Mientras vive, ningún otro trabajo que modifique archivos puede empezar en la biblioteca.
+pub struct JobGuard<'a> {
+    slot: &'a std::sync::Mutex<Option<&'static str>>,
+}
+
+impl Drop for JobGuard<'_> {
+    fn drop(&mut self) {
+        let mut g = self.slot.lock().unwrap_or_else(|p| p.into_inner());
+        *g = None;
+    }
 }
 
 impl Library {
@@ -38,7 +53,7 @@ impl Library {
         std::fs::create_dir_all(root.join(META_DIR))?;
         let root = std::path::absolute(root)?;
         let db = Db::open(&root.join(META_DIR).join(DB_FILE))?;
-        Ok(Self { root, db })
+        Ok(Self { root, db, job: std::sync::Mutex::new(None) })
     }
 
     /// Abre una biblioteca existente y reconcilia las operaciones que quedaron a medias
@@ -49,7 +64,7 @@ impl Library {
             return Err(Error::Invalid(format!("{} no es una biblioteca de Acervo", root.display())));
         }
         let root = std::path::absolute(root)?;
-        let lib = Self { db: Db::open(&db_path)?, root };
+        let lib = Self { db: Db::open(&db_path)?, root, job: std::sync::Mutex::new(None) };
         let report = crate::execute::recover(&lib, fs)?;
         Ok((lib, report))
     }
@@ -60,6 +75,19 @@ impl Library {
 
     pub fn db(&self) -> &Db {
         &self.db
+    }
+
+    /// Reserva la biblioteca para un trabajo que modifica archivos. Falla con un error claro
+    /// si ya hay otro en curso; la reserva se libera al soltar el guardián.
+    pub fn begin_job(&self, name: &'static str) -> Result<JobGuard<'_>> {
+        let mut g = self.job.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(current) = *g {
+            return Err(Error::Invalid(format!(
+                "hay otro trabajo en curso en la biblioteca ({current}); espera a que termine antes de {name}"
+            )));
+        }
+        *g = Some(name);
+        Ok(JobGuard { slot: &self.job })
     }
 
     pub fn name(&self) -> String {
@@ -82,19 +110,52 @@ impl Library {
         let mut files = Vec::new();
         let mut taken = HashSet::new();
         {
-            let mut stmt = conn.prepare("SELECT id, rel_path, size, hash, pending FROM items")?;
+            let mut stmt = conn.prepare(
+                "SELECT id, rel_path, size, hash, pending, original_name, kind, format, category, capture,
+                        date_source, exif_capture, exif_subsec, make, model, serial, software, width, height,
+                        dhash, thumb_w, thumb_h, family_id, version_kind, is_master
+                 FROM items",
+            )?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 let rel: String = r.get(1)?;
                 taken.insert(rel_stem(&rel).to_lowercase());
-                if r.get::<_, i64>(4)? == 0 {
-                    files.push(LibraryFile {
-                        item_id: r.get(0)?,
-                        size: r.get::<_, i64>(2)? as u64,
-                        hash: blob_hash(r.get(3)?),
-                        rel_path: rel,
-                    });
+                if r.get::<_, i64>(4)? != 0 {
+                    continue;
                 }
+                let kind = r.get::<_, String>(6).ok().and_then(|s| db::kind_from_str(&s));
+                let format: String = r.get(7)?;
+                let thumb = match (r.get::<_, Option<i64>>(20)?, r.get::<_, Option<i64>>(21)?) {
+                    (Some(w), Some(h)) if w > 0 && h > 0 => Some((w as u32, h as u32)),
+                    _ => None,
+                };
+                files.push(LibraryFile {
+                    item_id: r.get(0)?,
+                    size: r.get::<_, i64>(2)? as u64,
+                    hash: blob_hash(r.get(3)?),
+                    original_name: r.get(5)?,
+                    kind,
+                    format: kind.map(|k| format_from_name(&format, k)),
+                    category: r.get::<_, String>(8).ok().and_then(|s| db::category_from_str(&s)),
+                    capture: r.get::<_, Option<String>>(9)?.and_then(|s| db::parse_capture(&s)),
+                    date_source: r.get::<_, Option<String>>(10)?.and_then(|s| db::date_source_from_str(&s)),
+                    exif_capture: r
+                        .get::<_, Option<String>>(11)?
+                        .and_then(|s| db::parse_capture(&s))
+                        .map(|dt| (dt, r.get::<_, Option<i64>>(12).ok().flatten().map(|v| v as u16))),
+                    make: r.get(13)?,
+                    model: r.get(14)?,
+                    serial: r.get(15)?,
+                    software: r.get(16)?,
+                    width: r.get::<_, Option<i64>>(17)?.map(|v| v as u32),
+                    height: r.get::<_, Option<i64>>(18)?.map(|v| v as u32),
+                    dhash: r.get::<_, Option<i64>>(19)?.map(|v| v as u64),
+                    thumb_dims: thumb,
+                    family_id: r.get(22)?,
+                    version_kind: r.get::<_, Option<String>>(23)?.and_then(|s| db::version_from_str(&s)),
+                    is_master: r.get::<_, i64>(24)? != 0,
+                    rel_path: rel,
+                });
             }
         }
         {
@@ -106,6 +167,41 @@ impl Library {
             }
         }
         Ok(LibraryIndex { files, taken_stems: taken })
+    }
+}
+
+/// Formato de `acervo-meta` a partir del nombre guardado en la base (`execute::format_name`):
+/// el del contenedor para imágenes y la extensión para RAW y video.
+fn format_from_name(name: &str, kind: crate::model::MediaKind) -> crate::model::Format {
+    use crate::model::{Format, MediaKind};
+    use acervo_meta::RawKind;
+    match kind {
+        MediaKind::Raw => Format::Raw(match name {
+            "cr3" => RawKind::Cr3,
+            "raf" => RawKind::Raf,
+            "crw" | "x3f" | "mrw" => RawKind::Other,
+            _ => RawKind::TiffBased,
+        }),
+        MediaKind::Video => match name {
+            "mts" | "m2ts" => Format::Mts,
+            "avi" => Format::Avi,
+            "mkv" | "webm" => Format::Mkv,
+            "wmv" => Format::Wmv,
+            "mpg" | "mpeg" => Format::Mpeg,
+            _ => Format::Mp4,
+        },
+        MediaKind::Image => match name {
+            "jpeg" => Format::Jpeg,
+            "png" => Format::Png,
+            "gif" => Format::Gif,
+            "bmp" => Format::Bmp,
+            "tiff" => Format::Tiff,
+            "webp" => Format::Webp,
+            "heif" => Format::Heif,
+            "avif" => Format::Avif,
+            "jxl" => Format::Jxl,
+            _ => Format::Unknown,
+        },
     }
 }
 
@@ -135,17 +231,23 @@ pub enum OwnFile {
 /// 1. `rel` sea una ruta relativa limpia (sin `..`, sin unidad) dentro de la biblioteca, y
 ///    la ruta canonicalizada siga dentro de la raíz canonicalizada (enlaces incluidos);
 /// 2. el diario tenga una operación `copy` del lote `batch` con destino `rel`;
-/// 3. para una copia final, su hash actual coincida con el del diario.
+/// 3. para una copia final, su hash actual coincida con el del diario, y el ORIGINAL de esa
+///    copia (el `src` del diario) exista y sea idéntico byte a byte a ella. Así deshacer nunca
+///    elimina la única copia de una foto cuyo original ya no está, cambió o no se pudo
+///    devolver a su disco (revisión independiente, hallazgo 1).
 pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, what: OwnFile) -> Result<()> {
     checked_rel(rel)?;
     if rel.to_lowercase().starts_with(&format!("{META_DIR}/")) {
         return Err(Error::Invalid(format!("no se elimina nada dentro de {META_DIR}: {rel}")));
     }
-    let journaled: i64 = lib.db().conn().query_row(
-        "SELECT COUNT(*) FROM ops WHERE batch_id = ?1 AND kind = 'copy' AND dst = ?2 COLLATE NOCASE",
-        params![batch, rel],
-        |r| r.get(0),
-    )?;
+    let sources: Vec<String> = {
+        let conn = lib.db().conn();
+        let mut stmt =
+            conn.prepare("SELECT src FROM ops WHERE batch_id = ?1 AND kind = 'copy' AND dst = ?2 COLLATE NOCASE")?;
+        let rows = stmt.query_map(params![batch, rel], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let journaled = sources.len();
     if journaled == 0 {
         return Err(Error::Invalid(format!(
             "salvaguarda: {rel} no figura en el diario como copia del lote {batch}; no se elimina"
@@ -170,6 +272,21 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
         if actual != expected {
             return Err(Error::Invalid(format!(
                 "{} cambió desde que se copió; no se elimina",
+                abs.display()
+            )));
+        }
+        // El original se verifica en el disco físico (un origen recién devuelto a su disco
+        // debe estar escrito de verdad antes de quitar la última copia).
+        let original_intact = sources.iter().any(|src| {
+            let src = Path::new(src);
+            fs.exists(src)
+                && src.parent().map_or(Ok(()), |d| fs.flush_dir(d)).is_ok()
+                && fs.hash_file_uncached(src).map(|h| h == expected).unwrap_or(false)
+                && fs.files_equal(src, &abs).unwrap_or(false)
+        });
+        if !original_intact {
+            return Err(Error::Invalid(format!(
+                "el original de {} ya no está intacto en su lugar; la copia se conserva en la biblioteca",
                 abs.display()
             )));
         }
@@ -213,7 +330,13 @@ pub fn remove_source_after_copy(
         return Err(Error::Invalid(format!("salvaguarda: {src_text} está dentro de la biblioteca; no se elimina")));
     }
     let copy = lib.abs(dst_rel);
-    if fs.hash_file(&copy)? != hash {
+    // Durabilidad (revisión, hallazgo 2): los datos y el nombre final de la copia deben estar
+    // en el disco físico, y la verificación se hace leyendo del disco, no de la caché, antes
+    // de quitar el origen. Si algo de esto falla, el origen se conserva.
+    fs.flush_file(&copy)
+        .and_then(|()| copy.parent().map_or(Ok(()), |d| fs.flush_dir(d)))
+        .map_err(|e| Error::Invalid(format!("no se pudo asegurar la copia en el disco ({e}); el origen se conserva")))?;
+    if fs.hash_file_uncached(&copy)? != hash {
         return Err(Error::Invalid("la copia en la biblioteca no coincide con el diario; el origen se conserva".into()));
     }
     if !fs.files_equal(src, &copy)? {
@@ -268,6 +391,10 @@ mod tests {
     use crate::platform::StdFs;
 
     fn insert_copy_op(lib: &Library, batch: i64, dst: &str) {
+        insert_copy_op_from(lib, batch, dst, "C:/x");
+    }
+
+    fn insert_copy_op_from(lib: &Library, batch: i64, dst: &str, src: &str) {
         let conn = lib.db().conn();
         conn.execute(
             "INSERT OR IGNORE INTO batches (id, kind, state, started_at) VALUES (?1, 'import', 'done', 'x')",
@@ -276,8 +403,8 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state)
-             VALUES (?1, 0, 'copy', 'C:/x', ?2, 1, ?3, 'done')",
-            params![batch, dst, vec![0u8; 32]],
+             VALUES (?1, 0, 'copy', ?4, ?2, 1, ?3, 'done')",
+            params![batch, dst, vec![0u8; 32], src],
         )
         .unwrap();
     }
@@ -355,7 +482,8 @@ mod tests {
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(lib.abs("2019/03/a.jpg").exists());
 
-        insert_copy_op(&lib, 1, "2019/03/a.jpg");
+        let original = outside.display().to_string();
+        insert_copy_op_from(&lib, 1, "2019/03/a.jpg", &original);
         insert_copy_op(&lib, 1, "../original.jpg");
         // Fuera de la biblioteca, aunque figure en el diario: se niega.
         assert!(remove_own_file(&lib, &StdFs, 1, "../original.jpg", OwnFile::VerifiedCopy(h)).is_err());
@@ -366,6 +494,13 @@ mod tests {
         insert_copy_op(&lib, 1, "2019/03/b.jpg");
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/b.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(lib.abs("2019/03/b.jpg").exists());
+        // Original ausente o distinto: se niega (hallazgo 1 de la revisión).
+        std::fs::write(&outside, b"cambiado!").unwrap();
+        assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
+        std::fs::remove_file(&outside).unwrap();
+        assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
+        assert!(lib.abs("2019/03/a.jpg").exists());
+        std::fs::write(&outside, b"contenido").unwrap();
         // Todo en regla: se elimina.
         remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).unwrap();
         assert!(!lib.abs("2019/03/a.jpg").exists());

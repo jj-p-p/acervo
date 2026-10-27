@@ -3,20 +3,22 @@
 
 import type { CloneFamily, ExclusionReason, FamilyMember } from "../api/types.ts";
 
-export type CloneReason = "duplicate" | "raw_twin" | "export" | "resized";
+export type CloneReason = "duplicate" | "raw_twin" | "raw_discarded" | "export" | "resized";
 
-export const CLONE_REASONS: CloneReason[] = ["duplicate", "raw_twin", "export", "resized"];
+export const CLONE_REASONS: CloneReason[] = ["duplicate", "raw_twin", "raw_discarded", "export", "resized"];
 
 export const CLONE_LABELS: Record<CloneReason, string> = {
   duplicate: "Copia idéntica",
   raw_twin: "JPG gemelo del RAW",
+  raw_discarded: "RAW descartado",
   export: "Exportación",
   resized: "Reescalada",
 };
 
 export const CLONE_HELP: Record<CloneReason, string> = {
   duplicate: "Igual byte a byte a otra versión: nunca se guarda dos veces.",
-  raw_twin: "El JPG que la cámara guardó junto al RAW de la misma toma.",
+  raw_twin: "El JPG que la cámara guardó junto al RAW de la misma toma. Se conserva el RAW.",
+  raw_discarded: "El RAW de una toma cuyo JPG se conserva por tu política. Se conserva el JPG, no el RAW.",
   export: "Misma toma y misma cámara, pero exportada o editada (otro programa, otro formato o menos píxeles).",
   resized: "Misma imagen con menos píxeles y sin datos de captura (WhatsApp, redes sociales).",
 };

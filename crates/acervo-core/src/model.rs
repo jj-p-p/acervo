@@ -180,11 +180,18 @@ pub enum ExclusionReason {
     /// Versión reescalada o recomprimida del maestro, sin fecha de captura en común
     /// (WhatsApp, redes), con menos píxeles (ADR-0015).
     Resized,
+    /// RAW descartado porque la política conserva su JPG (ajuste "Solo el JPG", ADR-0016).
+    /// `keeper` es el JPG que quedó en la biblioteca.
+    RawDiscarded,
+    /// Compañero (`.xmp`, `.aae`, XML, video de Live Photo…) de un archivo que quedó fuera.
+    /// Nunca se propone para eliminar: queda en su lugar. `keeper` es su principal.
+    CompanionOfExcluded,
     /// Está en una carpeta que el usuario excluyó en la revisión.
     ExcludedFolder,
 }
 
-/// Archivo que ya está en la biblioteca, para detectar duplicados y nombres ocupados.
+/// Archivo que ya está en la biblioteca, para detectar duplicados, nombres ocupados y clones
+/// de lo ya importado (ADR-0015: sus ítems son miembros anclados de su familia).
 #[derive(Clone, Debug)]
 pub struct LibraryFile {
     pub item_id: i64,
@@ -192,6 +199,60 @@ pub struct LibraryFile {
     pub rel_path: String,
     pub size: u64,
     pub hash: Hash32,
+    /// Nombre del archivo de origen al importarlo (`_DSC0003.ARW`): su raíz sirve para
+    /// emparejar gemelos RAW + JPG que lleguen después.
+    pub original_name: String,
+    pub kind: Option<MediaKind>,
+    /// Formato según la firma, si se conoce.
+    pub format: Option<Format>,
+    pub category: Option<Category>,
+    /// Fecha con la que se nombró (hora de pared local) y su fuente.
+    pub capture: Option<DateTime>,
+    pub date_source: Option<DateSource>,
+    /// Captura EXIF (original o digitalizada) con subsegundo, para las reglas de familia.
+    pub exif_capture: Option<(DateTime, Option<u16>)>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub serial: Option<String>,
+    pub software: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub dhash: Option<u64>,
+    /// Ancho y alto de la miniatura ya orientada.
+    pub thumb_dims: Option<(u32, u32)>,
+    pub family_id: Option<i64>,
+    pub version_kind: Option<VersionKind>,
+    pub is_master: bool,
+}
+
+impl LibraryFile {
+    /// Un archivo con solo lo mínimo (identidad y contenido); el resto vacío.
+    pub fn basic(item_id: i64, rel_path: &str, size: u64, hash: Hash32) -> Self {
+        Self {
+            item_id,
+            rel_path: rel_path.to_string(),
+            size,
+            hash,
+            original_name: String::new(),
+            kind: None,
+            format: None,
+            category: None,
+            capture: None,
+            date_source: None,
+            exif_capture: None,
+            make: None,
+            model: None,
+            serial: None,
+            software: None,
+            width: None,
+            height: None,
+            dhash: None,
+            thumb_dims: None,
+            family_id: None,
+            version_kind: None,
+            is_master: true,
+        }
+    }
 }
 
 /// Lo que el plan necesita saber de la biblioteca existente.
@@ -294,6 +355,9 @@ pub struct FamilyRef {
     pub kind: VersionKind,
     /// Es el maestro de la familia (los demás conservados son versiones extra).
     pub master: bool,
+    /// Ítem de la biblioteca que es el maestro de esta familia, si la familia ya existe en
+    /// ella: `execute` une la entrada a la familia de ese ítem.
+    pub library_item: Option<i64>,
 }
 
 /// Una entrada del plan: un archivo de origen y qué se hará con él.
@@ -345,6 +409,10 @@ pub struct PlanSummary {
     pub duplicates: u64,
     pub already_in_library: u64,
     pub raw_twins: u64,
+    /// RAW descartados frente a su JPG (ajuste "Solo el JPG").
+    pub raw_discarded: u64,
+    /// Compañeros de algo que quedó fuera: quedan en su lugar y nunca se eliminan.
+    pub companions_excluded: u64,
     pub exports: u64,
     pub resized: u64,
     /// Bytes de todos los clones (duplicados, gemelos, exportaciones, reescaladas).

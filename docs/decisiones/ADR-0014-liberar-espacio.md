@@ -51,3 +51,14 @@ importa como foto independiente.
 - La regla "Acervo nunca elimina un original" de ADR-0007 pasa a ser: fuera de Liberar
   espacio, nunca. Dentro, solo tras doble verificación byte a byte y confirmación explícita.
 - Liberar espacio en modo copiar reemplaza la necesidad de mover entre discos.
+
+## Correcciones tras la revisión independiente (2026-10-27)
+
+- Los compañeros (`.xmp`, `.aae`, XML, `.thm`, `.srt`, video de Live Photo) nunca son
+  candidatos, en ninguna clase: quedan en su lugar.
+- Las clases que no son idénticas byte a byte a algo de la biblioteca (`raw_twins`,
+  `raw_discarded`, `exports`, `resized`, `near_discarded`) exigen revisión lado a lado;
+  `raw_twins` y `raw_discarded` vienen desmarcadas por defecto.
+- El escaneo nunca recorre las carpetas `Acervo - clones por eliminar` (ni la antigua
+  `Acervo - para liberar`): lo preparado no vuelve a entrar a la biblioteca.
+

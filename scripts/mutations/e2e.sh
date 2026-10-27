@@ -35,8 +35,10 @@ run_mutation "e2e: el video de Live Photo no se reconoce" crates/acervo-core/src
 run_mutation "e2e: los sufijos de colisión empiezan en _1" crates/acervo-core/src/naming.rs \
   'let mut n = 2u32;' 'let mut n = 1u32;' "$E2E"
 
+# El maestro del escenario tiene fecha EXIF: el umbral que aplica es el estricto (revisión,
+# hallazgo 6).
 run_mutation "e2e: la reescalada exige igualdad exacta de dHash" crates/acervo-core/src/plan.rs \
-  'pub const RESIZED_MAX_DISTANCE: u32 = 6;' 'pub const RESIZED_MAX_DISTANCE: u32 = 0;' "$E2E_WIN"
+  'pub const RESIZED_MAX_DISTANCE_DATED_MASTER: u32 = 3;' 'pub const RESIZED_MAX_DISTANCE_DATED_MASTER: u32 = 0;' "$E2E_WIN"
 
 run_mutation "e2e: el gemelo RAW exige igualdad exacta de dHash" crates/acervo-core/src/plan.rs \
   'pub const TWIN_MAX_DISTANCE: u32 = 12;' 'pub const TWIN_MAX_DISTANCE: u32 = 0;' "$E2E_WIN"

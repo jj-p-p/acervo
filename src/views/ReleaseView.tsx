@@ -27,7 +27,8 @@ import { basename, formatBytes, formatCount, plural } from "../lib/format.ts";
 
 const CLASS_HELP: Record<ReleaseClass, string> = {
   duplicates: "Iguales byte a byte a un maestro que está en la biblioteca.",
-  raw_twins: "El JPG que la cámara guardó junto a un RAW. En la biblioteca quedó el RAW.",
+  raw_twins: "El JPG que la cámara guardó junto a un RAW. En la biblioteca quedó el RAW. Revísalos antes de prepararlos.",
+  raw_discarded: "RAW que no entraron porque tu política conserva el JPG. En la biblioteca quedó el JPG, no el RAW. Revísalos antes de prepararlos.",
   exports: "Exportaciones o ediciones de un maestro (Lightroom, otro formato, menos píxeles).",
   resized: "Versiones reescaladas o recomprimidas de un maestro (WhatsApp, redes sociales).",
   near_discarded: "Las parecidas que descartaste al revisar la importación.",

@@ -124,7 +124,7 @@ impl PlanBuilder {
 
     /// Marca la entrada `idx` como miembro de la familia `id` del plan.
     pub fn family(&mut self, idx: usize, id: u32, kind: VersionKind, master: bool) {
-        self.plan.entries[idx].family = Some(FamilyRef { id, kind, master });
+        self.plan.entries[idx].family = Some(FamilyRef { id, kind, master, library_item: None });
     }
 
     fn push(&mut self, a: Analyzed, action: PlanAction) -> usize {
@@ -188,7 +188,14 @@ pub struct TestFs {
     pub tamper_source_after_copy: Option<usize>,
     /// El N-ésimo renombre (desde 1) falla.
     pub fail_rename: Option<usize>,
+    /// Los renombres con estos números (desde 1) fallan.
+    pub fail_renames: Vec<usize>,
     pub free: u64,
+    /// La lectura sin caché ve otro contenido que la lectura normal (simula datos que el
+    /// sistema todavía no escribió en el disco).
+    pub stale_cache: bool,
+    /// Vaciar una carpeta al disco falla.
+    pub fail_flush_dir: bool,
     pub copies: AtomicUsize,
     pub renames: AtomicUsize,
     pub removed: Mutex<Vec<PathBuf>>,
@@ -202,7 +209,10 @@ impl Default for TestFs {
             corrupt_copy: None,
             tamper_source_after_copy: None,
             fail_rename: None,
+            fail_renames: Vec::new(),
             free: u64::MAX / 2,
+            stale_cache: false,
+            fail_flush_dir: false,
             copies: AtomicUsize::new(0),
             renames: AtomicUsize::new(0),
             removed: Mutex::new(Vec::new()),
@@ -242,7 +252,7 @@ impl FsOps for TestFs {
 
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
         let n = self.renames.fetch_add(1, Ordering::SeqCst) + 1;
-        if self.fail_rename == Some(n) {
+        if self.fail_rename == Some(n) || self.fail_renames.contains(&n) {
             return Err(io::Error::other("falla inyectada en el renombre"));
         }
         if self.volume(src) != self.volume(dst) {
@@ -278,6 +288,20 @@ impl FsOps for TestFs {
 
     fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool> {
         acervo_core::hash::files_equal(a, b)
+    }
+
+    fn flush_dir(&self, dir: &Path) -> io::Result<()> {
+        if self.fail_flush_dir {
+            return Err(io::Error::other("falla inyectada al vaciar la carpeta"));
+        }
+        StdFs.flush_dir(dir)
+    }
+
+    fn hash_file_uncached(&self, path: &Path) -> io::Result<Hash32> {
+        if self.stale_cache {
+            return Ok(Hash32([0; 32]));
+        }
+        StdFs.hash_file_uncached(path)
     }
 }
 

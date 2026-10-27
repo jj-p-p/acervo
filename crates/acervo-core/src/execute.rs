@@ -76,7 +76,12 @@ pub struct RecoveryReport {
     pub failed: u64,
     /// Operaciones que se revirtieron para dejar todo consistente.
     pub reverted: u64,
+    /// Operaciones pospuestas porque su disco no está conectado (quedan pendientes).
+    pub postponed: u64,
     pub problems: Vec<Problem>,
+    /// Problemas GRAVES que el usuario debe ver: por ejemplo, un origen eliminado cuya copia
+    /// en la biblioteca no está o no coincide. Acervo no toca nada en esos casos.
+    pub alerts: Vec<Problem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -97,6 +102,7 @@ pub struct BatchInfo {
 struct Op {
     id: i64,
     batch: i64,
+    seq: i64,
     kind: String,
     src: String,
     dst: String,
@@ -110,7 +116,7 @@ struct Op {
 fn load_ops(lib: &Library, sql_where: &str, p: impl rusqlite::Params) -> Result<Vec<Op>> {
     let conn = lib.db().conn();
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, batch_id, kind, src, dst, hash, state, item_id, companion_id, data FROM ops WHERE {sql_where}"
+        "SELECT id, batch_id, kind, src, dst, hash, state, item_id, companion_id, data, seq FROM ops WHERE {sql_where}"
     ))?;
     let rows = stmt.query_map(p, |r| {
         Ok(Op {
@@ -124,6 +130,7 @@ fn load_ops(lib: &Library, sql_where: &str, p: impl rusqlite::Params) -> Result<
             item_id: r.get(7)?,
             companion_id: r.get(8)?,
             data: r.get(9)?,
+            seq: r.get(10)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -220,6 +227,11 @@ fn verified_copy(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Path, dst_rel:
             ));
         }
         fs.rename_no_replace(&tmp, &dst)?;
+        // El nombre final al disco. Si falla no se pierde nada (el origen sigue en su lugar);
+        // antes de eliminar un origen se vuelve a exigir, y ahí sí es obligatorio.
+        if let Some(parent) = dst.parent() {
+            let _ = fs.flush_dir(parent);
+        }
         Ok(())
     })();
     if result.is_err() && fs.exists(&tmp) {
@@ -261,6 +273,7 @@ pub fn execute(
     progress: &dyn Fn(Progress),
     cancel: &Cancel,
 ) -> Result<ImportReport> {
+    let _job = lib.begin_job("importar")?;
     let root = lib.root().to_path_buf();
     let mut report = ImportReport::default();
 
@@ -535,8 +548,15 @@ pub fn execute(
 fn assign_families(tx: &rusqlite::Transaction<'_>, plan: &Plan) -> Result<HashMap<u32, i64>> {
     let mut out: HashMap<u32, i64> = HashMap::new();
     for e in &plan.entries {
-        let (Some(f), PlanAction::Exclude { library_item: Some(item), .. }) = (e.family, &e.action) else {
-            continue;
+        // El ítem ancla de la biblioteca llega por el clon excluido o por la propia familia
+        // (versión nueva que se suma a una familia que ya está en la biblioteca).
+        let Some(f) = e.family else { continue };
+        let item = match &e.action {
+            PlanAction::Exclude { library_item: Some(item), .. } => *item,
+            _ => match f.library_item {
+                Some(item) => item,
+                None => continue,
+            },
         };
         if out.contains_key(&f.id) {
             continue;
@@ -582,13 +602,14 @@ fn insert_item_row(
     let m = a.meta.as_ref();
     let kind = a.media_kind().unwrap_or(MediaKind::Image);
     let ex = m.map(|m| m.exposure).unwrap_or_default();
+    let exif = exif_capture_of(a);
     tx.execute(
         "INSERT INTO items (rel_path, hash, size, kind, format, category, capture, date_source,
             make, model, serial, lens, software, iso, exposure, f_number, focal_mm, width, height,
             orientation, duration_ms, lat, lon, dhash, original_path, original_name, batch_id,
-            added_at, pending)
+            added_at, exif_capture, exif_subsec, thumb_w, thumb_h, pending)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, 1)",
+                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, 1)",
         params![
             rel,
             e.hash.0.to_vec(),
@@ -618,9 +639,24 @@ fn insert_item_row(
             file_name_of(&e.source),
             batch,
             added_at,
+            exif.map(|(dt, _)| fmt_capture(&dt)),
+            exif.and_then(|(_, s)| s),
+            a.thumb_dims.map(|d| d.0),
+            a.thumb_dims.map(|d| d.1),
         ],
     )?;
     Ok(())
+}
+
+/// Captura EXIF (original o digitalizada) con su subsegundo, la misma que usan las reglas de
+/// familia del plan.
+fn exif_capture_of(a: &Analyzed) -> Option<(crate::model::DateTime, Option<u16>)> {
+    use acervo_meta::TimeOrigin;
+    let m = a.meta.as_ref()?;
+    m.capture
+        .filter(|t| t.origin == TimeOrigin::ExifOriginal)
+        .or(m.digitized.filter(|t| t.origin == TimeOrigin::ExifDigitized))
+        .map(|t| (t.dt, t.subsec_ms))
 }
 
 fn describe(e: &Error) -> String {
@@ -741,10 +777,14 @@ fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
     let partial = PathBuf::from(partial);
     fs.copy_no_replace(&from, &partial)?;
     let result = (|| -> Result<()> {
-        if fs.hash_file(&partial)? != op.hash {
+        fs.flush_file(&partial)?;
+        if fs.hash_file_uncached(&partial)? != op.hash {
             return Err(Error::Invalid("la copia de vuelta no coincide con el original".into()));
         }
         fs.rename_no_replace(&partial, &to)?;
+        if let Some(parent) = to.parent() {
+            fs.flush_dir(parent)?;
+        }
         Ok(())
     })();
     if result.is_err() && fs.exists(&partial) {
@@ -755,6 +795,7 @@ fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
 
 /// Deshace un lote (importación o ajuste de fecha) recorriendo el diario al revés.
 pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(Progress)) -> Result<UndoReport> {
+    let _job = lib.begin_job("deshacer")?;
     let state: Option<String> = lib
         .db()
         .conn()
@@ -766,17 +807,9 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
         Some("running") => return Err(Error::Invalid(format!("el lote {batch} todavía está en curso"))),
         _ => {}
     }
-    // Un lote posterior que tocó los mismos ítems debe deshacerse antes.
-    let later: Option<i64> = lib
-        .db()
-        .conn()
-        .query_row(
-            "SELECT MIN(o2.batch_id) FROM ops o1 JOIN ops o2 ON o2.item_id = o1.item_id
-             WHERE o1.batch_id = ?1 AND o1.state = 'done' AND o2.batch_id > ?1 AND o2.state = 'done'",
-            [batch],
-            |r| r.get(0),
-        )?;
-    if let Some(l) = later {
+    // Un lote posterior que tocó los mismos ítems (un ajuste, una preparación de clones)
+    // debe deshacerse antes.
+    if let Some(l) = later_batch(lib, batch)? {
         return Err(Error::Invalid(format!(
             "el lote {l} cambió archivos de este lote; deshaz primero el lote {l}"
         )));
@@ -787,8 +820,27 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     let mut report = UndoReport::default();
     let mut dirs: Vec<String> = Vec::new();
     let mut staging_dirs: Vec<PathBuf> = Vec::new();
+    // Secuencias cuyo origen (eliminado al mover entre volúmenes) no se pudo devolver: su
+    // copia en la biblioteca es la única que queda y no se toca.
+    let mut unrestored: HashSet<i64> = HashSet::new();
     for (n, op) in ops.iter().enumerate() {
         progress(Progress { stage: "undo", done: n as u64, total, detail: Some(op.dst.clone()) });
+        // Se vuelve a comprobar antes de cada operación: si mientras tanto otro lote empezó a
+        // usar estos archivos, se detiene sin tocar nada más (revisión, hallazgo 7).
+        if let Some(l) = later_batch(lib, batch)? {
+            report.problems.push(Problem {
+                path: op_dst(lib, op).display().to_string(),
+                error: format!("el lote {l} empezó a usar archivos de este lote; se detuvo el deshacer"),
+            });
+            break;
+        }
+        if op.kind == "copy" && unrestored.contains(&op.seq) {
+            report.problems.push(Problem {
+                path: op_dst(lib, op).display().to_string(),
+                error: "el original no se pudo devolver a su disco; la copia se conserva en la biblioteca".into(),
+            });
+            continue;
+        }
         if op.kind == "delete" {
             // Una eliminación definitiva no se deshace; su preparación lo informa.
             continue;
@@ -819,6 +871,9 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
             }
             Err(err) => {
                 set_op_state(lib, op.id, "done", None)?;
+                if op.kind == "remove_source" {
+                    unrestored.insert(op.seq);
+                }
                 report.problems.push(Problem { path: op_dst(lib, op).display().to_string(), error: describe(&err) });
             }
         }
@@ -839,12 +894,41 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     Ok(report)
 }
 
+/// `true` si la raíz del volumen de `p` (una letra de unidad o un recurso de red) existe.
+/// Una ruta relativa se considera presente.
+fn volume_present(p: &Path) -> bool {
+    match p.ancestors().last() {
+        Some(root) if p.is_absolute() => root.exists(),
+        _ => true,
+    }
+}
+
+/// Primer lote posterior a `batch` con operaciones hechas sobre sus mismos ítems.
+fn later_batch(lib: &Library, batch: i64) -> Result<Option<i64>> {
+    Ok(lib.db().conn().query_row(
+        "SELECT MIN(o2.batch_id) FROM ops o1 JOIN ops o2 ON o2.item_id = o1.item_id
+         WHERE o1.batch_id = ?1 AND o1.state = 'done' AND o2.batch_id > ?1 AND o2.state = 'done'",
+        [batch],
+        |r| r.get(0),
+    )?)
+}
+
 // ---------------------------------------------------------------- recuperación
 
 /// Reconcilia las operaciones que quedaron a medias (corte de luz, cierre forzado).
 pub fn recover(lib: &Library, fs: &dyn FsOps) -> Result<RecoveryReport> {
     let mut report = RecoveryReport::default();
     for op in load_ops(lib, "state IN ('pending', 'undoing') ORDER BY batch_id DESC, seq DESC, id DESC", [])? {
+        // Con el disco de origen o de destino desconectado no se puede saber qué pasó: la
+        // operación queda pendiente hasta la próxima apertura (revisión, hallazgo 8).
+        if let Some(missing) = [op_src(lib, &op), op_dst(lib, &op)].iter().find(|p| !volume_present(p)) {
+            report.postponed += 1;
+            report.problems.push(Problem {
+                path: missing.display().to_string(),
+                error: "disco no conectado; se revisará al volver a abrir la biblioteca con el disco conectado".into(),
+            });
+            continue;
+        }
         let r = if op.state == "pending" { recover_pending(lib, fs, &op, &mut report) } else { recover_undoing(lib, fs, &op, &mut report) };
         if let Err(err) = r {
             report.problems.push(Problem { path: op.dst.clone(), error: describe(&err) });
@@ -907,14 +991,27 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
             }
         }
         "remove_source" => {
-            // La copia ya está verificada y registrada; si el origen ya no existe, la
-            // eliminación llegó a hacerse. Si existe, queda en su lugar (nada se pierde).
+            // Si el origen sigue existiendo, queda en su lugar (nada se pierde). Si ya no
+            // existe, la eliminación llegó a hacerse: solo se da por buena si la copia de la
+            // biblioteca está en el disco con el hash del diario; si no, es una alerta grave y
+            // no se toca nada (revisión, hallazgo 2).
             if fs.exists(&src) {
                 mark_pending_failed(lib, op, "interrumpida; el origen quedó en su lugar")?;
                 report.failed += 1;
-            } else {
+            } else if fs.exists(&dst) && fs.hash_file_uncached(&dst).map(|h| h == op.hash).unwrap_or(false) {
                 mark_pending_done(lib, op)?;
                 report.completed += 1;
+            } else {
+                let msg = format!(
+                    "ALERTA: el origen {} ya no existe y su copia en la biblioteca ({}) falta o no coincide; no se tocó nada",
+                    op.src,
+                    dst.display()
+                );
+                lib.db().conn().execute(
+                    "UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2",
+                    params![msg, op.id],
+                )?;
+                report.alerts.push(Problem { path: op.src.clone(), error: msg });
             }
         }
         "move" => {

@@ -9,9 +9,9 @@ use acervo_meta::TimeOrigin;
 use crate::dates::resolve;
 use crate::dedupe::preferred_copy;
 use crate::model::{
-    Analyzed, Category, CompanionKind, DateResolution, DateTime, ExclusionReason, FileClass, LibraryIndex,
-    FamilyRef, KeepRule, MediaKind, NearGroup, Plan, PlanAction, PlanDecisions, PlanEntry, PlanSummary,
-    RetentionPolicy, VersionKind,
+    Analyzed, Category, CompanionKind, DateResolution, DateSource, DateTime, ExclusionReason, FileClass,
+    LibraryFile, LibraryIndex, FamilyRef, KeepRule, MediaKind, NearGroup, Plan, PlanAction, PlanDecisions,
+    PlanEntry, PlanSummary, ResolvedDate, RetentionPolicy, SourceFile, VersionKind,
 };
 use crate::naming::{
     base_stem, category_dir, is_screenshot, join_rel, normalize_ext, sanitize_stem, NameAllocator,
@@ -55,6 +55,53 @@ enum Final {
     Companion { primary: usize, kind: CompanionKind, dest_rel: String },
     Exclude { reason: ExclusionReason, keeper: Option<usize>, library_item: Option<i64> },
     Orphan,
+}
+
+/// Ítem de la biblioteca visto como un archivo analizado, para compararlo con lo nuevo con
+/// las mismas reglas de familia (ADR-0015). La ruta es solo su nombre de origen: su raíz es
+/// la que emparejan los gemelos RAW + JPG.
+fn library_analyzed(f: &LibraryFile, content_id: u32) -> Option<Analyzed> {
+    let kind = f.kind?;
+    let ext = f.rel_path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let mut meta = acervo_meta::MediaMeta::empty(f.format.unwrap_or(acervo_meta::Format::Unknown));
+    meta.capture = f.exif_capture.map(|(dt, subsec_ms)| acervo_meta::Timestamp {
+        dt,
+        basis: acervo_meta::TimeBasis::Local,
+        offset_minutes: None,
+        subsec_ms,
+        origin: TimeOrigin::ExifOriginal,
+    });
+    meta.make = f.make.clone();
+    meta.model = f.model.clone();
+    meta.serial = f.serial.clone();
+    meta.software = f.software.clone();
+    meta.width = f.width;
+    meta.height = f.height;
+    let name = if f.original_name.is_empty() {
+        f.rel_path.rsplit('/').next().unwrap_or("").to_string()
+    } else {
+        f.original_name.clone()
+    };
+    Some(Analyzed {
+        file: SourceFile { path: PathBuf::from(name), size: f.size, mtime: None, ext, class: FileClass::Media(kind) },
+        hash: f.hash,
+        meta: Some(meta),
+        meta_error: None,
+        sidecar_time: None,
+        dhash: f.dhash,
+        thumb_dims: f.thumb_dims,
+        content_id,
+    })
+}
+
+/// Carpeta, raíz, categoría y fecha con que un ítem de la biblioteca está nombrado: las
+/// versiones extra que se le suman toman su raíz con una etiqueta.
+fn library_naming(f: &LibraryFile) -> (String, String, Category, Option<ResolvedDate>) {
+    let stem_rel = crate::db::rel_stem(&f.rel_path);
+    let (dir, stem) = stem_rel.rsplit_once('/').unwrap_or(("", stem_rel));
+    let date = f.capture.map(|dt| ResolvedDate { dt, source: f.date_source.unwrap_or(DateSource::Exif) });
+    let category = f.category.unwrap_or(if date.is_some() { Category::Dated } else { Category::Undated });
+    (dir.to_string(), stem.to_string(), category, date)
 }
 
 fn lower_stem(p: &Path) -> String {
@@ -159,6 +206,10 @@ fn is_raw_twin(jpg: &Analyzed, raw: &Analyzed) -> bool {
 pub const EXPORT_MAX_DISTANCE: u32 = 12;
 /// Distancia de Hamming máxima entre los dHash de una versión reescalada y su maestro.
 pub const RESIZED_MAX_DISTANCE: u32 = 6;
+/// Igual, cuando el maestro tiene fecha de captura EXIF: más estricta, porque una toma de una
+/// ráfaga que solo sobrevive como copia de WhatsApp se parece mucho a sus vecinas (revisión
+/// independiente, hallazgo 6).
+pub const RESIZED_MAX_DISTANCE_DATED_MASTER: u32 = 3;
 
 fn pixels(a: &Analyzed) -> Option<u64> {
     let m = a.meta.as_ref()?;
@@ -185,10 +236,32 @@ fn camera_like_software(a: &Analyzed) -> bool {
         || sw.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ' ')
 }
 
+/// `c` es un original de la misma cámara que `m`: declara la misma marca y modelo y su
+/// `Software` es de cámara y no contradice el del maestro.
+fn same_camera_original(c: &Analyzed, m: &Analyzed) -> bool {
+    let (Some(mc), Some(mm)) = (c.meta.as_ref(), m.meta.as_ref()) else { return false };
+    if !has_camera(c) || !has_camera(m) || norm(&mc.make) != norm(&mm.make) || norm(&mc.model) != norm(&mm.model) {
+        return false;
+    }
+    if !camera_like_software(c) {
+        return false;
+    }
+    match (norm(&mc.software), norm(&mm.software)) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
+}
+
 /// `c` es derivado de `m` (ADR-0015): menos píxeles, o `Software` distinto del de cámara del
 /// maestro, o le falta la cámara que el maestro declara, o es un JPEG frente a otro formato
-/// (o el maestro es RAW). Dos originales de cámara de la misma resolución nunca lo son.
+/// (o el maestro es RAW). Dos originales de cámara nunca lo son: un JPG de la misma cámara con
+/// `Software` de cámara solo puede ser gemelo de un RAW (por raíz y demás condiciones) o una
+/// foto independiente, aunque tenga otro formato o menos píxeles (ráfagas, tamaño de JPG de la
+/// cámara; revisión independiente, hallazgo 4).
 fn is_derived(c: &Analyzed, m: &Analyzed) -> bool {
+    if same_camera_original(c, m) {
+        return false;
+    }
     if let (Some(pc), Some(pm)) = (pixels(c), pixels(m)) {
         if pc < pm {
             return true;
@@ -265,7 +338,8 @@ fn is_resized(c: &Analyzed, m: &Analyzed) -> bool {
         return false;
     }
     let raw_master = m.media_kind() == Some(MediaKind::Raw);
-    visual_match(c, m, RESIZED_MAX_DISTANCE, raw_master)
+    let max = if exif_capture(m).is_some() { RESIZED_MAX_DISTANCE_DATED_MASTER } else { RESIZED_MAX_DISTANCE };
+    visual_match(c, m, max, raw_master)
 }
 
 type RankKey = (bool, bool, bool, std::cmp::Reverse<u64>, std::cmp::Reverse<u64>, usize, String, PathBuf);
@@ -334,7 +408,11 @@ pub struct Family {
 pub fn is_clone_reason(r: ExclusionReason) -> bool {
     matches!(
         r,
-        ExclusionReason::Duplicate | ExclusionReason::RawTwin | ExclusionReason::Export | ExclusionReason::Resized
+        ExclusionReason::Duplicate
+            | ExclusionReason::RawTwin
+            | ExclusionReason::RawDiscarded
+            | ExclusionReason::Export
+            | ExclusionReason::Resized
     )
 }
 
@@ -352,7 +430,7 @@ pub fn families(plan: &Plan, analyzed: &[Analyzed], decisions: &PlanDecisions) -
     let mut by_id: BTreeMap<u32, Family> = BTreeMap::new();
     for e in &plan.entries {
         let Some(f) = e.family else { continue };
-        let fam = by_id.entry(f.id).or_insert_with(|| Family { id: f.id, library_item: None, members: Vec::new() });
+        let fam = by_id.entry(f.id).or_insert_with(|| Family { id: f.id, library_item: f.library_item, members: Vec::new() });
         let (kept, reason) = match e.action {
             PlanAction::Exclude { reason, library_item, .. } => {
                 if library_item.is_some() {
@@ -442,9 +520,11 @@ pub fn build(input: &PlanInput) -> Plan {
         let Some(cands) = media_by_dir_stem.get(&key) else { continue };
         let photo = cands.iter().copied().find(|&j| {
             j != i && kind(j) == Some(MediaKind::Image) && fate[j].is_none() && {
+                // Sin fecha en alguno de los dos no hay forma de saber que son la misma toma:
+                // el video es independiente (revisión, hallazgo 3).
                 match (date_of(i), date_of(j)) {
                     (Some(a), Some(b)) => (a.dt.to_unix() - b.dt.to_unix()).abs() <= LIVE_PHOTO_MAX_SECONDS,
-                    _ => true,
+                    _ => false,
                 }
             }
         });
@@ -533,6 +613,29 @@ pub fn build(input: &PlanInput) -> Plan {
     let members_of = |k: usize| -> Vec<usize> {
         by_content[&an[k].content_id].iter().copied().filter(|&i| !excluded_dir(i)).collect()
     };
+    // Ítems de la biblioteca: los maestros de familia (o los que no tienen familia) son
+    // miembros anclados; sus versiones extra solo cuentan para el cupo y los nombres. Los que
+    // no tienen copia en este lote entran como "analizados" virtuales, con índice ≥ n.
+    let lib_by_item: HashMap<i64, &LibraryFile> = input.library.files.iter().map(|f| (f.item_id, f)).collect();
+    let lib_anchor_ok = |item: i64| lib_by_item.get(&item).is_none_or(|f| f.family_id.is_none() || f.is_master);
+    let represented: HashSet<i64> = library_reps.iter().map(|&(_, item)| item).collect();
+    let mut next_content = an.iter().map(|a| a.content_id).max().map_or(0, |m| m.saturating_add(1));
+    let mut virtuals: Vec<(Analyzed, i64)> = Vec::new();
+    let mut lib_files: Vec<&LibraryFile> = input.library.files.iter().collect();
+    lib_files.sort_by_key(|f| f.item_id);
+    for f in lib_files {
+        if represented.contains(&f.item_id)
+            || !matches!(f.kind, Some(MediaKind::Image | MediaKind::Raw))
+            || !lib_anchor_ok(f.item_id)
+        {
+            continue;
+        }
+        if let Some(a) = library_analyzed(f, next_content) {
+            next_content = next_content.saturating_add(1);
+            virtuals.push((a, f.item_id));
+        }
+    }
+    let all: Vec<&Analyzed> = an.iter().chain(virtuals.iter().map(|(a, _)| a)).collect();
     let mut cands: Vec<Cand> = Vec::new();
     for &k in &keepers {
         if fate[k].is_none() && photo(k) {
@@ -540,17 +643,31 @@ pub fn build(input: &PlanInput) -> Plan {
         }
     }
     for &(k, item) in &library_reps {
-        if photo(k) {
+        if photo(k) && lib_anchor_ok(item) {
             cands.push(Cand { rep: k, members: members_of(k), library: Some(item) });
         }
     }
-    cands.sort_by_cached_key(|c| master_rank(&an[c.rep]));
+    for (v, (_, item)) in virtuals.iter().enumerate() {
+        cands.push(Cand { rep: n + v, members: vec![n + v], library: Some(*item) });
+    }
+    // La biblioteca primero: sus ítems son maestros fijos y lo nuevo se compara contra ellos.
+    cands.sort_by_cached_key(|c| (c.library.is_none(), master_rank(all[c.rep])));
+    // Nombre en la biblioteca de cada candidato anclado, para nombrar sus versiones nuevas.
+    let lib_name: HashMap<usize, (String, String, Category, Option<ResolvedDate>)> = cands
+        .iter()
+        .filter_map(|c| c.library.and_then(|item| lib_by_item.get(&item)).map(|f| (c.rep, library_naming(f))))
+        .collect();
+    // Versiones extra que la familia de cada ítem ancla ya tiene en la biblioteca.
+    let lib_extras_of = |item: i64| -> usize {
+        let Some(fid) = lib_by_item.get(&item).and_then(|f| f.family_id) else { return 0 };
+        input.library.files.iter().filter(|f| f.family_id == Some(fid) && !f.is_master).count()
+    };
     let mut clone_of: Vec<Option<(usize, ExclusionReason)>> = vec![None; cands.len()];
     let mut masters_by_stem: HashMap<String, Vec<usize>> = HashMap::new();
     let mut masters_by_time: HashMap<DateTime, Vec<usize>> = HashMap::new();
     let mut masters_by_block: HashMap<(usize, u8), Vec<usize>> = HashMap::new();
     for ci in 0..cands.len() {
-        let c = &an[cands[ci].rep];
+        let c = all[cands[ci].rep];
         let mut verdict: Verdict = None;
         if cands[ci].library.is_none() {
             // Nivel 1: gemelo RAW, por la raíz de cualquier copia.
@@ -561,7 +678,7 @@ pub fn build(input: &PlanInput) -> Plan {
                     // El índice por raíz es el único filtro de la condición 1 de ADR-0005; las
                     // copias de un RAW tienen los mismos metadatos, basta con cualquiera.
                     for &mi in masters_by_stem.get(&stem).into_iter().flatten() {
-                        let ok = cands[mi].members.iter().any(|&r| is_raw_twin(&an[j], &an[r]));
+                        let ok = cands[mi].members.iter().any(|&r| is_raw_twin(&an[j], all[r]));
                         if ok && !twins.contains(&mi) {
                             twins.push(mi);
                         }
@@ -576,7 +693,7 @@ pub fn build(input: &PlanInput) -> Plan {
                     .into_iter()
                     .flatten()
                     .copied()
-                    .filter(|&mi| is_export(c, &an[cands[mi].rep]))
+                    .filter(|&mi| is_export(c, all[cands[mi].rep]))
                     .collect();
                 verdict = decide(&exports, ExclusionReason::Export);
             }
@@ -587,7 +704,7 @@ pub fn build(input: &PlanInput) -> Plan {
                 if let Some(h) = c.dhash {
                     for b in 0..8 {
                         for &mi in masters_by_block.get(&(b, (h >> (b * 8)) as u8)).into_iter().flatten() {
-                            if !resized.contains(&mi) && is_resized(c, &an[cands[mi].rep]) {
+                            if !resized.contains(&mi) && is_resized(c, all[cands[mi].rep]) {
                                 resized.push(mi);
                             }
                         }
@@ -601,9 +718,9 @@ pub fn build(input: &PlanInput) -> Plan {
             continue;
         }
         // Sin coincidencias o ambiguo: es maestro de su propia familia.
-        let m = &an[cands[ci].rep];
+        let m = all[cands[ci].rep];
         if m.media_kind() == Some(MediaKind::Raw) {
-            let mut stems: Vec<String> = cands[ci].members.iter().map(|&r| lower_stem(&an[r].file.path)).collect();
+            let mut stems: Vec<String> = cands[ci].members.iter().map(|&r| lower_stem(&all[r].file.path)).collect();
             stems.sort();
             stems.dedup();
             for s in stems {
@@ -645,7 +762,7 @@ pub fn build(input: &PlanInput) -> Plan {
     let priority_of = |k: VersionKind| policy.priority.iter().position(|&p| p == k).unwrap_or(usize::MAX);
     // Orden de preferencia dentro de la política: tipo según `priority`, luego calidad.
     let order_key = |ci: usize, k: VersionKind| {
-        let a = &an[cands[ci].rep];
+        let a = all[cands[ci].rep];
         let p = a.file.path.to_string_lossy();
         (
             priority_of(k),
@@ -662,10 +779,10 @@ pub fn build(input: &PlanInput) -> Plan {
     // Ancla → rep del maestro (el ancla misma si está en la biblioteca).
     let mut family_master: HashMap<usize, usize> = HashMap::new();
     for (&anchor, clones) in &fam_members {
-        let has_raw = an[cands[anchor].rep].media_kind() == Some(MediaKind::Raw);
+        let has_raw = all[cands[anchor].rep].media_kind() == Some(MediaKind::Raw);
         let anchor_kind = if has_raw {
             VersionKind::Raw
-        } else if camera_like_software(&an[cands[anchor].rep]) {
+        } else if camera_like_software(all[cands[anchor].rep]) {
             VersionKind::CameraJpeg
         } else {
             VersionKind::Export
@@ -680,14 +797,15 @@ pub fn build(input: &PlanInput) -> Plan {
             members.push((ci, k));
         }
         // Clase de exclusión de un clon según su tipo (un RAW descartado frente a su JPG queda
-        // como `RawTwin` del JPG; un JPG de cámara, como `RawTwin` si hay RAW o `Export`).
+        // como `RawDiscarded` del JPG, con su propia clase y revisión; un JPG de cámara, como
+        // `RawTwin` si hay RAW o `Export`).
         let reason_for = |k: VersionKind| match k {
-            VersionKind::Raw => ExclusionReason::RawTwin,
+            VersionKind::Raw => ExclusionReason::RawDiscarded,
             VersionKind::CameraJpeg if has_raw => ExclusionReason::RawTwin,
             VersionKind::CameraJpeg | VersionKind::Export => ExclusionReason::Export,
             VersionKind::Resized => ExclusionReason::Resized,
         };
-        let content = |ci: usize| an[cands[ci].rep].content_id;
+        let content = |ci: usize| all[cands[ci].rep].content_id;
         let library_master = cands[anchor].library;
 
         // Maestro: el elegido a mano o el primero según la política. Con el ancla en la
@@ -705,7 +823,8 @@ pub fn build(input: &PlanInput) -> Plan {
                 kept.push(ci);
             }
         }
-        let mut extras = kept.len() - 1;
+        // Las versiones extra que la familia ya tiene en la biblioteca ocupan cupo.
+        let mut extras = kept.len() - 1 + library_master.map_or(0, lib_extras_of);
         for &(ci, k) in &ordered {
             if ci != master
                 && !kept.contains(&ci)
@@ -741,10 +860,10 @@ pub fn build(input: &PlanInput) -> Plan {
             if ci == master {
                 fate[rep] = None;
             } else if kept.contains(&ci) {
+                // Versión extra: se nombra con la raíz del maestro (también si el maestro ya
+                // está en la biblioteca).
                 fate[rep] = None;
-                if library_master.is_none() {
-                    extra_of.insert(rep, (cands[master].rep, k));
-                }
+                extra_of.insert(rep, (cands[master].rep, k));
             } else {
                 fate[rep] = Some(match library_master {
                     Some(item) => Fate::Exclude { reason: reason_for(k), keeper: None, library_item: Some(item) },
@@ -816,7 +935,7 @@ pub fn build(input: &PlanInput) -> Plan {
         let a = &an[r];
         let p = a.file.path.to_string_lossy();
         (
-            an[m].file.path.to_string_lossy().to_lowercase(),
+            all[m].file.path.to_string_lossy().to_lowercase(),
             priority_of(k),
             std::cmp::Reverse(pixels(a).unwrap_or(0)),
             std::cmp::Reverse(a.file.size),
@@ -824,18 +943,40 @@ pub fn build(input: &PlanInput) -> Plan {
             p.to_lowercase(),
         )
     });
-    let mut label_count: HashMap<(usize, VersionKind), u32> = HashMap::new();
     for (r, m, k) in extras {
-        let Some((dir, stem, category, date)) = named.get(&m).cloned() else { continue };
-        let count = label_count.entry((m, k)).or_insert(0);
-        *count += 1;
+        let (dir, stem, category, date) = match named.get(&m).or_else(|| lib_name.get(&m)) {
+            Some(v) => v.clone(),
+            // Sin maestro con nombre no hay raíz que etiquetar: se nombra como foto propia.
+            None => {
+                let res = dates.get(&an[r].content_id).copied().unwrap_or(DateResolution { date: None, suggestion: None });
+                let category = if res.date.is_some() { Category::Dated } else { Category::Undated };
+                let dir = category_dir(category, res.date.as_ref().map(|d| &d.dt));
+                let base = match &res.date {
+                    Some(d) => base_stem(&d.dt),
+                    None => sanitize_stem(an[r].file.path.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
+                };
+                let stem = alloc.allocate(&dir, &base);
+                let dest_rel = join_rel(&dir, &stem, &normalize_ext(&an[r].file.ext));
+                fate[r] = Some(Fate::Import { dest_rel, category, date: res.date });
+                continue;
+            }
+        };
         let label = match k {
             VersionKind::Raw => "raw",
             VersionKind::CameraJpeg => "jpg",
             VersionKind::Export => "export",
             VersionKind::Resized => "reducida",
         };
-        let base = if *count == 1 { format!("{stem} ({label})") } else { format!("{stem} ({label} {count})") };
+        // Primera etiqueta libre respecto de lo que ya hay en la biblioteca y en el lote:
+        // `(export)`, `(export 2)`, `(export 3)`…
+        let mut count = 1u32;
+        let base = loop {
+            let b = if count == 1 { format!("{stem} ({label})") } else { format!("{stem} ({label} {count})") };
+            if !alloc.is_taken(&dir, &b) {
+                break b;
+            }
+            count += 1;
+        };
         let extra_stem = alloc.allocate(&dir, &base);
         let dest_rel = join_rel(&dir, &extra_stem, &normalize_ext(&an[r].file.ext));
         fate[r] = Some(Fate::Import { dest_rel, category, date });
@@ -899,7 +1040,13 @@ pub fn build(input: &PlanInput) -> Plan {
                 },
                 Fate::CompanionOf { primary, kind } => match resolve_final(primary, fate, finals, depth + 1) {
                     Final::Import { dest_rel, .. } => Final::Companion { primary, kind, dest_rel },
-                    Final::Exclude { reason, keeper, library_item } => Final::Exclude { reason, keeper, library_item },
+                    // El compañero de algo que queda fuera no hereda su clase de clon: queda en
+                    // su lugar y nunca se propone para eliminar (revisión, hallazgo 3).
+                    Final::Exclude { .. } => Final::Exclude {
+                        reason: ExclusionReason::CompanionOfExcluded,
+                        keeper: Some(primary),
+                        library_item: None,
+                    },
                     Final::Companion { .. } | Final::Orphan => Final::Orphan,
                 },
             }
@@ -945,7 +1092,7 @@ pub fn build(input: &PlanInput) -> Plan {
     };
     // Ids de familia en orden de ruta del maestro (o del ancla en la biblioteca).
     let mut fam_keys: Vec<(usize, usize)> = family_master.iter().map(|(&a, &m)| (a, m)).collect();
-    fam_keys.sort_by(|x, y| path_order(&an[x.1].file.path, &an[y.1].file.path));
+    fam_keys.sort_by(|x, y| path_order(&all[x.1].file.path, &all[y.1].file.path));
     let family_ids: HashMap<usize, u32> = fam_keys.iter().enumerate().map(|(n, &(a, _))| (a, n as u32 + 1)).collect();
 
     let mut entries = Vec::with_capacity(kept.len());
@@ -975,6 +1122,9 @@ pub fn build(input: &PlanInput) -> Plan {
                 PlanAction::Companion { primary: entry_of[primary].expect("principal sin entrada"), kind, dest_rel }
             }
             Final::Exclude { reason, keeper, library_item } => {
+                if reason == ExclusionReason::CompanionOfExcluded {
+                    summary.companions_excluded += 1;
+                }
                 if media && is_clone_reason(reason) {
                     summary.clone_bytes += a.file.size;
                 }
@@ -983,6 +1133,8 @@ pub fn build(input: &PlanInput) -> Plan {
                         ExclusionReason::Duplicate => summary.duplicates += 1,
                         ExclusionReason::AlreadyInLibrary => summary.already_in_library += 1,
                         ExclusionReason::RawTwin => summary.raw_twins += 1,
+                        ExclusionReason::RawDiscarded => summary.raw_discarded += 1,
+                        ExclusionReason::CompanionOfExcluded => {}
                         ExclusionReason::Export => summary.exports += 1,
                         ExclusionReason::Resized => summary.resized += 1,
                         ExclusionReason::NearDuplicateDiscarded => summary.near_discarded += 1,
@@ -1001,6 +1153,7 @@ pub fn build(input: &PlanInput) -> Plan {
         };
         let family = if media && in_family {
             family_of_content.get(&a.content_id).map(|&(anchor, kind, is_master)| FamilyRef {
+                library_item: cands[anchor].library,
                 id: family_ids[&anchor],
                 kind,
                 master: is_master && matches!(action, PlanAction::Import { .. }),
@@ -1025,7 +1178,10 @@ pub fn build(input: &PlanInput) -> Plan {
         matches!(
             finals.get(m),
             Some(Some(Final::Exclude {
-                reason: ExclusionReason::RawTwin | ExclusionReason::Export | ExclusionReason::Resized,
+                reason: ExclusionReason::RawTwin
+                    | ExclusionReason::RawDiscarded
+                    | ExclusionReason::Export
+                    | ExclusionReason::Resized,
                 ..
             }))
         )

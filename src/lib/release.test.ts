@@ -21,6 +21,7 @@ const overview = (over: Partial<Record<string, number>> = {}): ReleaseOverview =
   classes: [
     { class: "duplicates", count: over.duplicates ?? 10, bytes: 1000 },
     { class: "raw_twins", count: over.raw_twins ?? 4, bytes: 40 },
+    { class: "raw_discarded", count: over.raw_discarded ?? 1, bytes: 25 },
     { class: "exports", count: over.exports ?? 2, bytes: 20 },
     { class: "resized", count: over.resized ?? 3, bytes: 3 },
     { class: "near_discarded", count: over.near_discarded ?? 0, bytes: 0 },
@@ -36,9 +37,9 @@ test("in_library solo existe para lotes importados copiando", () => {
   assert.equal(available("duplicates", "move"), true);
 });
 
-test("selección inicial: todas las clases con archivos, in_library según el modo", () => {
+test("selección inicial: clases con archivos salvo gemelos y RAW descartados, in_library según el modo", () => {
   const move = initialSelection(overview(), "move");
-  assert.deepEqual([...move.selected].sort(), ["duplicates", "exports", "raw_twins", "resized"]);
+  assert.deepEqual([...move.selected].sort(), ["duplicates", "exports", "resized"]);
   const copy = initialSelection(overview(), "copy");
   assert.ok(copy.selected.has("in_library"));
   assert.equal(copy.reviewed.size, 0);
@@ -56,7 +57,7 @@ test("exportaciones y reescaladas exigen revisión antes de preparar", () => {
   const t = toggleClass(toggleClass(initialSelection(overview(), "move"), "exports", "move"), "resized", "move");
   assert.equal(canStage(overview(), t, "move"), true);
   // Las clases seguras no piden revisión.
-  assert.deepEqual(pendingReview(overview(), { selected: new Set(["duplicates", "raw_twins"]), reviewed: new Set() }), []);
+  assert.deepEqual(pendingReview(overview(), { selected: new Set(["duplicates", "in_library"]), reviewed: new Set() }), []);
   // Una clase marcada sin archivos no exige revisión.
   assert.deepEqual(pendingReview(overview(), { selected: new Set(["near_discarded"]), reviewed: new Set() }), []);
 });
@@ -130,4 +131,15 @@ test("la eliminación exige la cantidad exacta", () => {
   assert.equal(parseConfirmCount("1.000.000"), 1000000);
   assert.equal(parseConfirmCount("-3"), null);
   assert.equal(parseConfirmCount("1,234"), null);
+});
+
+test("gemelos JPG y RAW descartados vienen desmarcados y, si se marcan, exigen revisión", () => {
+  let s = initialSelection(overview(), "move");
+  assert.equal(s.selected.has("raw_twins"), false);
+  assert.equal(s.selected.has("raw_discarded"), false);
+  s = toggleClass(s, "raw_twins", "move");
+  s = toggleClass(s, "raw_discarded", "move");
+  assert.deepEqual(pendingReview(overview(), s), ["raw_twins", "raw_discarded", "exports", "resized"]);
+  s = markReviewed(markReviewed(markReviewed(markReviewed(s, "raw_twins"), "raw_discarded"), "exports"), "resized");
+  assert.equal(canStage(overview(), s, "move"), true);
 });

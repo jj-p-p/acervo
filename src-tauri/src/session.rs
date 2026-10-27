@@ -233,7 +233,13 @@ impl ImportSession {
                 | ("raw_twins", PlanAction::Exclude { reason: R::RawTwin, .. })
                 | ("exports", PlanAction::Exclude { reason: R::Export, .. })
                 | ("resized", PlanAction::Exclude { reason: R::Resized, .. })
-                | ("excluded", PlanAction::Exclude { reason: R::ExcludedFolder | R::NearDuplicateDiscarded, .. })
+                | (
+                    "excluded",
+                    PlanAction::Exclude {
+                        reason: R::ExcludedFolder | R::NearDuplicateDiscarded | R::RawDiscarded | R::CompanionOfExcluded,
+                        ..
+                    }
+                )
         )
     }
 

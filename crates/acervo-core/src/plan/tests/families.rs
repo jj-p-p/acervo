@@ -124,7 +124,7 @@ fn preset_best_plus_one() {
 fn preset_only_jpg_makes_the_raw_a_clone_of_the_jpg() {
     assert_eq!(
         outcomes(&run(only_jpg())),
-        [format!("RawTwin -> {JPG}"), format!("{S}.jpg"), format!("Export -> {JPG}"), format!("Export -> {JPG}")]
+        [format!("RawDiscarded -> {JPG}"), format!("{S}.jpg"), format!("Export -> {JPG}"), format!("Export -> {JPG}")]
     );
 }
 
@@ -177,7 +177,7 @@ fn force_clone_never_leaves_a_family_without_versions() {
         d.policy = raw_plus_jpg();
         d.force_clone.insert(0);
     });
-    assert_eq!(outcomes(&p), [format!("RawTwin -> {JPG}"), format!("{S}.jpg"), format!("Export -> {JPG}"), format!("Export -> {JPG}")]);
+    assert_eq!(outcomes(&p), [format!("RawDiscarded -> {JPG}"), format!("{S}.jpg"), format!("Export -> {JPG}"), format!("Export -> {JPG}")]);
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn force_keep_and_forced_master_override_the_policy() {
     let p = run_with(&family(), |d| {
         d.forced_masters.insert(2);
     });
-    assert_eq!(outcomes(&p), [format!("RawTwin -> {LR}"), format!("RawTwin -> {LR}"), format!("{S}.jpg"), format!("Export -> {LR}")]);
+    assert_eq!(outcomes(&p), [format!("RawDiscarded -> {LR}"), format!("RawTwin -> {LR}"), format!("{S}.jpg"), format!("Export -> {LR}")]);
 }
 
 #[test]
@@ -210,10 +210,10 @@ fn family_refs_and_families_api() {
     assert_eq!(
         refs,
         vec![
-            Some(FamilyRef { id: 1, kind: Raw, master: true }),
-            Some(FamilyRef { id: 1, kind: CameraJpeg, master: false }),
-            Some(FamilyRef { id: 1, kind: Exp, master: false }),
-            Some(FamilyRef { id: 1, kind: Exp, master: false }),
+            Some(FamilyRef { id: 1, kind: Raw, master: true, library_item: None }),
+            Some(FamilyRef { id: 1, kind: CameraJpeg, master: false, library_item: None }),
+            Some(FamilyRef { id: 1, kind: Exp, master: false, library_item: None }),
+            Some(FamilyRef { id: 1, kind: Exp, master: false, library_item: None }),
         ]
     );
     let mut d = PlanDecisions { policy: raw_plus_jpg(), ..Default::default() };
@@ -277,11 +277,12 @@ fn whatsapp_copy_of_a_burst_frame_matches_two_masters_and_is_kept() {
 }
 
 #[test]
-fn companion_of_a_clone_follows_the_clone() {
+fn companion_of_a_clone_stays_out_and_is_never_a_clone() {
     let mut an = family();
     an.push(file("C:/lr/DSC01234-Edit.xmp", 50));
     let p = plan(&an);
-    assert_eq!(outcome(&p, "C:/lr/DSC01234-Edit.xmp"), format!("Export -> {RAW}"));
+    // Revisión, hallazgo 3: queda en su lugar con su propia razón (apunta a su principal).
+    assert_eq!(outcome(&p, "C:/lr/DSC01234-Edit.xmp"), format!("CompanionOfExcluded -> {LR}"));
     let p = run_with(&an, |d| d.policy = everything());
     assert_eq!(dest(&p, "C:/lr/DSC01234-Edit.xmp"), format!("{S} (export).xmp"));
 }
@@ -320,8 +321,9 @@ fn export_and_resized_distance_bounds() {
     assert_eq!(outcome(&plan(&[m(), exp(H ^ 0xFFF)]), "C:/e/x.jpg"), "Export -> C:/cam/A.JPG");
     assert!(matches!(entry(&plan(&[m(), exp(H ^ 0x1FFF)]), "C:/e/x.jpg").action, PlanAction::Import { .. }));
     let wa = |h: u64| px(visual(file("C:/wa/y.jpg", 3), h, 1600, 1067), 1600, 1067);
-    assert_eq!(outcome(&plan(&[m(), wa(H ^ 0x3F)]), "C:/wa/y.jpg"), "Resized -> C:/cam/A.JPG");
-    assert!(matches!(entry(&plan(&[m(), wa(H ^ 0x7F)]), "C:/wa/y.jpg").action, PlanAction::Import { .. }));
+    // El maestro tiene fecha EXIF: el umbral de reescalada es 3 (revisión, hallazgo 6).
+    assert_eq!(outcome(&plan(&[m(), wa(H ^ 0x7)]), "C:/wa/y.jpg"), "Resized -> C:/cam/A.JPG");
+    assert!(matches!(entry(&plan(&[m(), wa(H ^ 0xF)]), "C:/wa/y.jpg").action, PlanAction::Import { .. }));
 }
 
 #[test]

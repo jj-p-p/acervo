@@ -155,7 +155,6 @@ fn world_with_new_export_of_b() -> World {
 }
 
 #[test]
-#[ignore = "bug: una versión conservada que pertenece a una familia ya en la biblioteca sale del plan con family = None y nombre `_2` en vez de unirse a la familia con etiqueta `(export)` (ADR-0016)"]
 fn a_new_version_from_another_disk_joins_its_family_in_the_library() {
     let w = world_with_new_export_of_b();
     let master_fam = family_of(&w, "2020/05/2020-05-01 10.00.00.arw").expect("B tiene familia");
@@ -173,7 +172,6 @@ fn a_new_version_from_another_disk_joins_its_family_in_the_library() {
 }
 
 #[test]
-#[ignore = "bug: los clones de un maestro que ya está en la biblioteca (gemelo JPG, exportación, reescalada) traídos en una importación posterior se importan como fotos nuevas; solo se detectan las copias idénticas byte a byte, porque `LibraryIndex` no lleva metadatos ni dHash de lo importado (ADR-0015)"]
 fn clones_of_a_master_already_in_the_library_are_detected_in_a_later_import() {
     // Primera importación: solo el RAW de B.
     let w = World::new();

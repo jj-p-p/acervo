@@ -33,7 +33,9 @@ run_mutation "cancelar no detiene la importación" $E \
 run_mutation "deshacer en orden directo" $E \
   "batch_id = ?1 AND state = 'done' ORDER BY seq DESC, id DESC" "batch_id = ?1 AND state = 'done' ORDER BY seq ASC, id ASC" "$CORE"
 run_mutation "deshacer ignora lotes posteriores" $E \
-  'if let Some(l) = later {' 'if let Some(l) = later.filter(|_| false) {' "$CORE"
+  'if let Some(l) = later_batch(lib, batch)? {
+        return Err(' 'if let Some(l) = later_batch(lib, batch)?.filter(|_| false) {
+        return Err(' "$CORE"
 run_mutation "recuperación da por buena cualquier copia" $E \
   'let complete = fs.exists(&dst) && fs.hash_file(&dst).map(|h| h == op.hash).unwrap_or(false);' 'let complete = fs.exists(&dst);' "$CORE"
 run_mutation "recuperación no devuelve un movido alterado" $E \
@@ -43,7 +45,7 @@ run_mutation "recuperación da por eliminado un origen presente" $E \
                 report.failed += 1;' 'interrumpida; el origen quedó en su lugar")?;
                 report.failed += 0;' "$CORE"
 run_mutation "restaurar origen sin verificar la copia de vuelta" $E \
-  'if fs.hash_file(&partial)? != op.hash {' 'if false {' "$CORE"
+  'if fs.hash_file_uncached(&partial)? != op.hash {' 'if false {' "$CORE"
 
 # --- salvaguardas de eliminación
 run_mutation "eliminar copia propia aunque cambió" $L \

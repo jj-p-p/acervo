@@ -248,12 +248,12 @@ fn raw_twin_when_everything_matches_even_in_another_folder_and_rotated() {
 }
 
 #[test]
-fn raw_twin_requires_same_stem_but_a_renamed_camera_jpg_is_an_export() {
+fn raw_twin_requires_same_stem_and_a_renamed_camera_jpg_is_kept() {
     assert!(!is_twin(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/a/DSC01235.JPG", 2, d0())));
-    assert_eq!(
-        clone_class(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/b/vacaciones 3.JPG", 2, d0())),
-        Some(ExclusionReason::Export)
-    );
+    // Un JPG de la misma cámara con Software de cámara no puede ser exportación (revisión,
+    // hallazgo 4): sin la raíz del RAW no hay forma de distinguirlo de otra toma de una
+    // ráfaga, así que se importa como foto propia.
+    assert_eq!(clone_class(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/b/vacaciones 3.JPG", 2, d0())), None);
 }
 
 #[test]
@@ -425,7 +425,7 @@ fn sony_xml_follows_its_video() {
 }
 
 #[test]
-fn companion_of_excluded_primary_inherits_exclusion() {
+fn companion_of_excluded_primary_stays_out_with_its_own_reason() {
     let an = vec![
         file("C:/a/C0001.MP4", 1),
         file("C:/a/C0001M01.XML", 5),
@@ -434,7 +434,12 @@ fn companion_of_excluded_primary_inherits_exclusion() {
     ];
     let p = plan(&an);
     assert_eq!(excluded(&p, "C:/b/C0001.MP4"), (ExclusionReason::Duplicate, Some("C:/a/C0001.MP4".into()), None));
-    assert_eq!(excluded(&p, "C:/b/C0001M01.XML"), (ExclusionReason::Duplicate, Some("C:/a/C0001.MP4".into()), None));
+    // Revisión, hallazgo 3: el compañero no hereda la clase de clon (nunca se propone para
+    // eliminar); queda fuera con su propia razón y apunta a su principal.
+    assert_eq!(
+        excluded(&p, "C:/b/C0001M01.XML"),
+        (ExclusionReason::CompanionOfExcluded, Some("C:/b/C0001.MP4".into()), None)
+    );
     assert!(matches!(entry(&p, "C:/a/C0001M01.XML").action, PlanAction::Companion { .. }));
     // Los compañeros excluidos no cuentan como duplicados de medios.
     assert_eq!(p.summary.duplicates, 1);
@@ -634,3 +639,4 @@ fn folders_lists_media_dirs_with_exclusion_flag() {
 }
 
 mod families;
+mod review;

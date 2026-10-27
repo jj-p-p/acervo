@@ -321,8 +321,8 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
         >
           <p>
             {s.mode === "move"
-              ? "Los archivos movidos vuelven a su carpeta original (los que venían de otro disco se copian de vuelta con verificación)."
-              : "Se quitan de la biblioteca las copias de este lote (solo si siguen idénticas). Los originales no se tocan."}
+              ? "Los archivos movidos vuelven a su carpeta original (los que venían de otro disco se copian de vuelta con verificación). Si un archivo no puede volver, su copia se conserva en la biblioteca."
+              : "Se quitan de la biblioteca solo las copias cuyo original sigue intacto en su lugar. Si borraste o cambiaste un original, su copia se conserva en la biblioteca. Los originales no se tocan."}
           </p>
         </Dialog>
       )}

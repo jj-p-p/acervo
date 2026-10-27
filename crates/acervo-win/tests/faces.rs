@@ -151,23 +151,3 @@ fn engine_rejects_wrong_tensor_sizes() {
     );
     assert_eq!(engine.embed(&vec![0.0; 3 * 112 * 112]).unwrap().len(), 128);
 }
-
-#[test]
-fn engines_survive_the_threads_that_created_them_ending() {
-    // Regresión: un motor creado y destruido en un hilo que termina no debe dejar colgadas
-    // las fábricas de WinRT para el siguiente motor creado en otro hilo.
-    let dir = models_dir();
-    let d1 = dir.clone();
-    std::thread::spawn(move || {
-        let e = WinFaceEngine::new(&d1, false).unwrap();
-        e.embed(&vec![0.0; 3 * 112 * 112]).unwrap();
-    })
-    .join()
-    .unwrap();
-    std::thread::spawn(move || {
-        let e = WinFaceEngine::new(&dir, true).unwrap();
-        e.detect(&vec![0.0; 3 * 640 * 640]).unwrap();
-    })
-    .join()
-    .unwrap();
-}

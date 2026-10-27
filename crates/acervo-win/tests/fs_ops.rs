@@ -166,3 +166,76 @@ fn volume_and_free_space() {
         break;
     }
 }
+
+/// Pone o quita en `path` un punto de reparación con una etiqueta propia (no de Microsoft,
+/// con GUID). A diferencia de un enlace simbólico, no requiere privilegios, y basta para
+/// ejercitar la salvaguarda de `remove_file` contra puntos de reparación.
+fn set_custom_reparse_point(path: &Path, set: bool) {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        OPEN_EXISTING,
+    };
+    use windows::Win32::System::Ioctl::{FSCTL_DELETE_REPARSE_POINT, FSCTL_SET_REPARSE_POINT};
+    use windows::Win32::System::IO::DeviceIoControl;
+
+    const TAG: u32 = 0x0000_7A11; // sin el bit de Microsoft: exige GUID
+    const GUID: [u8; 16] = *b"AcervoPruebaRP01";
+    let payload: &[u8] = if set { b"datos de prueba" } else { b"" };
+    // REPARSE_GUID_DATA_BUFFER: etiqueta, largo de datos, reservado, GUID, datos.
+    let mut buf = Vec::new();
+    buf.extend_from_slice(&TAG.to_le_bytes());
+    buf.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    buf.extend_from_slice(&GUID);
+    buf.extend_from_slice(payload);
+    unsafe {
+        let h = CreateFileW(
+            &HSTRING::from(path.as_os_str()),
+            GENERIC_WRITE.0,
+            FILE_SHARE_READ,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+        .unwrap();
+        let code = if set {
+            FSCTL_SET_REPARSE_POINT
+        } else {
+            FSCTL_DELETE_REPARSE_POINT
+        };
+        let r = DeviceIoControl(
+            h,
+            code,
+            Some(buf.as_ptr() as *const _),
+            buf.len() as u32,
+            None,
+            0,
+            None,
+            None,
+        );
+        let _ = CloseHandle(h);
+        r.unwrap();
+    }
+}
+
+#[test]
+fn remove_file_refuses_reparse_points() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("con-reparacion.jpg");
+    write(&p, b"contenido");
+    set_custom_reparse_point(&p, true);
+    use std::os::windows::fs::MetadataExt;
+    assert_ne!(
+        std::fs::symlink_metadata(&p).unwrap().file_attributes() & 0x400,
+        0
+    );
+    let err = WinFs.remove_file(&p).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+    assert!(WinFs.exists(&p));
+    // Limpieza: se quita el punto de reparación y el archivo vuelve a ser normal.
+    set_custom_reparse_point(&p, false);
+    WinFs.remove_file(&p).unwrap();
+}

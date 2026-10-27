@@ -113,4 +113,5 @@ test("la eliminación exige la cantidad exacta", () => {
   assert.equal(parseConfirmCount("007"), 7);
   assert.equal(parseConfirmCount("1.000.000"), 1000000);
   assert.equal(parseConfirmCount("-3"), null);
+  assert.equal(parseConfirmCount("1,234"), null);
 });

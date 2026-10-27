@@ -37,6 +37,7 @@ test("parseCivil valida cada campo", () => {
   assert.equal(parseCivil("2019-13-01 00:00:00"), null);
   assert.equal(parseCivil("2019-00-01 00:00:00"), null);
   assert.equal(parseCivil("2019-04-31 00:00:00"), null);
+  assert.equal(parseCivil("2019-03-00 12:00:00"), null);
   assert.equal(parseCivil("2019-04-30 24:00:00"), null);
   assert.equal(parseCivil("2019-04-30 23:60:00"), null);
   assert.equal(parseCivil("2019-04-30 23:59:60"), null);

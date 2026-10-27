@@ -180,7 +180,8 @@ mod tests {
     #[test]
     fn fill_bytes_and_dht_are_skipped() {
         let mut j = vec![0xff, 0xd8, 0xff, 0xff, 0xff];
-        j.extend_from_slice(&[0xc4, 0x00, 0x04, 0x00, 0x00]);
+        // DHT con cuerpo suficiente para que, si se confundiera con un SOF, diera otras medidas.
+        j.extend_from_slice(&[0xc4, 0x00, 0x08, 0x00, 0x10, 0x20, 0x30, 0x40, 0x50]);
         j.extend_from_slice(&tiny_jpeg(33, 44, 0)[2..]);
         assert_eq!(sof_dims(&mut SliceSrc(&j)), Some((33, 44)));
     }

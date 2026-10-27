@@ -52,3 +52,5 @@ run_mutation "Detección: AVIF con marca mif1 tomado como HEIF" $T/detect.rs \
   'if has(&[b"avif", b"avis"]) {' 'if false {' "$META"
 run_mutation "XML de Sony: busca cualquier elemento" $T/sony_xml.rs \
   'let tag = find(s.as_bytes(), b"<CreationDate")?;' 'let tag = find(s.as_bytes(), b"<")?;' "$META"
+run_mutation "MTS: campo de adaptación no se salta" $T/mts.rs \
+  'start += 1 + s[4] as usize;' 'start += 0;' "$META"

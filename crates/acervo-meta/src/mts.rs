@@ -263,6 +263,22 @@ mod tests {
     }
 
     #[test]
+    fn adaptation_field_is_skipped() {
+        // Paquetes con campo de adaptación (afc = 3) de 7 bytes de relleno antes del payload.
+        let sei = mdpm_sei(0x06, 2014, 5, 6, 7, 8, 9);
+        let mut f = Vec::new();
+        for (i, chunk) in sei.chunks(176).chain(std::iter::repeat_n(&[0xaau8; 176][..], 3)).enumerate() {
+            let mut p = vec![0x47, 0x40, 0x11, 0x30 | (i as u8 & 0x0f), 7];
+            p.extend_from_slice(&[0xff; 7]);
+            p.extend_from_slice(chunk);
+            p.resize(188, 0xaa);
+            f.extend(p);
+        }
+        let t = run(&f).unwrap();
+        assert_eq!(t.dt, DateTime::new(2014, 5, 6, 7, 8, 9).unwrap());
+    }
+
+    #[test]
     fn non_ts_is_corrupt() {
         let mut m = MediaMeta::empty(Format::Mts);
         assert!(parse(&mut SliceSrc(&[0u8; 1000]), &mut m).is_err());

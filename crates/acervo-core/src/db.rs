@@ -1,1 +1,686 @@
-//! Pista C. Ver docs/01-arquitectura.md y docs/02-plan.md.
+//! Base de datos de la biblioteca (`<Biblioteca>/.acervo/acervo.db`, ADR-0007 y ADR-0008).
+//!
+//! SQLite en modo WAL con `synchronous=FULL` y claves foráneas activas. El esquema se
+//! migra con `user_version`. La conexión vive tras un `Mutex` para que `Library` sea
+//! `Send + Sync`; cada operación toma el candado el tiempo justo.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::model::{
+    Category, CompanionKind, DateSource, DateTime, ExclusionReason, Hash32, ImportMode,
+    MediaKind, VersionKind,
+};
+
+pub mod faces;
+
+/// Error del núcleo en persistencia y ejecución.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("error de la base de datos: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("error de archivo: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("espacio insuficiente: se necesitan {needed} bytes y hay {free} libres")]
+    NoSpace { needed: u64, free: u64 },
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Versión del esquema que entiende este código.
+pub const SCHEMA_VERSION: i64 = 1;
+
+const MIGRATION_1: &str = r#"
+CREATE TABLE batches (
+    id          INTEGER PRIMARY KEY,
+    kind        TEXT NOT NULL CHECK (kind IN ('import', 'adjust', 'release')),
+    mode        TEXT CHECK (mode IN ('copy', 'move')),
+    -- Lote de liberación: lote de importación del que salen sus candidatos (ADR-0014).
+    parent_batch INTEGER REFERENCES batches(id),
+    sources     TEXT NOT NULL DEFAULT '[]',
+    state       TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed', 'cancelled', 'undone')),
+    started_at  TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE TABLE items (
+    id            INTEGER PRIMARY KEY,
+    rel_path      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    hash          BLOB NOT NULL,
+    size          INTEGER NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('image', 'raw', 'video')),
+    format        TEXT NOT NULL,
+    category      TEXT NOT NULL CHECK (category IN ('dated', 'screenshot', 'undated')),
+    capture       TEXT,
+    date_source   TEXT,
+    make          TEXT,
+    model         TEXT,
+    serial        TEXT,
+    lens          TEXT,
+    software      TEXT,
+    iso           INTEGER,
+    exposure      TEXT,
+    f_number      REAL,
+    focal_mm      REAL,
+    width         INTEGER,
+    height        INTEGER,
+    orientation   INTEGER,
+    duration_ms   INTEGER,
+    lat           REAL,
+    lon           REAL,
+    city          TEXT,
+    region        TEXT,
+    country       TEXT,
+    country_code  TEXT,
+    rating        INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
+    favorite      INTEGER NOT NULL DEFAULT 0,
+    description   TEXT NOT NULL DEFAULT '',
+    dhash         INTEGER,
+    original_path TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    batch_id      INTEGER REFERENCES batches(id),
+    added_at      TEXT NOT NULL,
+    thumb_state   INTEGER NOT NULL DEFAULT 0,
+    faces_state   INTEGER NOT NULL DEFAULT 0,
+    -- Familia de versiones de una misma toma (ADR-0016): estable dentro de la biblioteca.
+    family_id     INTEGER,
+    version_kind  TEXT CHECK (version_kind IN ('raw', 'camera_jpeg', 'export', 'resized')),
+    is_master     INTEGER NOT NULL DEFAULT 1,
+    -- 1 mientras la operación que lo trae a la biblioteca no termina (ADR-0007).
+    pending       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX items_capture ON items (capture);
+CREATE INDEX items_hash ON items (hash);
+CREATE INDEX items_batch ON items (batch_id);
+CREATE INDEX items_faces_state ON items (faces_state);
+CREATE INDEX items_thumb_state ON items (thumb_state);
+CREATE INDEX items_family ON items (family_id);
+
+CREATE TABLE companions (
+    id       INTEGER PRIMARY KEY,
+    item_id  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    rel_path TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    kind     TEXT NOT NULL,
+    hash     BLOB NOT NULL,
+    size     INTEGER NOT NULL,
+    pending  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX companions_item ON companions (item_id);
+
+CREATE TABLE tags (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE item_tags (
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    tag_id  INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (item_id, tag_id)
+);
+CREATE INDEX item_tags_tag ON item_tags (tag_id);
+
+CREATE TABLE people (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    cover_face_id INTEGER,
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE faces (
+    id                  INTEGER PRIMARY KEY,
+    item_id             INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+    score               REAL NOT NULL,
+    landmarks           BLOB NOT NULL,
+    embedding           BLOB NOT NULL,
+    person_id           INTEGER REFERENCES people(id) ON DELETE SET NULL,
+    cluster_id          INTEGER,
+    suggested_person_id INTEGER REFERENCES people(id) ON DELETE SET NULL,
+    dismissed           INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX faces_item ON faces (item_id);
+CREATE INDEX faces_person ON faces (person_id);
+CREATE INDEX faces_cluster ON faces (cluster_id);
+CREATE INDEX faces_suggested ON faces (suggested_person_id);
+
+CREATE TABLE face_rejections (
+    face_id   INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    PRIMARY KEY (face_id, person_id)
+);
+
+CREATE TABLE ops (
+    id       INTEGER PRIMARY KEY,
+    batch_id INTEGER NOT NULL REFERENCES batches(id),
+    seq      INTEGER NOT NULL,
+    kind     TEXT NOT NULL CHECK (kind IN ('copy', 'move', 'remove_source', 'rename', 'stage', 'delete')),
+    -- Origen: ruta absoluta (importación, preparación y eliminación de liberar espacio) o
+    -- relativa a la biblioteca con '/' (renombre de ajuste de fecha, `kind = 'rename'`).
+    src      TEXT NOT NULL,
+    -- Destino: relativo a la biblioteca con '/', salvo en `stage` y `delete` (absoluto,
+    -- dentro de "<disco>\Acervo - para liberar\<lote>").
+    dst      TEXT NOT NULL,
+    size     INTEGER NOT NULL,
+    hash     BLOB NOT NULL,
+    state    TEXT NOT NULL CHECK (state IN ('pending', 'done', 'failed', 'undoing', 'undone')),
+    error    TEXT,
+    item_id  INTEGER,
+    companion_id INTEGER,
+    -- JSON con datos extra (ajuste de fecha: valores anteriores y nuevos del ítem).
+    data     TEXT
+);
+CREATE INDEX ops_batch ON ops (batch_id, seq);
+CREATE INDEX ops_state ON ops (state);
+CREATE INDEX ops_item ON ops (item_id);
+
+CREATE TABLE excluded (
+    id       INTEGER PRIMARY KEY,
+    batch_id INTEGER NOT NULL REFERENCES batches(id),
+    path     TEXT NOT NULL,
+    hash     BLOB NOT NULL,
+    reason   TEXT NOT NULL,
+    keeper   TEXT,
+    family_id    INTEGER,
+    version_kind TEXT
+);
+CREATE INDEX excluded_batch ON excluded (batch_id);
+
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#;
+
+/// Conexión a la base de una biblioteca.
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+impl Db {
+    /// Abre (o crea) la base en `path` y aplica las migraciones pendientes.
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    /// Base en memoria, para pruebas.
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        // `journal_mode` devuelve una fila; en memoria queda en "memory", y está bien.
+        let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        migrate(&mut conn)?;
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    /// Toma la conexión. Un pánico previo con el candado tomado no invalida la base
+    /// (SQLite garantiza la atomicidad), así que se recupera el guardia envenenado.
+    pub fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Cantidad de ítems visibles (sin los pendientes).
+    pub fn item_count(&self) -> Result<u64> {
+        let n: i64 =
+            self.conn().query_row("SELECT COUNT(*) FROM items WHERE pending = 0", [], |r| r.get(0))?;
+        Ok(n as u64)
+    }
+
+    /// Ítems cuyo estado de caras es `state` (0 = pendiente), por id ascendente.
+    pub fn items_by_faces_state(&self, state: i64, limit: u32) -> Result<Vec<WorkItem>> {
+        self.work_items(WorkColumn::Faces, state, limit)
+    }
+
+    /// Ítems cuyo estado de miniatura es `state` (0 = pendiente), por id ascendente.
+    pub fn items_by_thumb_state(&self, state: i64, limit: u32) -> Result<Vec<WorkItem>> {
+        self.work_items(WorkColumn::Thumb, state, limit)
+    }
+
+    fn work_items(&self, column: WorkColumn, state: i64, limit: u32) -> Result<Vec<WorkItem>> {
+        let sql = format!(
+            "SELECT id, rel_path, hash, kind FROM items
+             WHERE pending = 0 AND {} = ?1 ORDER BY id LIMIT ?2",
+            column.name()
+        );
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![state, limit], |r| {
+            Ok(WorkItem {
+                id: r.get(0)?,
+                rel_path: r.get(1)?,
+                hash: blob_hash(r.get::<_, Vec<u8>>(2)?),
+                kind: kind_from_str(&r.get::<_, String>(3)?).unwrap_or(MediaKind::Image),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Cantidad de ítems por estado de caras: (pendientes, terminados).
+    pub fn faces_progress(&self) -> Result<(u64, u64)> {
+        let conn = self.conn();
+        let pending: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM items WHERE pending = 0 AND faces_state = 0 AND kind != 'video'",
+            [],
+            |r| r.get(0),
+        )?;
+        let done: i64 =
+            conn.query_row("SELECT COUNT(*) FROM items WHERE pending = 0 AND faces_state != 0", [], |r| r.get(0))?;
+        Ok((pending as u64, done as u64))
+    }
+
+    pub fn set_faces_state(&self, item_id: i64, state: i64) -> Result<()> {
+        self.conn().execute("UPDATE items SET faces_state = ?1 WHERE id = ?2", params![state, item_id])?;
+        Ok(())
+    }
+
+    pub fn set_thumb_state(&self, item_id: i64, state: i64) -> Result<()> {
+        self.conn().execute("UPDATE items SET thumb_state = ?1 WHERE id = ?2", params![state, item_id])?;
+        Ok(())
+    }
+
+    /// Asigna el lugar (geocodificación inversa) de un ítem.
+    pub fn set_place(
+        &self,
+        item_id: i64,
+        city: Option<&str>,
+        region: Option<&str>,
+        country: Option<&str>,
+        country_code: Option<&str>,
+    ) -> Result<()> {
+        self.conn().execute(
+            "UPDATE items SET city = ?1, region = ?2, country = ?3, country_code = ?4 WHERE id = ?5",
+            params![city, region, country, country_code, item_id],
+        )?;
+        Ok(())
+    }
+
+    /// Ítems con GPS y sin lugar asignado: (id, lat, lon).
+    pub fn items_without_place(&self, limit: u32) -> Result<Vec<(i64, f64, f64)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, lat, lon FROM items
+             WHERE pending = 0 AND lat IS NOT NULL AND lon IS NOT NULL AND country IS NULL
+             ORDER BY id LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WorkColumn {
+    Faces,
+    Thumb,
+}
+
+impl WorkColumn {
+    fn name(self) -> &'static str {
+        match self {
+            WorkColumn::Faces => "faces_state",
+            WorkColumn::Thumb => "thumb_state",
+        }
+    }
+}
+
+/// Ítem para los trabajos en segundo plano (miniaturas, caras).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkItem {
+    pub id: i64,
+    pub rel_path: String,
+    pub hash: Hash32,
+    pub kind: MediaKind,
+}
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(Error::Invalid(format!(
+            "la biblioteca usa un esquema más nuevo ({version}) que esta versión de Acervo ({SCHEMA_VERSION})"
+        )));
+    }
+    if version < 1 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_1)?;
+        tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ conversiones
+
+/// Fecha y hora actuales en UTC, ISO 8601 (`2026-10-27T12:00:00Z`).
+pub fn now_iso() -> String {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let dt = DateTime::from_unix(secs);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second
+    )
+}
+
+/// `AAAA-MM-DD hh:mm:ss`, la forma en que la base guarda las fechas de captura.
+pub fn fmt_capture(dt: &DateTime) -> String {
+    dt.to_string()
+}
+
+/// Inversa estricta de [`fmt_capture`]; también acepta `T` como separador.
+pub fn parse_capture(s: &str) -> Option<DateTime> {
+    let b = s.as_bytes();
+    if b.len() != 19
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || (b[10] != b' ' && b[10] != b'T')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<u32> {
+        let part = &s[r];
+        if part.bytes().all(|c| c.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    DateTime::new(
+        num(0..4)? as i32,
+        num(5..7)? as u8,
+        num(8..10)? as u8,
+        num(11..13)? as u8,
+        num(14..16)? as u8,
+        num(17..19)? as u8,
+    )
+}
+
+pub fn blob_hash(v: Vec<u8>) -> Hash32 {
+    let mut out = [0u8; 32];
+    let n = v.len().min(32);
+    out[..n].copy_from_slice(&v[..n]);
+    Hash32(out)
+}
+
+pub fn kind_str(k: MediaKind) -> &'static str {
+    match k {
+        MediaKind::Image => "image",
+        MediaKind::Raw => "raw",
+        MediaKind::Video => "video",
+    }
+}
+
+pub fn kind_from_str(s: &str) -> Option<MediaKind> {
+    match s {
+        "image" => Some(MediaKind::Image),
+        "raw" => Some(MediaKind::Raw),
+        "video" => Some(MediaKind::Video),
+        _ => None,
+    }
+}
+
+pub fn category_str(c: Category) -> &'static str {
+    match c {
+        Category::Dated => "dated",
+        Category::Screenshot => "screenshot",
+        Category::Undated => "undated",
+    }
+}
+
+pub fn category_from_str(s: &str) -> Option<Category> {
+    match s {
+        "dated" => Some(Category::Dated),
+        "screenshot" => Some(Category::Screenshot),
+        "undated" => Some(Category::Undated),
+        _ => None,
+    }
+}
+
+pub fn date_source_str(d: DateSource) -> &'static str {
+    match d {
+        DateSource::Exif => "exif",
+        DateSource::ExifDigitized => "exif_digitized",
+        DateSource::Video => "video",
+        DateSource::SonyXml => "sony_xml",
+        DateSource::FileName => "file_name",
+        DateSource::FileNameAndMtime => "file_name_and_mtime",
+        DateSource::Manual => "manual",
+    }
+}
+
+pub fn date_source_from_str(s: &str) -> Option<DateSource> {
+    Some(match s {
+        "exif" => DateSource::Exif,
+        "exif_digitized" => DateSource::ExifDigitized,
+        "video" => DateSource::Video,
+        "sony_xml" => DateSource::SonyXml,
+        "file_name" => DateSource::FileName,
+        "file_name_and_mtime" => DateSource::FileNameAndMtime,
+        "manual" => DateSource::Manual,
+        _ => return None,
+    })
+}
+
+pub fn companion_str(k: CompanionKind) -> &'static str {
+    match k {
+        CompanionKind::SonyXml => "sony_xml",
+        CompanionKind::Thm => "thm",
+        CompanionKind::Aae => "aae",
+        CompanionKind::Xmp => "xmp",
+        CompanionKind::Srt => "srt",
+        CompanionKind::LiveVideo => "live_video",
+    }
+}
+
+pub fn companion_from_str(s: &str) -> Option<CompanionKind> {
+    Some(match s {
+        "sony_xml" => CompanionKind::SonyXml,
+        "thm" => CompanionKind::Thm,
+        "aae" => CompanionKind::Aae,
+        "xmp" => CompanionKind::Xmp,
+        "srt" => CompanionKind::Srt,
+        "live_video" => CompanionKind::LiveVideo,
+        _ => return None,
+    })
+}
+
+pub fn version_str(k: VersionKind) -> &'static str {
+    match k {
+        VersionKind::Raw => "raw",
+        VersionKind::CameraJpeg => "camera_jpeg",
+        VersionKind::Export => "export",
+        VersionKind::Resized => "resized",
+    }
+}
+
+pub fn version_from_str(s: &str) -> Option<VersionKind> {
+    [VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized]
+        .into_iter()
+        .find(|k| version_str(*k) == s)
+}
+
+pub fn mode_str(m: ImportMode) -> &'static str {
+    match m {
+        ImportMode::Copy => "copy",
+        ImportMode::Move => "move",
+    }
+}
+
+pub fn mode_from_str(s: &str) -> Option<ImportMode> {
+    match s {
+        "copy" => Some(ImportMode::Copy),
+        "move" => Some(ImportMode::Move),
+        _ => None,
+    }
+}
+
+pub fn reason_str(r: ExclusionReason) -> &'static str {
+    match r {
+        ExclusionReason::Duplicate => "duplicate",
+        ExclusionReason::AlreadyInLibrary => "already_in_library",
+        ExclusionReason::RawTwin => "raw_twin",
+        ExclusionReason::NearDuplicateDiscarded => "near_duplicate_discarded",
+        ExclusionReason::Export => "export",
+        ExclusionReason::Resized => "resized",
+        ExclusionReason::ExcludedFolder => "excluded_folder",
+    }
+}
+
+/// Raíz de una ruta relativa: sin la extensión del nombre (`2019/03/a.arw` → `2019/03/a`).
+pub fn rel_stem(rel: &str) -> &str {
+    let name_start = rel.rfind('/').map(|i| i + 1).unwrap_or(0);
+    match rel[name_start..].rfind('.') {
+        Some(dot) if dot > 0 => &rel[..name_start + dot],
+        _ => rel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creates_schema_and_reopens_without_migrating_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        {
+            let db = Db::open(&path).unwrap();
+            db.set_setting("tema", "oscuro").unwrap();
+            let v: i64 = db.conn().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(v, SCHEMA_VERSION);
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.setting("tema").unwrap().as_deref(), Some("oscuro"));
+        db.set_setting("tema", "claro").unwrap();
+        assert_eq!(db.setting("tema").unwrap().as_deref(), Some("claro"));
+        assert_eq!(db.setting("nada").unwrap(), None);
+    }
+
+    #[test]
+    fn uses_wal_full_sync_and_foreign_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("a.db")).unwrap();
+        let conn = db.conn();
+        let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        let sync: i64 = conn.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
+        let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode, "wal");
+        assert_eq!(sync, 2, "FULL");
+        assert_eq!(fk, 1);
+    }
+
+    #[test]
+    fn refuses_newer_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1).unwrap();
+        }
+        assert!(matches!(Db::open(&path), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn capture_round_trip_and_strict_parse() {
+        let dt = DateTime::new(2019, 3, 12, 18, 42, 7).unwrap();
+        assert_eq!(fmt_capture(&dt), "2019-03-12 18:42:07");
+        assert_eq!(parse_capture("2019-03-12 18:42:07"), Some(dt));
+        assert_eq!(parse_capture("2019-03-12T18:42:07"), Some(dt));
+        assert_eq!(parse_capture("2019-02-30 00:00:00"), None);
+        assert_eq!(parse_capture("2019-3-12 18:42:07"), None);
+        assert_eq!(parse_capture("2019-03-12 18:42:0x"), None);
+        assert_eq!(parse_capture("+019-03-12 18:42:07"), None);
+    }
+
+    #[test]
+    fn rel_stem_strips_only_the_name_extension() {
+        assert_eq!(rel_stem("2019/03/2019-03-12 18.42.07.arw"), "2019/03/2019-03-12 18.42.07");
+        assert_eq!(rel_stem("Sin fecha/sin.extension/archivo"), "Sin fecha/sin.extension/archivo");
+        assert_eq!(rel_stem("a.b/c.acervo.xmp"), "a.b/c.acervo");
+        assert_eq!(rel_stem(".oculto"), ".oculto");
+    }
+
+    #[test]
+    fn enum_strings_round_trip() {
+        for k in [MediaKind::Image, MediaKind::Raw, MediaKind::Video] {
+            assert_eq!(kind_from_str(kind_str(k)), Some(k));
+        }
+        for c in [Category::Dated, Category::Screenshot, Category::Undated] {
+            assert_eq!(category_from_str(category_str(c)), Some(c));
+        }
+        for d in [
+            DateSource::Exif,
+            DateSource::ExifDigitized,
+            DateSource::Video,
+            DateSource::SonyXml,
+            DateSource::FileName,
+            DateSource::FileNameAndMtime,
+            DateSource::Manual,
+        ] {
+            assert_eq!(date_source_from_str(date_source_str(d)), Some(d));
+            // Coincide con la serialización serde que ve la interfaz.
+            assert_eq!(serde_json::to_string(&d).unwrap(), format!("\"{}\"", date_source_str(d)));
+        }
+        for k in [
+            CompanionKind::SonyXml,
+            CompanionKind::Thm,
+            CompanionKind::Aae,
+            CompanionKind::Xmp,
+            CompanionKind::Srt,
+            CompanionKind::LiveVideo,
+        ] {
+            assert_eq!(companion_from_str(companion_str(k)), Some(k));
+            assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{}\"", companion_str(k)));
+        }
+        for k in [VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized] {
+            assert_eq!(version_from_str(version_str(k)), Some(k));
+            assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{}\"", version_str(k)));
+        }
+        for m in [ImportMode::Copy, ImportMode::Move] {
+            assert_eq!(mode_from_str(mode_str(m)), Some(m));
+        }
+        for r in [
+            ExclusionReason::Duplicate,
+            ExclusionReason::AlreadyInLibrary,
+            ExclusionReason::RawTwin,
+            ExclusionReason::NearDuplicateDiscarded,
+            ExclusionReason::Export,
+            ExclusionReason::Resized,
+            ExclusionReason::ExcludedFolder,
+        ] {
+            assert_eq!(serde_json::to_string(&r).unwrap(), format!("\"{}\"", reason_str(r)));
+        }
+    }
+
+    #[test]
+    fn now_iso_has_the_expected_shape() {
+        let s = now_iso();
+        assert_eq!(s.len(), 20);
+        assert!(s.ends_with('Z'));
+        assert!(parse_capture(&s[..19]).is_some());
+    }
+}

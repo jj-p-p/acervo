@@ -23,15 +23,26 @@ pub struct JobProgress {
     pub done: u64,
     pub total: u64,
     pub detail: Option<String>,
+    /// Bytes procesados y totales de la etapa (0 y 0 si no aplica).
+    pub bytes_done: u64,
+    pub bytes_total: u64,
 }
 
 impl JobProgress {
     pub fn new(job: &'static str, stage: &'static str, done: u64, total: u64, detail: Option<String>) -> Self {
-        Self { job, stage, done, total, detail }
+        Self { job, stage, done, total, detail, bytes_done: 0, bytes_total: 0 }
     }
 
     pub fn from_core(job: &'static str, p: Progress) -> Self {
-        Self { job, stage: p.stage, done: p.done, total: p.total, detail: p.detail }
+        Self {
+            job,
+            stage: p.stage,
+            done: p.done,
+            total: p.total,
+            detail: p.detail,
+            bytes_done: p.bytes_done,
+            bytes_total: p.bytes_total,
+        }
     }
 }
 

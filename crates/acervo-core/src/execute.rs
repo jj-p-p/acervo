@@ -107,6 +107,7 @@ struct Op {
     src: String,
     dst: String,
     hash: Hash32,
+    size: u64,
     state: String,
     item_id: Option<i64>,
     companion_id: Option<i64>,
@@ -116,7 +117,7 @@ struct Op {
 fn load_ops(lib: &Library, sql_where: &str, p: impl rusqlite::Params) -> Result<Vec<Op>> {
     let conn = lib.db().conn();
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, batch_id, kind, src, dst, hash, state, item_id, companion_id, data, seq FROM ops WHERE {sql_where}"
+        "SELECT id, batch_id, kind, src, dst, hash, state, item_id, companion_id, data, seq, size FROM ops WHERE {sql_where}"
     ))?;
     let rows = stmt.query_map(p, |r| {
         Ok(Op {
@@ -126,6 +127,7 @@ fn load_ops(lib: &Library, sql_where: &str, p: impl rusqlite::Params) -> Result<
             src: r.get(3)?,
             dst: r.get(4)?,
             hash: blob_hash(r.get(5)?),
+            size: r.get::<_, Option<i64>>(11)?.unwrap_or(0).max(0) as u64,
             state: r.get(6)?,
             item_id: r.get(7)?,
             companion_id: r.get(8)?,
@@ -370,6 +372,8 @@ pub fn execute(
     }
 
     let total = order.len() as u64;
+    let bytes_total: u64 = order.iter().map(|&i| plan.entries[i].size).sum();
+    let mut bytes_done = 0u64;
     let mut item_of_entry: HashMap<usize, i64> = HashMap::new();
     let added_at = now_iso();
     for (seq, &i) in order.iter().enumerate() {
@@ -384,7 +388,10 @@ pub fn execute(
             done: seq as u64,
             total,
             detail: Some(e.source.display().to_string()),
+            bytes_done,
+            bytes_total,
         });
+        bytes_done += e.size;
 
         // Compañero cuyo principal no entró: no se trae solo.
         if let PlanAction::Companion { primary, .. } = &e.action {
@@ -526,7 +533,7 @@ pub fn execute(
             }
         }
     }
-    progress(Progress { stage: "execute", done: total, total, detail: None });
+    progress(Progress { stage: "execute", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });
 
     let state = if report.cancelled {
         "cancelled"
@@ -817,6 +824,8 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
 
     let ops = load_ops(lib, "batch_id = ?1 AND state = 'done' ORDER BY seq DESC, id DESC", [batch])?;
     let total = ops.len() as u64;
+    let bytes_total: u64 = ops.iter().map(|o| o.size).sum();
+    let mut bytes_done = 0u64;
     let mut report = UndoReport::default();
     let mut dirs: Vec<String> = Vec::new();
     let mut staging_dirs: Vec<PathBuf> = Vec::new();
@@ -824,7 +833,8 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     // copia en la biblioteca es la única que queda y no se toca.
     let mut unrestored: HashSet<i64> = HashSet::new();
     for (n, op) in ops.iter().enumerate() {
-        progress(Progress { stage: "undo", done: n as u64, total, detail: Some(op.dst.clone()) });
+        progress(Progress { stage: "undo", done: n as u64, total, detail: Some(op.dst.clone()), bytes_done, bytes_total });
+        bytes_done += op.size;
         // Se vuelve a comprobar antes de cada operación: si mientras tanto otro lote empezó a
         // usar estos archivos, se detiene sin tocar nada más (revisión, hallazgo 7).
         if let Some(l) = later_batch(lib, batch)? {
@@ -878,7 +888,7 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
             }
         }
     }
-    progress(Progress { stage: "undo", done: total, total, detail: None });
+    progress(Progress { stage: "undo", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });
     dirs.sort();
     dirs.dedup();
     for d in dirs.iter().rev() {

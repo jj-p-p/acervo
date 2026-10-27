@@ -436,7 +436,7 @@ pub struct Plan {
 }
 
 /// Avance de un trabajo largo, para la interfaz.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     /// Etapa: "scan", "analyze", "dedupe", "near", "plan", "execute", "undo", "faces",
@@ -446,6 +446,10 @@ pub struct Progress {
     pub total: u64,
     /// Ruta o texto de lo que se está procesando.
     pub detail: Option<String>,
+    /// Bytes procesados y totales de la etapa, para estimar el tiempo restante cuando los
+    /// archivos tienen tamaños muy distintos (fotos y videos). 0 y 0 si no aplica.
+    pub bytes_done: u64,
+    pub bytes_total: u64,
 }
 
 /// Bandera de cancelación compartida entre la interfaz y el trabajo.

@@ -3,7 +3,6 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
 import type { Backend } from "./backend.ts";
 import type { JobProgress } from "./types.ts";
 
@@ -13,15 +12,9 @@ export function createTauriBackend(): Backend {
     libraryOpen: (path) => invoke("library_open", { path }),
     libraryCreate: (path) => invoke("library_create", { path }),
     libraryClose: () => invoke("library_close"),
-    pickFolder: async (title) => {
-      const r = await open({ directory: true, multiple: false, title });
-      return typeof r === "string" ? r : null;
-    },
-    pickFolders: async (title) => {
-      const r = await open({ directory: true, multiple: true, title });
-      if (r === null) return [];
-      return Array.isArray(r) ? r : [r];
-    },
+    // Los diálogos nativos se abren desde Rust: la interfaz no necesita permisos de plugins.
+    pickFolder: (title) => invoke("pick_folder", { title }),
+    pickFolders: (title) => invoke("pick_folders", { title }),
     settingsGet: () => invoke("settings_get"),
     settingsSet: (settings) => invoke("settings_set", { settings }),
 
@@ -53,7 +46,6 @@ export function createTauriBackend(): Backend {
 
     batchesList: () => invoke("batches_list"),
     batchUndo: (id) => invoke("batch_undo", { id }),
-    quarantineOpen: () => invoke("quarantine_open"),
 
     releaseOverview: (importBatchId) => invoke("release_overview", { importBatchId }),
     // El contrato nombra el argumento `class` (palabra reservada en TS, por eso `cls` aquí).
@@ -63,6 +55,7 @@ export function createTauriBackend(): Backend {
     releaseDelete: (releaseBatchId, confirmCount) => invoke("release_delete", { releaseBatchId, confirmCount }),
 
     peopleList: () => invoke("people_list"),
+    personCreate: (name) => invoke("person_create", { name }),
     faceClusters: (offset, limit) => invoke("face_clusters", { offset, limit }),
     clusterAssign: (clusterId, personId, newName) => invoke("cluster_assign", { clusterId, personId, newName }),
     clusterDismiss: (clusterId) => invoke("cluster_dismiss", { clusterId }),

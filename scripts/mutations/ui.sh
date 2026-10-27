@@ -101,3 +101,5 @@ run_mutation "filtro cuenta versiones conservadas" src/lib/clones.ts \
   'f.members.some((m) => !m.kept && m.reason === reason)' 'f.members.some((m) => m.reason === reason)' "$TS"
 run_mutation "copia idéntica como maestro" src/lib/clones.ts \
   'return !!m && !m.master && m.reason !== "duplicate";' 'return !!m && !m.master;' "$TS"
+run_mutation "espacio por disco ignora las clases elegidas" src/lib/release.ts \
+  'perVolume.filter((v) => set.has(v.class)),' 'perVolume,' "$TS"

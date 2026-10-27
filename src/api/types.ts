@@ -326,10 +326,13 @@ export interface ImportReport {
   batchId: number;
   imported: number;
   companions: number;
-  quarantined: number;
   bytes: number;
   failed: Problem[];
   cancelled: boolean;
+  /** Modo mover entre discos: orígenes quitados tras verificar su copia byte a byte. */
+  sourcesRemoved: number;
+  /** Modo mover entre discos: importados cuyo origen quedó en su lugar, con el motivo. */
+  sourcesKept: Problem[];
 }
 
 export interface BatchInfo {
@@ -427,8 +430,8 @@ export interface ReleaseOverview {
   /** Lote de importación del que salen los candidatos. */
   importBatchId: number;
   classes: ReleaseClassSummary[];
-  /** Espacio que se liberaría por disco ("D:\\" -> bytes) con las clases elegidas. */
-  perVolume: { volume: string; bytes: number }[];
+  /** Bytes por clase y disco ("D:\\"); la interfaz suma solo las clases elegidas. */
+  perVolume: { class: ReleaseClass; volume: string; bytes: number }[];
 }
 
 export interface ReleaseCandidate {

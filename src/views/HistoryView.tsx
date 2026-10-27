@@ -74,10 +74,6 @@ export function HistoryView({ revision, onChanged, onRelease }: Props) {
       <div className="page-narrow" style={{ margin: "0 auto" }}>
         <div className="page-head">
           <h1>Historial</h1>
-          <span className="spacer" />
-          <button className="btn" onClick={() => void call(() => backend.quarantineOpen())}>
-            <Icon name="folder" size={16} /> Abrir la cuarentena
-          </button>
         </div>
         {result && (
           <div style={{ marginBottom: 14 }}>

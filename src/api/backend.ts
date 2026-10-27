@@ -109,8 +109,6 @@ export interface Backend {
   batchesList(): Promise<BatchInfo[]>;
   // batch_undo { id }  -> emite `job-progress` con job "undo"
   batchUndo(id: number): Promise<UndoReport>;
-  // quarantine_open {}  (abre la carpeta de cuarentena en el Explorador)
-  quarantineOpen(): Promise<void>;
 
   // release_overview { importBatchId }  (ADR-0014)
   releaseOverview(importBatchId: number): Promise<ReleaseOverview>;
@@ -122,7 +120,7 @@ export interface Backend {
     limit: number,
   ): Promise<{ total: number; candidates: ReleaseCandidate[] }>;
   // release_stage { importBatchId, classes }  -> emite `job-progress` con job "release".
-  // Compara byte a byte y traslada a "<disco>\Acervo - para liberar\<lote>". Deshacible
+  // Compara byte a byte y traslada a "<disco>\Acervo - clones por eliminar\<lote>". Deshacible
   // con batch_undo(releaseBatchId).
   releaseStage(importBatchId: number, classes: ReleaseClass[]): Promise<ReleaseReport>;
   // release_delete { releaseBatchId, confirmCount }  -> emite `job-progress` con job "release".
@@ -132,6 +130,8 @@ export interface Backend {
 
   // people_list {}
   peopleList(): Promise<Person[]>;
+  // person_create { name }  -> id (error si ya existe una persona con ese nombre)
+  personCreate(name: string): Promise<number>;
   // face_clusters { offset, limit }  (grupos de caras sin persona, de mayor a menor)
   faceClusters(offset: number, limit: number): Promise<{ total: number; clusters: Cluster[] }>;
   // cluster_assign { clusterId, personId, newName }  (uno de los dos) -> id de la persona

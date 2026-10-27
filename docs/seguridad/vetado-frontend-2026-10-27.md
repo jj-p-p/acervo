@@ -42,8 +42,6 @@ cooldown de 7 días (ADR-0002): 2026-10-27, es decir, publicados el 2026-10-20 o
 
 ## Resultado de la instalación
 
-Ver el final de este archivo, completado después de `pnpm install`.
-
 Instalación con `pnpm` 11.7.0 bajo `pnpm-workspace.yaml` (cooldown de 7 días, `allowBuilds: {}`):
 63 paquetes en el lockfile, de los cuales 22 instalados en Windows x64 (el resto son binarios
 de otras plataformas que pnpm no descarga). Ningún script de instalación se ejecutó ni se

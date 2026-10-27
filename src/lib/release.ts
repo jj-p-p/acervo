@@ -1,15 +1,22 @@
-// Lógica pura de "Liberar espacio" (ADR-0014): qué clases se pueden marcar, cuánto se libera
-// por disco y cuándo se habilita la eliminación definitiva.
+// Lógica pura de "Eliminar clones" (ADR-0014 y ADR-0015): qué clases se proponen, cuáles
+// exigen revisión lado a lado antes de preparar, cuánto se libera por disco y cuándo se
+// habilita la eliminación definitiva.
 
-import type { ReleaseCandidate, ReleaseClass, ReleaseOverview } from "../api/types.ts";
+import type { ImportMode, ReleaseCandidate, ReleaseClass, ReleaseOverview } from "../api/types.ts";
 
-/** Clases que exigen revisión lado a lado antes de poder marcarse. */
-export const NEEDS_REVIEW: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>(["raw_twins", "near_discarded"]);
+/** Clases que exigen revisión lado a lado antes de poder prepararse (ADR-0015). */
+export const NEEDS_REVIEW: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>(["exports", "resized", "near_discarded"]);
+
+/** Orden de presentación: de más a menos segura. */
+export const CLASS_ORDER: ReleaseClass[] = ["duplicates", "raw_twins", "exports", "resized", "near_discarded", "in_library"];
 
 export const CLASS_LABELS: Record<ReleaseClass, string> = {
-  in_library: "Importados y duplicados exactos",
+  duplicates: "Copias idénticas",
   raw_twins: "JPG gemelos de un RAW",
+  exports: "Exportaciones",
+  resized: "Reescaladas o recomprimidas",
   near_discarded: "Parecidas descartadas",
+  in_library: "Originales ya copiados a la biblioteca",
 };
 
 export interface ReleaseSelection {
@@ -17,21 +24,22 @@ export interface ReleaseSelection {
   reviewed: ReadonlySet<ReleaseClass>;
 }
 
-/** Selección inicial: solo lo idéntico a la biblioteca, si hay algo. */
-export function initialSelection(o: ReleaseOverview): ReleaseSelection {
-  const inLib = o.classes.find((c) => c.class === "in_library");
-  return { selected: new Set(inLib && inLib.count > 0 ? ["in_library"] : []), reviewed: new Set() };
+/** `in_library` solo existe si el lote se importó copiando (en modo mover el original ya se movió). */
+export function available(cls: ReleaseClass, mode: ImportMode | null): boolean {
+  return cls !== "in_library" || mode === "copy";
 }
 
-export function canSelect(s: ReleaseSelection, cls: ReleaseClass): boolean {
-  return !NEEDS_REVIEW.has(cls) || s.reviewed.has(cls);
+/** Selección inicial: todas las clases disponibles con archivos (las que exigen revisión, también). */
+export function initialSelection(o: ReleaseOverview, mode: ImportMode | null): ReleaseSelection {
+  const selected = new Set<ReleaseClass>();
+  for (const c of o.classes) if (c.count > 0 && available(c.class, mode)) selected.add(c.class);
+  return { selected, reviewed: new Set() };
 }
 
-/** Marca o desmarca una clase; las que exigen revisión no se marcan sin ella. */
-export function toggleClass(s: ReleaseSelection, cls: ReleaseClass): ReleaseSelection {
+export function toggleClass(s: ReleaseSelection, cls: ReleaseClass, mode: ImportMode | null): ReleaseSelection {
   const selected = new Set(s.selected);
   if (selected.has(cls)) selected.delete(cls);
-  else if (canSelect(s, cls)) selected.add(cls);
+  else if (available(cls, mode)) selected.add(cls);
   else return s;
   return { ...s, selected };
 }
@@ -42,22 +50,30 @@ export function markReviewed(s: ReleaseSelection, cls: ReleaseClass): ReleaseSel
   return { ...s, reviewed };
 }
 
-/** Archivos y bytes de las clases marcadas. */
-export function selectedTotals(o: ReleaseOverview, s: ReleaseSelection): { count: number; bytes: number } {
+/** Clases marcadas que todavía exigen revisión. */
+export function pendingReview(o: ReleaseOverview, s: ReleaseSelection): ReleaseClass[] {
+  return CLASS_ORDER.filter((c) => {
+    const sum = o.classes.find((x) => x.class === c);
+    return s.selected.has(c) && NEEDS_REVIEW.has(c) && !s.reviewed.has(c) && (sum?.count ?? 0) > 0;
+  });
+}
+
+/** Archivos y bytes de las clases marcadas y disponibles. */
+export function selectedTotals(o: ReleaseOverview, s: ReleaseSelection, mode: ImportMode | null): { count: number; bytes: number } {
   let count = 0;
   let bytes = 0;
   for (const c of o.classes) {
-    if (!s.selected.has(c.class)) continue;
+    if (!s.selected.has(c.class) || !available(c.class, mode)) continue;
     count += c.count;
     bytes += c.bytes;
   }
   return { count, bytes };
 }
 
-/** Se puede preparar si alguna clase marcada tiene archivos y todas las marcadas son válidas. */
-export function canStage(o: ReleaseOverview, s: ReleaseSelection): boolean {
-  for (const cls of s.selected) if (!canSelect(s, cls)) return false;
-  return selectedTotals(o, s).count > 0;
+/** Se puede preparar si hay algo marcado y todas las clases que lo exigen fueron revisadas. */
+export function canStage(o: ReleaseOverview, s: ReleaseSelection, mode: ImportMode | null): boolean {
+  if (pendingReview(o, s).length > 0) return false;
+  return selectedTotals(o, s, mode).count > 0;
 }
 
 /** Raíz del volumen de una ruta Windows: "D:\\", "\\\\servidor\\recurso\\". */
@@ -72,8 +88,7 @@ export function volumeOf(path: string): string {
 
 /**
  * Suma bytes por disco. `base` es el reparto que entrega el backend (`perVolume`) y
- * `extra` candidatos sueltos (las clases revisadas, cargadas completas), que se suman a él.
- * Resultado ordenado de mayor a menor.
+ * `extra` candidatos sueltos que se suman a él. Resultado de mayor a menor.
  */
 export function sumByVolume(
   base: { volume: string; bytes: number }[],

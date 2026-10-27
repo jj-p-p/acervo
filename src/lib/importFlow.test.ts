@@ -7,7 +7,7 @@ import {
   canExecute,
   importReducer,
   progressRatio,
-  quarantineCount,
+  cloneCount,
   sections,
   spaceOk,
   stageLabel,
@@ -16,7 +16,7 @@ import {
 
 const summary = (over: Partial<PlanSummary> = {}): PlanSummary => ({
   scanned: 10, toImport: 5, toImportBytes: 100, companions: 1, duplicates: 2, alreadyInLibrary: 1,
-  rawTwins: 1, nearGroups: 1, nearDiscarded: 0, undated: 1, screenshots: 0, excludedFolder: 0,
+  rawTwins: 1, exports: 2, resized: 3, cloneBytes: 500, nearGroups: 1, nearDiscarded: 0, undated: 1, screenshots: 0, excludedFolder: 0,
   otherFiles: 3, images: 3, raws: 1, videos: 1, ...over,
 });
 const plan = (over: Partial<PlanView> = {}, sum: Partial<PlanSummary> = {}): PlanView => ({
@@ -47,6 +47,9 @@ test("flujo completo: analizar, revisar, ejecutar, informe", () => {
   s = importReducer(s, { type: "analyzed", plan: plan() });
   assert.equal(s.step, "review");
   assert.equal(s.progress, null);
+  // Mover (por defecto) exige confirmar antes de ejecutar.
+  assert.equal(importReducer(s, { type: "execute" }).step, "review");
+  s = importReducer(s, { type: "confirmMove", value: true });
   s = importReducer(s, { type: "execute" });
   assert.equal(s.step, "executing");
   const report = { batchId: 1, imported: 5, companions: 1, quarantined: 0, bytes: 100, failed: [], cancelled: false };
@@ -93,14 +96,15 @@ test("espacio libre con margen de 1 GB", () => {
   assert.equal(canExecute(review({ plan: plan({ bytesFree: 10 }) })), false);
 });
 
-test("sin nada que importar no se ejecuta, salvo mover a cuarentena", () => {
+test("sin nada que importar no se ejecuta, en ningún modo", () => {
   assert.equal(canExecute(review({ plan: plan({}, { toImport: 0 }) })), false);
-  assert.equal(canExecute(review({ mode: "move", moveConfirmed: true, plan: plan({}, { toImport: 0 }) })), true);
-  assert.equal(
-    canExecute(review({ mode: "move", moveConfirmed: true, plan: plan({}, { toImport: 0, duplicates: 0, alreadyInLibrary: 0, rawTwins: 0 }) })),
-    false,
-  );
-  assert.equal(quarantineCount(summary({ nearDiscarded: 4 })), 2 + 1 + 1 + 4);
+  assert.equal(canExecute(review({ mode: "move", moveConfirmed: true, plan: plan({}, { toImport: 0 }) })), false);
+  assert.equal(canExecute(review({ mode: "copy", plan: plan({}, { toImport: 1 }) })), true);
+  assert.equal(cloneCount(summary()), 2 + 1 + 2 + 3);
+});
+
+test("mover es el modo por defecto", () => {
+  assert.equal(INITIAL_IMPORT.mode, "move");
 });
 
 test("secciones con sus cantidades", () => {
@@ -110,7 +114,9 @@ test("secciones con sus cantidades", () => {
   assert.equal(get("duplicates"), 3);
   assert.equal(get("excluded"), 5);
   assert.equal(get("errors"), 2);
-  assert.equal(s.length, 8);
+  assert.equal(get("exports"), 2);
+  assert.equal(get("resized"), 3);
+  assert.equal(s.length, 10);
 });
 
 test("etiquetas y fracción de avance", () => {

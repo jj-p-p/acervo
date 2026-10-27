@@ -1,0 +1,435 @@
+// Visor a pantalla completa: vista previa grande o video, zoom, caras y panel de metadatos.
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ItemDetail, ItemSummary, Person } from "../../api/types.ts";
+import { media } from "../../api/media.ts";
+import { useApp, useCall } from "../../context.tsx";
+import { Icon } from "../../components/Icon.tsx";
+import { Loading, Stars } from "../../components/ui.tsx";
+import { containRect, faceRect, nextRating, nextZoom, orientedSize, stepIndex } from "../../lib/view.ts";
+import {
+  companionLabel,
+  dateSourceLabel,
+  formatAperture,
+  formatBytes,
+  formatCapture,
+  formatDuration,
+  formatExposure,
+  kindLabel,
+} from "../../lib/format.ts";
+import { TagEditor } from "../TagEditor.tsx";
+import { AdjustDateDialog } from "../AdjustDateDialog.tsx";
+
+interface Props {
+  index: number;
+  total: number;
+  itemAt(index: number): ItemSummary | undefined;
+  ensure(index: number): void;
+  onIndex(index: number): void;
+  onClose(): void;
+  onChanged(): void;
+  version: number;
+}
+
+export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChanged }: Props) {
+  const { backend } = useApp();
+  const call = useCall();
+  const summary = itemAt(index);
+  const [detail, setDetail] = useState<ItemDetail | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [stage, setStage] = useState({ w: 0, h: 0 });
+  const [loaded, setLoaded] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+  const [faceOpen, setFaceOpen] = useState<number | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [adjusting, setAdjusting] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+
+  useEffect(() => ensure(index), [index, ensure]);
+
+  const id = summary?.id ?? null;
+  const reloadDetail = async () => {
+    if (id === null) return;
+    const d = await call(() => backend.itemDetail(id));
+    if (d) setDetail(d);
+  };
+  useEffect(() => {
+    setDetail(null);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setLoaded(false);
+    setVideoError(false);
+    setFaceOpen(null);
+    if (id !== null) void reloadDetail();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  useEffect(() => {
+    void backend.peopleList().then(setPeople, () => setPeople([]));
+  }, [backend]);
+
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setStage({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const update = async (patch: Parameters<typeof backend.itemsUpdate>[1]) => {
+    if (!detail) return;
+    const ok = await call(() => backend.itemsUpdate([detail.id], patch).then(() => true));
+    if (ok) {
+      await reloadDetail();
+      onChanged();
+    }
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || adjusting) return;
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowRight") onIndex(stepIndex(index, 1, total));
+      else if (e.key === "ArrowLeft") onIndex(stepIndex(index, -1, total));
+      else if (e.key === "+" || e.key === "=") setZoom((z) => nextZoom(z, 1));
+      else if (e.key === "-") setZoom((z) => nextZoom(z, -1));
+      else if (e.key === "0" && detail) void update({ rating: 0 });
+      else if (/^[1-5]$/.test(e.key) && detail) void update({ rating: nextRating(detail.rating, Number(e.key)) });
+      else if ((e.key === "f" || e.key === "F") && detail) void update({ favorite: !detail.favorite });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const dims = detail ? orientedSize(detail.width, detail.height, detail.orientation) : null;
+  const imgRect = dims ? containRect(stage.w, stage.h, dims[0], dims[1]) : null;
+  const isVideo = summary?.kind === "video";
+
+  return (
+    <div className="viewer" role="dialog" aria-modal="true" aria-label="Visor">
+      <div
+        ref={stageRef}
+        className={`viewer-stage${zoom > 1 ? " zoomed" : ""}`}
+        onWheel={(e) => {
+          if (isVideo) return;
+          setZoom((z) => nextZoom(z, e.deltaY < 0 ? 1 : -1));
+          if (zoom <= 1) setPan({ x: 0, y: 0 });
+        }}
+        onMouseDown={(e) => {
+          if (zoom > 1) drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+        }}
+        onMouseMove={(e) => {
+          if (drag.current) setPan({ x: drag.current.px + e.clientX - drag.current.x, y: drag.current.py + e.clientY - drag.current.y });
+        }}
+        onMouseUp={() => (drag.current = null)}
+        onMouseLeave={() => (drag.current = null)}
+      >
+        <div className="viewer-top">
+          <button className="btn btn-icon" onClick={onClose} aria-label="Cerrar visor (Esc)">
+            <Icon name="x" />
+          </button>
+          <span className="ellipsis">{summary?.name ?? ""}</span>
+          <span className="spacer" />
+          <span className="faint" style={{ color: "#a8a49c" }}>
+            {index + 1} de {total}
+          </span>
+          {!isVideo && (
+            <>
+              <button className="btn btn-icon" onClick={() => setZoom((z) => nextZoom(z, -1))} aria-label="Alejar" disabled={zoom <= 1}>
+                <Icon name="zoom-out" />
+              </button>
+              <button className="btn btn-icon" onClick={() => setZoom((z) => nextZoom(z, 1))} aria-label="Acercar">
+                <Icon name="zoom-in" />
+              </button>
+            </>
+          )}
+        </div>
+
+        {!summary ? (
+          <Loading />
+        ) : isVideo ? (
+          detail?.playable && !videoError ? (
+            <video className="viewer-video" src={media.video(summary.id)} controls autoPlay onError={() => setVideoError(true)} />
+          ) : (
+            <div className="stack" style={{ alignItems: "center", gap: 16 }}>
+              <img className="viewer-img" style={{ maxHeight: "60vh" }} src={media.thumb(summary.hash)} alt="" />
+              <p style={{ color: "#a8a49c" }}>
+                {videoError ? "Este video no se pudo reproducir aquí." : "Este formato de video no se puede reproducir dentro de Acervo."}
+              </p>
+              <button className="btn" onClick={() => void call(() => backend.itemOpenExternal(summary.id))}>
+                <Icon name="external" size={16} /> Abrir con la app del sistema
+              </button>
+            </div>
+          )
+        ) : (
+          <>
+            <img
+              key={summary.id}
+              className="viewer-img"
+              src={media.preview(summary.id)}
+              alt={summary.name}
+              draggable={false}
+              onLoad={() => setLoaded(true)}
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                backgroundImage: loaded ? undefined : `url("${media.thumb(summary.hash)}")`,
+                backgroundSize: "contain",
+              }}
+            />
+            {zoom === 1 &&
+              imgRect &&
+              detail?.faces.map((f) => {
+                const r = faceRect(f, imgRect);
+                return (
+                  <button
+                    key={f.id}
+                    className={`face-box${faceOpen === f.id ? " selected" : ""}`}
+                    style={{ left: r.x, top: r.y, width: r.w, height: r.h, background: "transparent", cursor: "pointer" }}
+                    onClick={() => setFaceOpen(faceOpen === f.id ? null : f.id)}
+                    aria-label={f.personName ? `Cara de ${f.personName}` : "Cara sin nombre"}
+                  >
+                    <span>{f.personName ?? "¿Quién es?"}</span>
+                  </button>
+                );
+              })}
+          </>
+        )}
+
+        <button className="btn viewer-nav prev" disabled={index <= 0} onClick={() => onIndex(stepIndex(index, -1, total))} aria-label="Anterior">
+          <Icon name="chevron-left" size={22} />
+        </button>
+        <button className="btn viewer-nav next" disabled={index >= total - 1} onClick={() => onIndex(stepIndex(index, 1, total))} aria-label="Siguiente">
+          <Icon name="chevron-right" size={22} />
+        </button>
+      </div>
+
+      <aside className="viewer-panel" aria-label="Información">
+        {!detail ? (
+          <Loading />
+        ) : (
+          <>
+            <div className="stack" style={{ gap: 6 }}>
+              <h2 className="ellipsis" title={detail.name}>
+                {detail.name}
+              </h2>
+              <div className="row">
+                <Stars value={detail.rating} onChange={(n) => void update({ rating: nextRating(detail.rating, n) })} />
+                <span className="spacer" />
+                <button
+                  className="btn btn-ghost btn-icon btn-sm"
+                  aria-pressed={detail.favorite}
+                  aria-label={detail.favorite ? "Quitar de favoritas (F)" : "Marcar como favorita (F)"}
+                  onClick={() => void update({ favorite: !detail.favorite })}
+                  style={{ color: detail.favorite ? "var(--accent)" : undefined }}
+                >
+                  <Icon name={detail.favorite ? "heart-filled" : "heart"} />
+                </button>
+              </div>
+            </div>
+
+            <div className="meta-list">
+              <Icon name="calendar" />
+              <div>
+                <div>{formatCapture(detail.capture)}</div>
+                <div className="faint">Fuente: {dateSourceLabel(detail.dateSource)}</div>
+                <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setAdjusting(true)}>
+                  <Icon name="clock" size={14} /> Ajustar fecha
+                </button>
+              </div>
+              <Icon name={detail.kind === "video" ? "play" : detail.kind === "raw" ? "aperture" : "image"} />
+              <div>
+                <div>
+                  {kindLabel(detail.kind)} {detail.format}
+                  {detail.width && detail.height ? ` · ${detail.width} × ${detail.height}` : ""}
+                </div>
+                <div className="faint">
+                  {formatBytes(detail.size)}
+                  {detail.durationMs !== null ? ` · ${formatDuration(detail.durationMs)}` : ""}
+                </div>
+              </div>
+              {(detail.make || detail.model) && (
+                <>
+                  <Icon name="camera" />
+                  <div>
+                    <div>{[detail.make, detail.model].filter(Boolean).join(" ")}</div>
+                    {detail.lens && <div className="faint">{detail.lens}</div>}
+                    {(detail.iso || detail.exposure || detail.fNumber || detail.focalMm) && (
+                      <div className="faint">
+                        {[
+                          detail.fNumber ? formatAperture(detail.fNumber) : null,
+                          detail.exposure ? formatExposure(detail.exposure) : null,
+                          detail.iso ? `ISO ${detail.iso}` : null,
+                          detail.focalMm ? `${String(detail.focalMm).replace(".", ",")} mm` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+              {(detail.city || detail.country || detail.lat !== null) && (
+                <>
+                  <Icon name="pin" />
+                  <div>
+                    <div>{[detail.city, detail.country].filter(Boolean).join(", ") || "Ubicación"}</div>
+                    {detail.lat !== null && detail.lon !== null && (
+                      <div className="faint mono">
+                        {detail.lat.toFixed(5)}, {detail.lon.toFixed(5)}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+              <Icon name="folder" />
+              <div style={{ minWidth: 0 }}>
+                <div className="mono" style={{ wordBreak: "break-all" }}>
+                  {detail.relPath}
+                </div>
+                <div className="faint" style={{ wordBreak: "break-all" }}>
+                  Original: {detail.originalPath}
+                </div>
+                {detail.companions.map((c) => (
+                  <div key={c.relPath} className="faint">
+                    {companionLabel(c.kind)}: <span className="mono">{c.relPath.split("/").pop()}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="row wrap">
+              <button className="btn btn-sm" onClick={() => void call(() => backend.itemReveal(detail.id))}>
+                <Icon name="reveal" size={14} /> Mostrar en el Explorador
+              </button>
+              <button className="btn btn-sm" onClick={() => void call(() => backend.itemOpenExternal(detail.id))}>
+                <Icon name="external" size={14} /> Abrir con…
+              </button>
+            </div>
+
+            <div>
+              <div className="section-title">Personas</div>
+              {detail.faces.length === 0 ? (
+                <p className="faint">{detail.kind === "video" ? "Las caras se buscan solo en fotos." : "No se encontraron caras (o aún no se analizó)."}</p>
+              ) : (
+                <div className="stack" style={{ gap: 6 }}>
+                  {detail.faces.map((f) => (
+                    <FaceRow
+                      key={f.id}
+                      faceId={f.id}
+                      personId={f.personId}
+                      personName={f.personName}
+                      people={people}
+                      open={faceOpen === f.id}
+                      onOpen={() => setFaceOpen(faceOpen === f.id ? null : f.id)}
+                      onDone={async () => {
+                        setFaceOpen(null);
+                        await reloadDetail();
+                        void backend.peopleList().then(setPeople, () => undefined);
+                        onChanged();
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="section-title">Etiquetas</div>
+              <TagEditor
+                tags={detail.tags}
+                onAdd={(names) => void update({ addTags: names })}
+                onRemove={(tid) => void update({ removeTagIds: [tid] })}
+              />
+            </div>
+
+            <div>
+              <div className="section-title">Descripción</div>
+              <DescriptionField key={detail.id} value={detail.description} onSave={(d) => void update({ description: d })} />
+            </div>
+          </>
+        )}
+      </aside>
+      {adjusting && detail && (
+        <AdjustDateDialog
+          ids={[detail.id]}
+          sample={[detail]}
+          onClose={() => setAdjusting(false)}
+          onDone={async () => {
+            setAdjusting(false);
+            await reloadDetail();
+            onChanged();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function DescriptionField({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  return (
+    <textarea
+      className="field"
+      rows={3}
+      style={{ width: "100%" }}
+      value={text}
+      placeholder="Agrega una descripción"
+      aria-label="Descripción"
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        if (text !== value) onSave(text);
+      }}
+    />
+  );
+}
+
+function FaceRow(props: {
+  faceId: number;
+  personId: number | null;
+  personName: string | null;
+  people: Person[];
+  open: boolean;
+  onOpen: () => void;
+  onDone: () => void | Promise<void>;
+}) {
+  const { backend } = useApp();
+  const call = useCall();
+  const assign = async (personId: number | null) => {
+    if (await call(() => backend.facesAssign([props.faceId], personId).then(() => true))) await props.onDone();
+  };
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="row">
+        <img src={media.face(props.faceId)} alt="" width={36} height={36} style={{ borderRadius: 18 }} />
+        <span className="ellipsis">{props.personName ?? <span className="faint">Sin nombre</span>}</span>
+        <span className="spacer" />
+        <button className="btn btn-sm" onClick={props.onOpen} aria-expanded={props.open}>
+          {props.personId === null ? "Nombrar" : "Cambiar"}
+        </button>
+      </div>
+      {props.open && (
+        <div className="card stack" style={{ padding: 10, gap: 8 }}>
+          <select className="field" aria-label="Persona" value="" onChange={(e) => e.target.value && void assign(Number(e.target.value))}>
+            <option value="">Elegir una persona…</option>
+            {props.people.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <p className="faint" style={{ fontSize: 12.5 }}>
+            Para una persona nueva, ponle nombre a su grupo de caras en Personas.
+          </p>
+          {props.personId !== null && (
+            <button className="btn btn-sm btn-ghost" onClick={() => void assign(null)}>
+              No es {props.personName}: quitar
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

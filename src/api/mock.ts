@@ -24,6 +24,8 @@ import type {
   PlanRow,
   PlanSection,
   PlanView,
+  CloneFamily,
+  FamilyMember,
   ReleaseCandidate,
   ReleaseClass,
   ReleaseOverview,
@@ -304,6 +306,41 @@ interface MockPlan {
   folderCounts: Map<string, number>;
   excluded: Set<string>;
   near: NearGroupView[];
+  families: CloneFamily[];
+}
+
+/** Familias verosímiles de las cuatro clases de clon (ADR-0015). */
+function makeFamilies(src: string, rng: () => number): CloneFamily[] {
+  const out: CloneFamily[] = [];
+  let index = 5000;
+  const member = (over: Partial<FamilyMember>): FamilyMember => ({
+    index: index++, source: "", hash: hexOf(rng), size: 0, width: null, height: null, capture: null,
+    camera: null, software: null, reason: null, kept: false, ...over,
+  });
+  for (let i = 0; i < 48; i++) {
+    const kind = i % 4;
+    const day = String(1 + (i % 28)).padStart(2, "0");
+    const capture = `2018-07-${day} 1${i % 10}:2${i % 10}:3${i % 10}`;
+    const n = String(2000 + i);
+    if (kind === 0) {
+      const master = member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.JPG`, size: 7_800_000, width: 6000, height: 4000, capture, camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20" });
+      const copies = 1 + (i % 3);
+      const clones = Array.from({ length: copies }, (_, k) =>
+        member({ ...master, index: index++, hash: master.hash, source: `${src}\\Respaldo ${2019 + k}\\fotos viejas\\${k ? `copia de DSC0${n}` : `DSC0${n}`}.JPG`, reason: "duplicate" }),
+      );
+      out.push({ id: i + 1, master, clones });
+    } else if (kind === 1) {
+      const master = member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.ARW`, size: 24_100_000, width: 6000, height: 4000, capture, camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20" });
+      out.push({ id: i + 1, master, clones: [member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.JPG`, size: 7_600_000, width: 6000, height: 4000, capture, camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20", reason: "raw_twin" })] });
+    } else if (kind === 2) {
+      const master = member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.ARW`, size: 24_300_000, width: 6000, height: 4000, capture, camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20" });
+      out.push({ id: i + 1, master, clones: [member({ source: `${src}\\Exportadas\\Viaje sur\\DSC0${n}-editada.jpg`, size: 3_100_000, width: 2048, height: 1365, capture, camera: "Sony ILCE-6000", software: "Adobe Lightroom Classic 13.1", reason: "export" })] });
+    } else {
+      const master = member({ source: `${src}\\DCIM\\Camera\\IMG_2018070${i % 9}_1${i % 10}2${i % 10}3${i % 10}.jpg`, size: 4_900_000, width: 4032, height: 3024, capture, camera: "Apple iPhone 12", software: "14.4" });
+      out.push({ id: i + 1, master, clones: [member({ source: `${src}\\WhatsApp\\Media\\WhatsApp Images\\IMG-20180703-WA00${String(i).padStart(2, "0")}.jpg`, size: 210_000, width: 1600, height: 1200, reason: "resized" })] });
+    }
+  }
+  return out;
 }
 
 function makePlan(sources: string[], mode: ImportMode): MockPlan {
@@ -334,7 +371,7 @@ function makePlan(sources: string[], mode: ImportMode): MockPlan {
       sources,
       summary: {
         scanned: 0, toImport: 0, toImportBytes: 0, companions: 0, duplicates: 0, alreadyInLibrary: 0,
-        rawTwins: 0, nearGroups: near.length, nearDiscarded: 0, undated: 0, screenshots: 0, excludedFolder: 0,
+        rawTwins: 0, exports: 0, resized: 0, cloneBytes: 0, nearGroups: near.length, nearDiscarded: 0, undated: 0, screenshots: 0, excludedFolder: 0,
         otherFiles: 0, images: 0, raws: 0, videos: 0,
       },
       folders: [],
@@ -346,6 +383,7 @@ function makePlan(sources: string[], mode: ImportMode): MockPlan {
     folderCounts,
     excluded: new Set(),
     near,
+    families: makeFamilies(sources[0] ?? "C:\\Fotos", rng),
   };
   recompute(plan);
   return plan;
@@ -359,9 +397,15 @@ function recompute(p: MockPlan): void {
     else included += count;
   }
   const discarded = p.near.reduce((n, g) => n + g.members.filter((m) => m.discarded).length, 0);
-  const duplicates = Math.floor(included * 0.31);
-  const rawTwins = Math.floor(included * 0.12);
-  const toImport = Math.max(0, included - duplicates - rawTwins - discarded);
+  // Los clones que el usuario desmarcó se importan como fotos propias.
+  const keptBy = (reason: string) => p.families.reduce((n, f) => n + f.clones.filter((c) => c.kept && c.reason === reason).length, 0);
+  const totalBy = (reason: string) => p.families.reduce((n, f) => n + f.clones.filter((c) => c.reason === reason).length, 0);
+  const scale = Math.max(1, Math.floor(included / 400));
+  const duplicates = Math.floor(included * 0.31) - keptBy("duplicate");
+  const rawTwins = totalBy("raw_twin") * scale - keptBy("raw_twin");
+  const exports = totalBy("export") * scale - keptBy("export");
+  const resized = totalBy("resized") * scale - keptBy("resized");
+  const toImport = Math.max(0, included - duplicates - rawTwins - exports - resized - discarded);
   const s = p.view.summary;
   Object.assign(s, {
     scanned: included + excluded + 57,
@@ -371,6 +415,9 @@ function recompute(p: MockPlan): void {
     duplicates: Math.floor(duplicates * 0.8),
     alreadyInLibrary: duplicates - Math.floor(duplicates * 0.8),
     rawTwins,
+    exports,
+    resized,
+    cloneBytes: duplicates * 7_800_000 + rawTwins * 7_600_000 + exports * 3_100_000 + resized * 210_000,
     nearDiscarded: discarded,
     undated: Math.floor(toImport * 0.04),
     screenshots: Math.floor(toImport * 0.03),
@@ -394,6 +441,8 @@ function sectionCount(v: PlanView, section: PlanSection): number {
     case "import": return s.toImport;
     case "duplicates": return s.duplicates + s.alreadyInLibrary;
     case "raw_twins": return s.rawTwins;
+    case "exports": return s.exports;
+    case "resized": return s.resized;
     case "undated": return s.undated;
     case "screenshots": return s.screenshots;
     case "companions": return s.companions;
@@ -421,6 +470,10 @@ function planRow(v: PlanView, section: PlanSection, i: number): PlanRow {
       };
     case "raw_twins":
       return { ...base, source: `${src}\\DCIM\\100MSDCF\\DSC0${1000 + i}.JPG`, kind: "image", dest: null, reason: "raw_twin", keeper: base.source };
+    case "exports":
+      return { ...base, source: `${src}\\Exportadas\\DSC0${1000 + i}-editada.jpg`, kind: "image", dest: null, size: 3_100_000, reason: "export", keeper: base.source };
+    case "resized":
+      return { ...base, source: `${src}\\WhatsApp\\Media\\IMG-20190312-WA${String(i).padStart(4, "0")}.jpg`, kind: "image", dest: null, size: 210_000, capture: null, dateSource: null, reason: "resized", keeper: `${src}\\DCIM\\Camera\\IMG_${i}.jpg` };
     case "undated":
       return {
         ...base, source: `${src}\\Descargas\\imagen_${i}.jpg`, kind: "image", dest: `Sin fecha/imagen_${i}.jpg`,
@@ -452,9 +505,12 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
   const releaseOverview = (importBatchId: number): ReleaseOverview => ({
     importBatchId,
     classes: [
-      { class: "in_library", count: 2412, bytes: 2412 * 8_700_000 },
-      { class: "raw_twins", count: 6, bytes: 6 * 6_100_000 },
+      { class: "duplicates", count: 1840, bytes: 1840 * 7_800_000 },
+      { class: "raw_twins", count: 612, bytes: 612 * 7_600_000 },
+      { class: "exports", count: 9, bytes: 9 * 3_100_000 },
+      { class: "resized", count: 14, bytes: 14 * 210_000 },
       { class: "near_discarded", count: 3, bytes: 3 * 2_300_000 },
+      { class: "in_library", count: db.batches.find((b) => b.id === importBatchId)?.mode === "copy" ? 2412 : 0, bytes: 2412 * 8_700_000 },
     ],
     perVolume: [
       { volume: "D:\\", bytes: 1800 * 8_700_000 },
@@ -463,16 +519,21 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
   });
   const releaseCandidates = (importBatchId: number, cls: ReleaseClass): ReleaseCandidate[] => {
     const count = releaseOverview(importBatchId).classes.find((c) => c.class === cls)?.count ?? 0;
-    const pool = db.items.filter((i) => (cls === "raw_twins" ? i.kind === "raw" : i.kind === "image"));
+    const pool = db.items.filter((i) => (cls === "raw_twins" || cls === "exports" ? i.kind === "raw" : i.kind === "image"));
     return Array.from({ length: count }, (_, i) => {
       const keeper = pool[(i * 37) % pool.length];
       const disk = i % 3 === 0 ? "E" : "D";
-      const name = cls === "raw_twins" ? `DSC0${3000 + i}.JPG` : cls === "near_discarded" ? `IMG-2019031${i}-WA0001.jpg` : `DSC0${1000 + i}.ARW`;
+      const name =
+        cls === "raw_twins" ? `DSC0${3000 + i}.JPG`
+        : cls === "exports" ? `DSC0${3000 + i}-editada.jpg`
+        : cls === "resized" ? `IMG-20190312-WA${String(i).padStart(4, "0")}.jpg`
+        : cls === "near_discarded" ? `IMG-2019031${i}-WA0001.jpg`
+        : `DSC0${1000 + i}.ARW`;
       return {
         original: `${disk}:\\Fotos\\${cls === "near_discarded" ? "WhatsApp" : "DCIM"}\\${name}`,
         size: cls === "raw_twins" ? 6_100_000 : cls === "near_discarded" ? 2_300_000 : 8_700_000,
         class: cls,
-        hash: cls === "in_library" ? keeper.hash : keeper.hash.split("").reverse().join(""),
+        hash: cls === "in_library" || cls === "duplicates" ? keeper.hash : keeper.hash.split("").reverse().join(""),
         keeperItemId: keeper.id,
         keeperHash: keeper.hash,
       };
@@ -681,6 +742,33 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       if (!g) throw new Error("Grupo desconocido.");
       if (discard.length >= g.members.length) throw new Error("Debes conservar al menos una foto del grupo.");
       for (const m of g.members) m.discarded = discard.includes(m.index);
+      recompute(plan);
+      return plan.view;
+    },
+    importCloneFamilies: async (offset, limit) => {
+      await sleep(60);
+      if (!plan) throw new Error("No hay un plan en curso.");
+      const all = plan.families;
+      return { total: all.length, families: all.slice(offset, offset + limit).map((f) => structuredClone(f)) };
+    },
+    importSetCloneKept: async (index, kept) => {
+      if (!plan) throw new Error("No hay un plan en curso.");
+      const clone = plan.families.flatMap((f) => f.clones).find((c) => c.index === index);
+      if (!clone) throw new Error("Ese archivo no es un clon de ninguna familia.");
+      clone.kept = kept;
+      recompute(plan);
+      return plan.view;
+    },
+    importSetMaster: async (familyId, index) => {
+      if (!plan) throw new Error("No hay un plan en curso.");
+      const f = plan.families.find((x) => x.id === familyId);
+      if (!f) throw new Error("Familia desconocida.");
+      const i = f.clones.findIndex((c) => c.index === index);
+      if (i < 0) throw new Error("Ese archivo no pertenece a la familia.");
+      const next = f.clones[i];
+      const old = f.master;
+      f.clones[i] = { ...old, reason: next.reason, kept: false };
+      f.master = { ...next, reason: null, kept: false };
       recompute(plan);
       return plan.view;
     },

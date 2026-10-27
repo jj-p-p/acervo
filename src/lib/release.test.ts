@@ -2,59 +2,78 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ReleaseOverview } from "../api/types.ts";
 import {
-  canSelect,
+  available,
   canStage,
   deleteEnabled,
   initialSelection,
   markReviewed,
   parseConfirmCount,
+  pendingReview,
   selectedTotals,
   sumByVolume,
   toggleClass,
   volumeOf,
 } from "./release.ts";
 
-const overview = (inLib = 10): ReleaseOverview => ({
+const overview = (over: Partial<Record<string, number>> = {}): ReleaseOverview => ({
   importBatchId: 3,
   classes: [
-    { class: "in_library", count: inLib, bytes: 1000 },
-    { class: "raw_twins", count: 4, bytes: 40 },
-    { class: "near_discarded", count: 2, bytes: 6 },
+    { class: "duplicates", count: over.duplicates ?? 10, bytes: 1000 },
+    { class: "raw_twins", count: over.raw_twins ?? 4, bytes: 40 },
+    { class: "exports", count: over.exports ?? 2, bytes: 20 },
+    { class: "resized", count: over.resized ?? 3, bytes: 3 },
+    { class: "near_discarded", count: over.near_discarded ?? 0, bytes: 0 },
+    { class: "in_library", count: over.in_library ?? 7, bytes: 700 },
   ],
   perVolume: [{ volume: "D:\\", bytes: 1000 }],
 });
 
-test("por defecto solo se marca lo idéntico a la biblioteca", () => {
-  const s = initialSelection(overview());
-  assert.deepEqual([...s.selected], ["in_library"]);
-  assert.equal(initialSelection(overview(0)).selected.size, 0);
+test("in_library solo existe para lotes importados copiando", () => {
+  assert.equal(available("in_library", "copy"), true);
+  assert.equal(available("in_library", "move"), false);
+  assert.equal(available("in_library", null), false);
+  assert.equal(available("duplicates", "move"), true);
 });
 
-test("gemelos y parecidas no se marcan sin revisión", () => {
-  let s = initialSelection(overview());
-  assert.equal(canSelect(s, "raw_twins"), false);
-  assert.equal(toggleClass(s, "raw_twins"), s);
-  assert.equal(toggleClass(s, "near_discarded"), s);
-  s = markReviewed(s, "raw_twins");
-  s = toggleClass(s, "raw_twins");
-  assert.ok(s.selected.has("raw_twins"));
-  assert.equal(canSelect(s, "near_discarded"), false);
-  s = toggleClass(s, "in_library");
-  assert.deepEqual([...s.selected], ["raw_twins"]);
+test("selección inicial: todas las clases con archivos, in_library según el modo", () => {
+  const move = initialSelection(overview(), "move");
+  assert.deepEqual([...move.selected].sort(), ["duplicates", "exports", "raw_twins", "resized"]);
+  const copy = initialSelection(overview(), "copy");
+  assert.ok(copy.selected.has("in_library"));
+  assert.equal(copy.reviewed.size, 0);
 });
 
-test("totales y habilitación de preparar", () => {
-  let s = initialSelection(overview());
-  assert.deepEqual(selectedTotals(overview(), s), { count: 10, bytes: 1000 });
-  s = toggleClass(markReviewed(s, "near_discarded"), "near_discarded");
-  assert.deepEqual(selectedTotals(overview(), s), { count: 12, bytes: 1006 });
-  assert.equal(canStage(overview(), s), true);
-  assert.equal(canStage(overview(), { selected: new Set(), reviewed: new Set() }), false);
-  // Una selección marcada sin revisión (estado corrupto) no se prepara.
-  assert.equal(canStage(overview(), { selected: new Set(["raw_twins"]), reviewed: new Set() }), false);
-  // Marcada pero sin archivos.
-  const empty = overview(0);
-  assert.equal(canStage(empty, { selected: new Set(["in_library"]), reviewed: new Set() }), false);
+test("exportaciones y reescaladas exigen revisión antes de preparar", () => {
+  let s = initialSelection(overview(), "move");
+  assert.deepEqual(pendingReview(overview(), s), ["exports", "resized"]);
+  assert.equal(canStage(overview(), s, "move"), false);
+  s = markReviewed(s, "exports");
+  assert.equal(canStage(overview(), s, "move"), false);
+  s = markReviewed(s, "resized");
+  assert.equal(canStage(overview(), s, "move"), true);
+  // Desmarcar una clase pendiente también desbloquea.
+  const t = toggleClass(toggleClass(initialSelection(overview(), "move"), "exports", "move"), "resized", "move");
+  assert.equal(canStage(overview(), t, "move"), true);
+  // Las clases seguras no piden revisión.
+  assert.deepEqual(pendingReview(overview(), { selected: new Set(["duplicates", "raw_twins"]), reviewed: new Set() }), []);
+  // Una clase marcada sin archivos no exige revisión.
+  assert.deepEqual(pendingReview(overview(), { selected: new Set(["near_discarded"]), reviewed: new Set() }), []);
+});
+
+test("toggle respeta la disponibilidad", () => {
+  const s = initialSelection(overview(), "move");
+  assert.equal(toggleClass(s, "in_library", "move"), s);
+  const c = toggleClass(s, "in_library", "copy");
+  assert.ok(c.selected.has("in_library"));
+  assert.ok(!toggleClass(s, "duplicates", "move").selected.has("duplicates"));
+});
+
+test("totales y preparar sin nada", () => {
+  const s = { selected: new Set(["duplicates", "in_library"] as const), reviewed: new Set<never>() };
+  assert.deepEqual(selectedTotals(overview(), s, "move"), { count: 10, bytes: 1000 });
+  assert.deepEqual(selectedTotals(overview(), s, "copy"), { count: 17, bytes: 1700 });
+  assert.equal(canStage(overview(), { selected: new Set(), reviewed: new Set() }, "move"), false);
+  assert.equal(canStage(overview({ duplicates: 0 }), { selected: new Set(["duplicates"]), reviewed: new Set() }, "move"), false);
 });
 
 test("volumen de rutas locales, extendidas y de red", () => {
@@ -65,12 +84,12 @@ test("volumen de rutas locales, extendidas y de red", () => {
   assert.equal(volumeOf("\\\\?\\UNC\\nas\\fotos\\a.jpg"), "\\\\nas\\fotos\\");
 });
 
-test("suma por disco combina el reparto del backend con los revisados", () => {
+test("suma por disco combina el reparto del backend con candidatos sueltos", () => {
   const out = sumByVolume(
     [{ volume: "D:\\", bytes: 100 }, { volume: "e:\\", bytes: 300 }],
     [
-      { original: "D:\\x\\a.jpg", size: 250, class: "raw_twins", hash: "a", keeperItemId: 1, keeperHash: "b" },
-      { original: "F:\\y.jpg", size: 5, class: "near_discarded", hash: "c", keeperItemId: 2, keeperHash: "d" },
+      { original: "D:\\x\\a.jpg", size: 250, class: "exports", hash: "a", keeperItemId: 1, keeperHash: "b" },
+      { original: "F:\\y.jpg", size: 5, class: "resized", hash: "c", keeperItemId: 2, keeperHash: "d" },
     ],
   );
   assert.deepEqual(out, [

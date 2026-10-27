@@ -82,3 +82,14 @@ test("libraryStem usa carpetas mensuales y puntos en la hora", () => {
   assert.equal(libraryStem("0999-01-02 03:04:05"), "0999/01/0999-01-02 03.04.05");
   assert.equal(libraryStem("x"), null);
 });
+
+test("applyAdjustment: desfase sobre la captura y fecha fija", async () => {
+  const { applyAdjustment, fromDatetimeLocal } = await import("./datetime.ts");
+  assert.equal(applyAdjustment("2019-03-12 18:42:07", { kind: "shift", seconds: -3600 }), "2019-03-12 17:42:07");
+  assert.equal(applyAdjustment(null, { kind: "shift", seconds: 60 }), null);
+  assert.equal(applyAdjustment(null, { kind: "set", date: "2020-01-02 03:04" }), "2020-01-02 03:04:00");
+  assert.equal(applyAdjustment("2019-03-12 18:42:07", { kind: "set", date: "2020-02-30 00:00:00" }), null);
+  assert.equal(fromDatetimeLocal("2021-07-01T10:20"), "2021-07-01 10:20:00");
+  assert.equal(fromDatetimeLocal("2021-07-01T10:20:33"), "2021-07-01 10:20:33");
+  assert.equal(fromDatetimeLocal(""), null);
+});

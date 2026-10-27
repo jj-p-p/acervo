@@ -103,6 +103,8 @@ const REASON_LABELS: Record<string, string> = {
   already_in_library: "Ya está en la biblioteca",
   raw_twin: "JPG gemelo de un RAW",
   near_duplicate_discarded: "Parecida descartada",
+  export: "Exportación del maestro",
+  resized: "Versión reescalada del maestro",
   excluded_folder: "Carpeta excluida",
 };
 

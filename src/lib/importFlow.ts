@@ -28,7 +28,8 @@ export interface ImportState {
 export const INITIAL_IMPORT: ImportState = {
   step: "select",
   sources: [],
-  mode: "copy",
+  // Mover es el modo por defecto (ADR-0015): el maestro se traslada a la biblioteca.
+  mode: "move",
   plan: null,
   progress: null,
   report: null,
@@ -116,15 +117,15 @@ export function spaceOk(plan: PlanView): boolean {
 
 export function canExecute(s: ImportState): boolean {
   if (s.step !== "review" || !s.plan) return false;
-  if (s.plan.summary.toImport === 0 && !(s.mode === "move" && quarantineCount(s.plan.summary) > 0)) return false;
+  if (s.plan.summary.toImport === 0) return false;
   if (!spaceOk(s.plan)) return false;
   if (s.mode === "move" && !s.moveConfirmed) return false;
   return true;
 }
 
-/** Cuántos archivos irían a la cuarentena en modo mover. */
-export function quarantineCount(sum: PlanSummary): number {
-  return sum.duplicates + sum.alreadyInLibrary + sum.rawTwins + sum.nearDiscarded;
+/** Clones detectados (no entran a la biblioteca ni se tocan al importar, ADR-0015). */
+export function cloneCount(sum: PlanSummary): number {
+  return sum.duplicates + sum.rawTwins + sum.exports + sum.resized;
 }
 
 export interface SectionInfo {
@@ -140,6 +141,8 @@ export function sections(plan: PlanView): SectionInfo[] {
     { section: "import", label: "Se importan", count: s.toImport },
     { section: "duplicates", label: "Duplicados", count: s.duplicates + s.alreadyInLibrary },
     { section: "raw_twins", label: "Gemelos RAW + JPG", count: s.rawTwins },
+    { section: "exports", label: "Exportaciones", count: s.exports },
+    { section: "resized", label: "Reescaladas", count: s.resized },
     { section: "undated", label: "Sin fecha", count: s.undated },
     { section: "screenshots", label: "Capturas", count: s.screenshots },
     { section: "companions", label: "Compañeros", count: s.companions },

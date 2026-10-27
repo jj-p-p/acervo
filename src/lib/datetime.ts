@@ -116,3 +116,21 @@ export function libraryStem(text: string): string | null {
   if (!c) return null;
   return `${pad(c.year, 4)}/${pad(c.month)}/${pad(c.year, 4)}-${pad(c.month)}-${pad(c.day)} ${pad(c.hour)}.${pad(c.minute)}.${pad(c.second)}`;
 }
+
+/** Resultado de un ajuste de fecha sobre una captura (null: el ajuste no aplica). */
+export function applyAdjustment(
+  capture: string | null,
+  adj: { kind: "shift"; seconds: number } | { kind: "set"; date: string },
+): string | null {
+  if (adj.kind === "set") {
+    const c = parseCivil(adj.date);
+    return c ? formatCivil(c) : null;
+  }
+  return capture === null ? null : shiftText(capture, adj.seconds);
+}
+
+/** Convierte el valor de un `<input type="datetime-local">` a "AAAA-MM-DD hh:mm:ss". */
+export function fromDatetimeLocal(value: string): string | null {
+  const c = parseCivil(value.replace("T", " "));
+  return c ? formatCivil(c) : null;
+}

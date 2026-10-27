@@ -135,17 +135,23 @@ pub enum OwnFile {
 /// 1. `rel` sea una ruta relativa limpia (sin `..`, sin unidad) dentro de la biblioteca, y
 ///    la ruta canonicalizada siga dentro de la raíz canonicalizada (enlaces incluidos);
 /// 2. el diario tenga una operación `copy` del lote `batch` con destino `rel`;
-/// 3. para una copia final, su hash actual coincida con el del diario.
+/// 3. para una copia final, su hash actual coincida con el del diario, y el ORIGINAL de esa
+///    copia (el `src` del diario) exista y sea idéntico byte a byte a ella. Así deshacer nunca
+///    elimina la única copia de una foto cuyo original ya no está, cambió o no se pudo
+///    devolver a su disco (revisión independiente, hallazgo 1).
 pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, what: OwnFile) -> Result<()> {
     checked_rel(rel)?;
     if rel.to_lowercase().starts_with(&format!("{META_DIR}/")) {
         return Err(Error::Invalid(format!("no se elimina nada dentro de {META_DIR}: {rel}")));
     }
-    let journaled: i64 = lib.db().conn().query_row(
-        "SELECT COUNT(*) FROM ops WHERE batch_id = ?1 AND kind = 'copy' AND dst = ?2 COLLATE NOCASE",
-        params![batch, rel],
-        |r| r.get(0),
-    )?;
+    let sources: Vec<String> = {
+        let conn = lib.db().conn();
+        let mut stmt =
+            conn.prepare("SELECT src FROM ops WHERE batch_id = ?1 AND kind = 'copy' AND dst = ?2 COLLATE NOCASE")?;
+        let rows = stmt.query_map(params![batch, rel], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let journaled = sources.len();
     if journaled == 0 {
         return Err(Error::Invalid(format!(
             "salvaguarda: {rel} no figura en el diario como copia del lote {batch}; no se elimina"
@@ -170,6 +176,16 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
         if actual != expected {
             return Err(Error::Invalid(format!(
                 "{} cambió desde que se copió; no se elimina",
+                abs.display()
+            )));
+        }
+        let original_intact = sources.iter().any(|src| {
+            let src = Path::new(src);
+            fs.exists(src) && fs.files_equal(src, &abs).unwrap_or(false)
+        });
+        if !original_intact {
+            return Err(Error::Invalid(format!(
+                "el original de {} ya no está intacto en su lugar; la copia se conserva en la biblioteca",
                 abs.display()
             )));
         }
@@ -268,6 +284,10 @@ mod tests {
     use crate::platform::StdFs;
 
     fn insert_copy_op(lib: &Library, batch: i64, dst: &str) {
+        insert_copy_op_from(lib, batch, dst, "C:/x");
+    }
+
+    fn insert_copy_op_from(lib: &Library, batch: i64, dst: &str, src: &str) {
         let conn = lib.db().conn();
         conn.execute(
             "INSERT OR IGNORE INTO batches (id, kind, state, started_at) VALUES (?1, 'import', 'done', 'x')",
@@ -276,8 +296,8 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state)
-             VALUES (?1, 0, 'copy', 'C:/x', ?2, 1, ?3, 'done')",
-            params![batch, dst, vec![0u8; 32]],
+             VALUES (?1, 0, 'copy', ?4, ?2, 1, ?3, 'done')",
+            params![batch, dst, vec![0u8; 32], src],
         )
         .unwrap();
     }
@@ -355,7 +375,8 @@ mod tests {
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(lib.abs("2019/03/a.jpg").exists());
 
-        insert_copy_op(&lib, 1, "2019/03/a.jpg");
+        let original = outside.display().to_string();
+        insert_copy_op_from(&lib, 1, "2019/03/a.jpg", &original);
         insert_copy_op(&lib, 1, "../original.jpg");
         // Fuera de la biblioteca, aunque figure en el diario: se niega.
         assert!(remove_own_file(&lib, &StdFs, 1, "../original.jpg", OwnFile::VerifiedCopy(h)).is_err());
@@ -366,6 +387,13 @@ mod tests {
         insert_copy_op(&lib, 1, "2019/03/b.jpg");
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/b.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(lib.abs("2019/03/b.jpg").exists());
+        // Original ausente o distinto: se niega (hallazgo 1 de la revisión).
+        std::fs::write(&outside, b"cambiado!").unwrap();
+        assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
+        std::fs::remove_file(&outside).unwrap();
+        assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
+        assert!(lib.abs("2019/03/a.jpg").exists());
+        std::fs::write(&outside, b"contenido").unwrap();
         // Todo en regla: se elimina.
         remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).unwrap();
         assert!(!lib.abs("2019/03/a.jpg").exists());

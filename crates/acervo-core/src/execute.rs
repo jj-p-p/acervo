@@ -100,6 +100,7 @@ pub struct BatchInfo {
 struct Op {
     id: i64,
     batch: i64,
+    seq: i64,
     kind: String,
     src: String,
     dst: String,
@@ -113,7 +114,7 @@ struct Op {
 fn load_ops(lib: &Library, sql_where: &str, p: impl rusqlite::Params) -> Result<Vec<Op>> {
     let conn = lib.db().conn();
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, batch_id, kind, src, dst, hash, state, item_id, companion_id, data FROM ops WHERE {sql_where}"
+        "SELECT id, batch_id, kind, src, dst, hash, state, item_id, companion_id, data, seq FROM ops WHERE {sql_where}"
     ))?;
     let rows = stmt.query_map(p, |r| {
         Ok(Op {
@@ -127,6 +128,7 @@ fn load_ops(lib: &Library, sql_where: &str, p: impl rusqlite::Params) -> Result<
             item_id: r.get(7)?,
             companion_id: r.get(8)?,
             data: r.get(9)?,
+            seq: r.get(10)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -790,8 +792,18 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     let mut report = UndoReport::default();
     let mut dirs: Vec<String> = Vec::new();
     let mut staging_dirs: Vec<PathBuf> = Vec::new();
+    // Secuencias cuyo origen (eliminado al mover entre volúmenes) no se pudo devolver: su
+    // copia en la biblioteca es la única que queda y no se toca.
+    let mut unrestored: HashSet<i64> = HashSet::new();
     for (n, op) in ops.iter().enumerate() {
         progress(Progress { stage: "undo", done: n as u64, total, detail: Some(op.dst.clone()) });
+        if op.kind == "copy" && unrestored.contains(&op.seq) {
+            report.problems.push(Problem {
+                path: op_dst(lib, op).display().to_string(),
+                error: "el original no se pudo devolver a su disco; la copia se conserva en la biblioteca".into(),
+            });
+            continue;
+        }
         if op.kind == "delete" {
             // Una eliminación definitiva no se deshace; su preparación lo informa.
             continue;
@@ -822,6 +834,9 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
             }
             Err(err) => {
                 set_op_state(lib, op.id, "done", None)?;
+                if op.kind == "remove_source" {
+                    unrestored.insert(op.seq);
+                }
                 report.problems.push(Problem { path: op_dst(lib, op).display().to_string(), error: describe(&err) });
             }
         }

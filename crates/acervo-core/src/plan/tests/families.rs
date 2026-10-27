@@ -321,8 +321,9 @@ fn export_and_resized_distance_bounds() {
     assert_eq!(outcome(&plan(&[m(), exp(H ^ 0xFFF)]), "C:/e/x.jpg"), "Export -> C:/cam/A.JPG");
     assert!(matches!(entry(&plan(&[m(), exp(H ^ 0x1FFF)]), "C:/e/x.jpg").action, PlanAction::Import { .. }));
     let wa = |h: u64| px(visual(file("C:/wa/y.jpg", 3), h, 1600, 1067), 1600, 1067);
-    assert_eq!(outcome(&plan(&[m(), wa(H ^ 0x3F)]), "C:/wa/y.jpg"), "Resized -> C:/cam/A.JPG");
-    assert!(matches!(entry(&plan(&[m(), wa(H ^ 0x7F)]), "C:/wa/y.jpg").action, PlanAction::Import { .. }));
+    // El maestro tiene fecha EXIF: el umbral de reescalada es 3 (revisión, hallazgo 6).
+    assert_eq!(outcome(&plan(&[m(), wa(H ^ 0x7)]), "C:/wa/y.jpg"), "Resized -> C:/cam/A.JPG");
+    assert!(matches!(entry(&plan(&[m(), wa(H ^ 0xF)]), "C:/wa/y.jpg").action, PlanAction::Import { .. }));
 }
 
 #[test]

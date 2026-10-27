@@ -159,6 +159,10 @@ fn is_raw_twin(jpg: &Analyzed, raw: &Analyzed) -> bool {
 pub const EXPORT_MAX_DISTANCE: u32 = 12;
 /// Distancia de Hamming máxima entre los dHash de una versión reescalada y su maestro.
 pub const RESIZED_MAX_DISTANCE: u32 = 6;
+/// Igual, cuando el maestro tiene fecha de captura EXIF: más estricta, porque una toma de una
+/// ráfaga que solo sobrevive como copia de WhatsApp se parece mucho a sus vecinas (revisión
+/// independiente, hallazgo 6).
+pub const RESIZED_MAX_DISTANCE_DATED_MASTER: u32 = 3;
 
 fn pixels(a: &Analyzed) -> Option<u64> {
     let m = a.meta.as_ref()?;
@@ -287,7 +291,8 @@ fn is_resized(c: &Analyzed, m: &Analyzed) -> bool {
         return false;
     }
     let raw_master = m.media_kind() == Some(MediaKind::Raw);
-    visual_match(c, m, RESIZED_MAX_DISTANCE, raw_master)
+    let max = if exif_capture(m).is_some() { RESIZED_MAX_DISTANCE_DATED_MASTER } else { RESIZED_MAX_DISTANCE };
+    visual_match(c, m, max, raw_master)
 }
 
 type RankKey = (bool, bool, bool, std::cmp::Reverse<u64>, std::cmp::Reverse<u64>, usize, String, PathBuf);

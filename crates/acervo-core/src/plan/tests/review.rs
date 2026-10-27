@@ -87,3 +87,39 @@ fn an_edited_export_of_the_raw_is_still_an_export() {
     let p = plan(&[raw("C:/a/DSC0001.ARW", 1, d), lr]);
     assert_eq!(excluded(&p, "C:/lr/DSC0001-Edit.jpg").0, ExclusionReason::Export);
 }
+
+#[test]
+fn resized_needs_a_closer_match_when_the_master_has_a_capture_date() {
+    // Hallazgo 6. Maestro con EXIF: distancia 3 sí, 4 no.
+    let master = |p: &str| {
+        let mut a = jpg(p, 1, d0());
+        let m = a.meta.as_mut().unwrap();
+        m.width = Some(6000);
+        m.height = Some(4000);
+        a
+    };
+    let wa = |h: u64| {
+        let mut a = visual(file("C:/wa/IMG-WA0001.jpg", 9), h, 6000, 4000);
+        let m = a.meta.as_mut().unwrap();
+        m.width = Some(1600);
+        m.height = Some(1067);
+        a
+    };
+    let base = H ^ 0b1111;
+    let p = plan(&[master("C:/c/DSC1.JPG"), wa(base ^ 0b111)]);
+    assert_eq!(excluded(&p, "C:/wa/IMG-WA0001.jpg").0, ExclusionReason::Resized);
+    let p = plan(&[master("C:/c/DSC1.JPG"), wa(base ^ 0b1111)]);
+    assert!(matches!(entry(&p, "C:/wa/IMG-WA0001.jpg").action, PlanAction::Import { .. }));
+    // Maestro sin fecha EXIF: se mantiene el umbral de 6.
+    let undated = |p: &str| {
+        let mut a = visual(file(p, 1), base, 6000, 4000);
+        let m = a.meta.as_mut().unwrap();
+        m.width = Some(6000);
+        m.height = Some(4000);
+        a
+    };
+    let p = plan(&[undated("C:/c/foto.jpg"), wa(base ^ 0b11_1111)]);
+    assert_eq!(excluded(&p, "C:/wa/IMG-WA0001.jpg").0, ExclusionReason::Resized);
+    let p = plan(&[undated("C:/c/foto.jpg"), wa(base ^ 0b111_1111)]);
+    assert!(matches!(entry(&p, "C:/wa/IMG-WA0001.jpg").action, PlanAction::Import { .. }));
+}

@@ -22,7 +22,8 @@ pub fn expected_common() -> Vec<(&'static str, &'static str)> {
         ("2018/02/2018-02-02 09.00.00.arw", "D2/tarjetas/C2/_DSC0003.ARW"),
         ("2018/03/2018-03-03 09.00.00.arw", "D2/tarjetas/C3/_DSC0003.ARW"),
         ("2018/04/2018-04-04 09.00.00.arw", "D2/tarjetas/C4/_DSC0003.ARW"),
-        ("2019/03/2019-03-12 18.42.07.jpg", "D1/DCIM/100MSDCF/IMG_0001.JPG"),
+        // La copia conservada de A es la de ruta más corta (ADR-0004).
+        ("2019/03/2019-03-12 18.42.07.jpg", "D3/varios/copia (2).jpg"),
         ("2020/06/2020-06-01 12.00.00.jpg", "D1/DCIM/100MSDCF/_DSC0100.JPG"),
         ("2020/06/2020-06-01 12.00.00_2.jpg", "D1/DCIM/100MSDCF/_DSC0101.JPG"),
         ("2020/06/2020-06-01 12.00.00_3.jpg", "D1/DCIM/100MSDCF/_DSC0102.JPG"),

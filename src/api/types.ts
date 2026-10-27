@@ -274,7 +274,7 @@ export interface ImportReport {
 
 export interface BatchInfo {
   id: number;
-  kind: "import" | "adjust";
+  kind: "import" | "adjust" | "release";
   mode: ImportMode | null;
   startedAt: string;
   finishedAt: string | null;
@@ -333,13 +333,54 @@ export type JobStage =
   | "faces"
   | "thumbs"
   | "adjust"
-  | "recover";
+  | "recover"
+  | "stage"
+  | "delete";
 
 /** Evento `job-progress`. */
 export interface JobProgress {
-  job: "analyze" | "execute" | "undo" | "faces" | "thumbs" | "adjust";
+  job: "analyze" | "execute" | "undo" | "faces" | "thumbs" | "adjust" | "release";
   stage: JobStage;
   done: number;
   total: number;
   detail: string | null;
+}
+
+// ---------------------------------------------------------------- liberar espacio (ADR-0014)
+
+export type ReleaseClass = "in_library" | "raw_twins" | "near_discarded";
+
+export interface ReleaseClassSummary {
+  class: ReleaseClass;
+  count: number;
+  bytes: number;
+}
+
+export interface ReleaseOverview {
+  /** Lote de importación del que salen los candidatos. */
+  importBatchId: number;
+  classes: ReleaseClassSummary[];
+  /** Espacio que se liberaría por disco ("D:\\" -> bytes) con las clases elegidas. */
+  perVolume: { volume: string; bytes: number }[];
+}
+
+export interface ReleaseCandidate {
+  original: string;
+  size: number;
+  class: ReleaseClass;
+  /** Hash del original, para su miniatura. */
+  hash: string;
+  /** Lo que se conserva en la biblioteca (para revisar lado a lado gemelos y parecidas). */
+  keeperItemId: number;
+  keeperHash: string;
+}
+
+export interface ReleaseReport {
+  /** Lote de liberación (para deshacer la preparación o eliminar). */
+  releaseBatchId: number;
+  staged: number;
+  deleted: number;
+  bytes: number;
+  skipped: Problem[];
+  cancelled: boolean;
 }

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "La ventana principal solo usa comandos propios y eventos. Los diálogos y la apertura de archivos se hacen desde Rust, así la interfaz no recibe permisos de plugins.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

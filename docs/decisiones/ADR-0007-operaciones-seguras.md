@@ -13,8 +13,9 @@ Estado: aceptada. Fecha: 2026-10-27.
   Windows reemplaza el destino.
 - **Copia verificada.** Se copia a `destino.acervo-parcial`, se relee y se compara el BLAKE3
   con el del origen; solo si coincide se renombra al nombre final.
-- **Ningún original se elimina durante la importación ni el deshacer** (pedido explícito del
-  usuario, 2026-10-27). La única excepción es Liberar espacio (ADR-0014). Mover
+- **Mover entre discos** (ADR-0015, que reemplaza la versión anterior de esta regla): copia,
+  relectura y comparación byte a byte contra el origen y, solo si coincide, eliminación del
+  origen. El maestro se mueve, no se pierde. Mover
   solo existe como renombre dentro del mismo volumen. Si el origen está en otro disco que la
   biblioteca, en modo mover ese archivo se copia con verificación y el original queda donde
   estaba; el informe lo indica. Lo excluido en otro volumen tampoco se mueve a cuarentena.

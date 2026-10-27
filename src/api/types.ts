@@ -18,6 +18,8 @@ export type ExclusionReason =
   | "already_in_library"
   | "raw_twin"
   | "near_duplicate_discarded"
+  | "export"
+  | "resized"
   | "excluded_folder";
 export type CompanionKind = "sony_xml" | "thm" | "aae" | "xmp" | "srt" | "live_video";
 
@@ -188,6 +190,9 @@ export interface PlanSummary {
   duplicates: number;
   alreadyInLibrary: number;
   rawTwins: number;
+  exports: number;
+  resized: number;
+  cloneBytes: number;
   nearGroups: number;
   nearDiscarded: number;
   undated: number;
@@ -221,6 +226,8 @@ export type PlanSection =
   | "import"
   | "duplicates"
   | "raw_twins"
+  | "exports"
+  | "resized"
   | "undated"
   | "screenshots"
   | "companions"
@@ -260,6 +267,29 @@ export interface NearMember {
 export interface NearGroupView {
   id: number;
   members: NearMember[];
+}
+
+/** Familia de una foto: maestro que entra a la biblioteca y sus clones (ADR-0015). */
+export interface CloneFamily {
+  id: number;
+  master: FamilyMember;
+  clones: FamilyMember[];
+}
+
+export interface FamilyMember {
+  index: number;
+  source: string;
+  hash: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  capture: string | null;
+  camera: string | null;
+  software: string | null;
+  /** Clase de clon (null para el maestro). */
+  reason: ExclusionReason | null;
+  /** El usuario lo desmarcó: se importa como foto propia. */
+  kept: boolean;
 }
 
 export interface ImportReport {
@@ -348,7 +378,14 @@ export interface JobProgress {
 
 // ---------------------------------------------------------------- liberar espacio (ADR-0014)
 
-export type ReleaseClass = "in_library" | "raw_twins" | "near_discarded";
+/** in_library: originales ya copiados (modo copiar). El resto son clases de clon (ADR-0015). */
+export type ReleaseClass =
+  | "in_library"
+  | "duplicates"
+  | "raw_twins"
+  | "exports"
+  | "resized"
+  | "near_discarded";
 
 export interface ReleaseClassSummary {
   class: ReleaseClass;

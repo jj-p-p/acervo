@@ -404,3 +404,21 @@ fn reimport_is_idempotent_through_the_index() {
     assert!(idx.taken_stems.contains("2021/07/2021-07-01 09.00.00"));
     assert!(idx.files.iter().any(|f| f.hash == b.analyzed[0].hash));
 }
+
+#[test]
+fn undo_never_puts_back_a_library_copy_that_changed() {
+    let env = Env::new();
+    let b = typical(&env);
+    let fs = TestFs { other_volumes: vec![env.src.clone()], ..Default::default() };
+    let report = run(&env, &b, ImportMode::Move, &fs);
+    // El usuario edita la copia de la biblioteca después de mover.
+    std::fs::write(env.lib.abs(MTS1), b"video uno editado").unwrap();
+    let undo = undo_batch(&env.lib, report.batch_id, &fs, &no_progress).unwrap();
+    assert!(!undo.problems.is_empty());
+    let src = &b.analyzed[3].file.path;
+    assert!(!src.exists(), "no se devuelve un contenido distinto del original");
+    assert_eq!(std::fs::read(env.lib.abs(MTS1)).unwrap(), b"video uno editado", "y la copia editada se conserva");
+    let mut partial = src.clone().into_os_string();
+    partial.push(".acervo-parcial");
+    assert!(!std::path::Path::new(&partial).exists());
+}

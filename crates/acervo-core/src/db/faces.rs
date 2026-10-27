@@ -630,6 +630,10 @@ mod tests {
         db.set_suggestions(&[(f[0], Some(p)), (f[1], Some(p)), (f[2], Some(p))]).unwrap();
         let s = db.person_suggestions(p, 10).unwrap();
         assert_eq!(s.iter().map(|r| r.id).collect::<Vec<_>>(), vec![f[0]]);
+        // La sugerencia rechazada ni siquiera se guarda (el visor la mostraría).
+        let stored: Option<i64> =
+            db.conn().query_row("SELECT suggested_person_id FROM faces WHERE id = ?1", [f[1]], |r| r.get(0)).unwrap();
+        assert_eq!(stored, None);
         // Rechazar una sugerencia la quita.
         db.faces_reject(&[f[0]], p).unwrap();
         assert!(db.person_suggestions(p, 10).unwrap().is_empty());

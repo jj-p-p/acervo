@@ -407,6 +407,7 @@ mod tests {
         let xml = render(&sample());
         assert!(is_owned(&xml));
         assert!(!xml.contains("<de>"), "el texto se escapa");
+        assert!(xml.contains("&lt;de&gt;"));
         assert!(xml.contains("&amp; &apos;Beto&apos;"));
         assert_eq!(parse(&xml), sample());
     }

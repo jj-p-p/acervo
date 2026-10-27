@@ -103,3 +103,5 @@ run_mutation "copia idéntica como maestro" src/lib/clones.ts \
   'return !!m && !m.master && m.reason !== "duplicate";' 'return !!m && !m.master;' "$TS"
 run_mutation "espacio por disco ignora las clases elegidas" src/lib/release.ts \
   'perVolume.filter((v) => set.has(v.class)),' 'perVolume,' "$TS"
+run_mutation "cámara repite la marca" src/lib/format.ts \
+  'if (!mk || md.toLowerCase().includes(mk.toLowerCase())) return md;' 'if (!mk) return md;' "$TS"

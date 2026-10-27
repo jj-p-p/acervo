@@ -131,3 +131,12 @@ const COMPANION_LABELS: Record<string, string> = {
 export function companionLabel(kind: string): string {
   return COMPANION_LABELS[kind] ?? kind;
 }
+
+/** Cámara legible: el modelo, precedido de la marca solo si el modelo no la trae ya. */
+export function cameraLabel(make: string | null, model: string | null): string {
+  const mk = (make ?? "").trim();
+  const md = (model ?? "").trim();
+  if (!md) return mk;
+  if (!mk || md.toLowerCase().includes(mk.toLowerCase())) return md;
+  return `${mk} ${md}`;
+}

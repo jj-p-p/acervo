@@ -8,6 +8,7 @@ import { Icon } from "../../components/Icon.tsx";
 import { Loading, Stars } from "../../components/ui.tsx";
 import { containRect, faceRect, nextRating, nextZoom, orientedSize, stepIndex } from "../../lib/view.ts";
 import {
+  cameraLabel,
   companionLabel,
   dateSourceLabel,
   formatAperture,
@@ -279,7 +280,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
                 <>
                   <Icon name="camera" />
                   <div>
-                    <div>{[detail.make, detail.model].filter(Boolean).join(" ")}</div>
+                    <div>{cameraLabel(detail.make, detail.model)}</div>
                     {detail.lens && <div className="faint">{detail.lens}</div>}
                     {(detail.iso || detail.exposure || detail.fNumber || detail.focalMm) && (
                       <div className="faint">

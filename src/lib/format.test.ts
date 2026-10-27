@@ -12,6 +12,7 @@ import {
   formatMonth,
   plural,
   reasonLabel,
+  cameraLabel,
 } from "./format.ts";
 
 test("formatCount agrupa miles con punto", () => {
@@ -67,4 +68,12 @@ test("etiquetas y rutas", () => {
   assert.equal(dateSourceLabel("exif"), "EXIF de la cámara");
   assert.equal(reasonLabel("raw_twin"), "JPG gemelo de un RAW");
   assert.equal(reasonLabel(null), "");
+});
+
+test("cámara sin repetir la marca", () => {
+  assert.equal(cameraLabel("Canon", "Canon EOS 80D"), "Canon EOS 80D");
+  assert.equal(cameraLabel("SONY", "ILCE-6000"), "SONY ILCE-6000");
+  assert.equal(cameraLabel(null, "iPhone 12"), "iPhone 12");
+  assert.equal(cameraLabel("Apple", null), "Apple");
+  assert.equal(cameraLabel(null, null), "");
 });

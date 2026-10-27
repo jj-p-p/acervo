@@ -15,8 +15,8 @@ run_mutation "isla nula aceptada" crates/acervo-core/src/geo.rs \
   'if !valid_coords(lat, lon) || (lat == 0.0 && lon == 0.0) {' 'if !valid_coords(lat, lon) {' "$CORE"
 run_mutation "isla nula con o en vez de y" crates/acervo-core/src/geo.rs \
   'if !valid_coords(lat, lon) || (lat == 0.0 && lon == 0.0) {' 'if !valid_coords(lat, lon) || (lat == 0.0 || lon == 0.0) {' "$CORE"
-run_mutation "NaN aceptado" crates/acervo-core/src/geo.rs \
-  'lat.is_finite() && lon.is_finite() && ' '' "$CORE"
+run_mutation "latitud sin validar" crates/acervo-core/src/geo.rs \
+  '(-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)' '(-180.0..=180.0).contains(&lon)' "$CORE"
 run_mutation "haversine sin coseno de latitud" crates/acervo-core/src/geo.rs \
   '+ p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);' '+ (dl / 2.0).sin().powi(2);' "$CORE"
 run_mutation "región vacía informada" crates/acervo-core/src/geo.rs \

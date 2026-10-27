@@ -303,6 +303,8 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
         // Una ciudad en el ecuador o en Greenwich sí se resuelve.
         let i = GeoIndex::from_tsv("Eq\t\tZZ\t0.0\t0.1\n", "").unwrap();
         assert!(i.nearest(0.0, 0.1).is_some());
+        // Aunque haya una ciudad a 11 km, (0, 0) es GPS vacío.
+        assert_eq!(i.nearest(0.0, 0.0), None);
     }
 
     #[test]

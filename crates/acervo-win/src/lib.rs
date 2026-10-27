@@ -12,6 +12,6 @@ pub mod shell;
 pub mod tz;
 pub mod wic;
 
-pub use fs::{set_hidden, volume_root, WinFs};
+pub use fs::{device_key, is_rotational, set_hidden, volume_root, WinFs};
 pub use ml::WinFaceEngine;
 pub use platform::WinPlatform;

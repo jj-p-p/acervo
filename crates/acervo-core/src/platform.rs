@@ -6,7 +6,7 @@
 use std::io;
 use std::path::Path;
 
-use crate::model::{DateTime, Hash32, MediaKind, RgbImage};
+use crate::model::{DateTime, Hash32, MediaKind, MediaMeta, RgbImage};
 use acervo_meta::Preview;
 
 /// Decodificación de imágenes y conversión de zona horaria.
@@ -33,6 +33,25 @@ pub trait Platform: Send + Sync {
 
     /// Codifica una imagen RGB como JPEG en `out` (calidad 0-100).
     fn encode_jpeg(&self, img: &RgbImage, out: &Path, quality: u8) -> io::Result<()>;
+
+    /// Igual que [`Platform::thumbnail`], pero a partir del contenido completo del archivo ya
+    /// leído a memoria (`bytes`), para no volver a leer el disco. `path` sirve para lo que no
+    /// se puede decodificar desde memoria (video, Shell) y `meta` son los metadatos ya leídos
+    /// de esos mismos bytes (orientación, dimensiones declaradas y vistas previas). Por
+    /// defecto delega en `thumbnail` con la ruta.
+    fn thumbnail_from_bytes(
+        &self,
+        bytes: &[u8],
+        path: &Path,
+        kind: MediaKind,
+        meta: Option<&MediaMeta>,
+        out_jpeg: &Path,
+        max_px: u32,
+    ) -> io::Result<RgbImage> {
+        let _ = bytes;
+        let previews = meta.map(|m| m.previews.as_slice()).unwrap_or(&[]);
+        self.thumbnail(path, kind, previews, out_jpeg, max_px)
+    }
 }
 
 /// Operaciones de archivo seguras (ADR-0007). Ninguna reemplaza un destino existente.
@@ -72,6 +91,24 @@ pub trait FsOps: Send + Sync {
     /// usa `crate::hash::hash_file_uncached`.
     fn hash_file_uncached(&self, path: &Path) -> io::Result<Hash32> {
         crate::hash::hash_file_uncached(path)
+    }
+
+    /// Lee el archivo completo a memoria (el análisis lo hace una sola vez por archivo y de
+    /// ese búfer saca hash, metadatos y miniatura). Por defecto, `std::fs::read`.
+    fn read_all(&self, path: &Path) -> io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+    /// Identidad del disco físico que contiene `path`, para leer cada disco con sus propios
+    /// hilos. `None` si no se puede saber (el análisis agrupa entonces por unidad).
+    fn device_key(&self, path: &Path) -> Option<String> {
+        let _ = path;
+        None
+    }
+    /// `Some(true)` si el disco tiene penalización por búsqueda (mecánico), `Some(false)` si
+    /// no (SSD), `None` si no se sabe (se trata como mecánico: un solo lector).
+    fn is_rotational(&self, path: &Path) -> Option<bool> {
+        let _ = path;
+        None
     }
 }
 

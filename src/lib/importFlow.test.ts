@@ -6,7 +6,6 @@ import {
   SPACE_MARGIN,
   canExecute,
   importReducer,
-  progressRatio,
   cloneCount,
   sections,
   spaceOk,
@@ -42,7 +41,7 @@ test("no se puede empezar sin carpetas", () => {
 test("flujo completo: analizar, revisar, ejecutar, informe", () => {
   let s: ImportState = { ...INITIAL_IMPORT, sources: ["C:\\x"] };
   s = importReducer(s, { type: "start" });
-  s = importReducer(s, { type: "progress", progress: { job: "analyze", stage: "scan", done: 1, total: 2, detail: null } });
+  s = importReducer(s, { type: "progress", progress: { job: "analyze", stage: "scan", done: 1, total: 2, detail: null, bytesDone: 0, bytesTotal: 0 } });
   assert.equal(s.progress?.done, 1);
   s = importReducer(s, { type: "analyzed", plan: plan() });
   assert.equal(s.step, "review");
@@ -119,12 +118,8 @@ test("secciones con sus cantidades", () => {
   assert.equal(s.length, 10);
 });
 
-test("etiquetas y fracción de avance", () => {
+test("etiquetas de las etapas", () => {
   assert.equal(stageLabel("execute", "move"), "Moviendo y verificando");
   assert.equal(stageLabel("execute", "copy"), "Copiando y verificando");
   assert.equal(stageLabel("dedupe"), "Comparando duplicados byte a byte");
-  assert.equal(progressRatio(null), null);
-  assert.equal(progressRatio({ job: "analyze", stage: "scan", done: 3, total: 0, detail: null }), null);
-  assert.equal(progressRatio({ job: "analyze", stage: "scan", done: 1, total: 4, detail: null }), 0.25);
-  assert.equal(progressRatio({ job: "analyze", stage: "scan", done: 9, total: 4, detail: null }), 1);
 });

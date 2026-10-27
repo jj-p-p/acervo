@@ -171,9 +171,3 @@ export function stageLabel(stage: JobStage, mode: ImportMode | null = null): str
   if (stage === "execute" && mode === "move") return "Moviendo y verificando";
   return STAGES[stage] ?? stage;
 }
-
-/** Fracción 0-1 del avance, o null si el total aún no se conoce. */
-export function progressRatio(p: JobProgress | null): number | null {
-  if (!p || p.total <= 0) return null;
-  return Math.min(1, Math.max(0, p.done / p.total));
-}

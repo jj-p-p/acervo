@@ -1,0 +1,117 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { ReleaseOverview } from "../api/types.ts";
+import {
+  available,
+  canStage,
+  deleteEnabled,
+  initialSelection,
+  markReviewed,
+  parseConfirmCount,
+  pendingReview,
+  selectedTotals,
+  sumByVolume,
+  toggleClass,
+  volumeOf,
+} from "./release.ts";
+
+const overview = (over: Partial<Record<string, number>> = {}): ReleaseOverview => ({
+  importBatchId: 3,
+  classes: [
+    { class: "duplicates", count: over.duplicates ?? 10, bytes: 1000 },
+    { class: "raw_twins", count: over.raw_twins ?? 4, bytes: 40 },
+    { class: "exports", count: over.exports ?? 2, bytes: 20 },
+    { class: "resized", count: over.resized ?? 3, bytes: 3 },
+    { class: "near_discarded", count: over.near_discarded ?? 0, bytes: 0 },
+    { class: "in_library", count: over.in_library ?? 7, bytes: 700 },
+  ],
+  perVolume: [{ volume: "D:\\", bytes: 1000 }],
+});
+
+test("in_library solo existe para lotes importados copiando", () => {
+  assert.equal(available("in_library", "copy"), true);
+  assert.equal(available("in_library", "move"), false);
+  assert.equal(available("in_library", null), false);
+  assert.equal(available("duplicates", "move"), true);
+});
+
+test("selección inicial: todas las clases con archivos, in_library según el modo", () => {
+  const move = initialSelection(overview(), "move");
+  assert.deepEqual([...move.selected].sort(), ["duplicates", "exports", "raw_twins", "resized"]);
+  const copy = initialSelection(overview(), "copy");
+  assert.ok(copy.selected.has("in_library"));
+  assert.equal(copy.reviewed.size, 0);
+});
+
+test("exportaciones y reescaladas exigen revisión antes de preparar", () => {
+  let s = initialSelection(overview(), "move");
+  assert.deepEqual(pendingReview(overview(), s), ["exports", "resized"]);
+  assert.equal(canStage(overview(), s, "move"), false);
+  s = markReviewed(s, "exports");
+  assert.equal(canStage(overview(), s, "move"), false);
+  s = markReviewed(s, "resized");
+  assert.equal(canStage(overview(), s, "move"), true);
+  // Desmarcar una clase pendiente también desbloquea.
+  const t = toggleClass(toggleClass(initialSelection(overview(), "move"), "exports", "move"), "resized", "move");
+  assert.equal(canStage(overview(), t, "move"), true);
+  // Las clases seguras no piden revisión.
+  assert.deepEqual(pendingReview(overview(), { selected: new Set(["duplicates", "raw_twins"]), reviewed: new Set() }), []);
+  // Una clase marcada sin archivos no exige revisión.
+  assert.deepEqual(pendingReview(overview(), { selected: new Set(["near_discarded"]), reviewed: new Set() }), []);
+});
+
+test("toggle respeta la disponibilidad", () => {
+  const s = initialSelection(overview(), "move");
+  assert.equal(toggleClass(s, "in_library", "move"), s);
+  const c = toggleClass(s, "in_library", "copy");
+  assert.ok(c.selected.has("in_library"));
+  assert.ok(!toggleClass(s, "duplicates", "move").selected.has("duplicates"));
+});
+
+test("totales y preparar sin nada", () => {
+  const s = { selected: new Set(["duplicates", "in_library"] as const), reviewed: new Set<never>() };
+  assert.deepEqual(selectedTotals(overview(), s, "move"), { count: 10, bytes: 1000 });
+  assert.deepEqual(selectedTotals(overview(), s, "copy"), { count: 17, bytes: 1700 });
+  assert.equal(canStage(overview(), { selected: new Set(), reviewed: new Set() }, "move"), false);
+  assert.equal(canStage(overview({ duplicates: 0 }), { selected: new Set(["duplicates"]), reviewed: new Set() }, "move"), false);
+});
+
+test("volumen de rutas locales, extendidas y de red", () => {
+  assert.equal(volumeOf("d:\\Fotos\\a.jpg"), "D:\\");
+  assert.equal(volumeOf("E:/DCIM/a.jpg"), "E:\\");
+  assert.equal(volumeOf("\\\\?\\F:\\largo\\a.jpg"), "F:\\");
+  assert.equal(volumeOf("\\\\nas\\fotos\\2019\\a.jpg"), "\\\\nas\\fotos\\");
+  assert.equal(volumeOf("\\\\?\\UNC\\nas\\fotos\\a.jpg"), "\\\\nas\\fotos\\");
+});
+
+test("suma por disco combina el reparto del backend con candidatos sueltos", () => {
+  const out = sumByVolume(
+    [{ volume: "D:\\", bytes: 100 }, { volume: "e:\\", bytes: 300 }],
+    [
+      { original: "D:\\x\\a.jpg", size: 250, class: "exports", hash: "a", keeperItemId: 1, keeperHash: "b" },
+      { original: "F:\\y.jpg", size: 5, class: "resized", hash: "c", keeperItemId: 2, keeperHash: "d" },
+    ],
+  );
+  assert.deepEqual(out, [
+    { volume: "D:\\", bytes: 350 },
+    { volume: "E:\\", bytes: 300 },
+    { volume: "F:\\", bytes: 5 },
+  ]);
+  assert.deepEqual(sumByVolume([], []), []);
+});
+
+test("la eliminación exige la cantidad exacta", () => {
+  assert.equal(deleteEnabled("1234", 1234), true);
+  assert.equal(deleteEnabled(" 1.234 ", 1234), true);
+  assert.equal(deleteEnabled("1233", 1234), false);
+  assert.equal(deleteEnabled("12345", 1234), false);
+  assert.equal(deleteEnabled("", 1234), false);
+  assert.equal(deleteEnabled("1,234", 1234), false);
+  assert.equal(deleteEnabled("12.34", 1234), false);
+  assert.equal(deleteEnabled("0", 0), false);
+  assert.equal(deleteEnabled("todo", 5), false);
+  assert.equal(parseConfirmCount("007"), 7);
+  assert.equal(parseConfirmCount("1.000.000"), 1000000);
+  assert.equal(parseConfirmCount("-3"), null);
+  assert.equal(parseConfirmCount("1,234"), null);
+});

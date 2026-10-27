@@ -1,0 +1,103 @@
+# Mutaciones de la lógica de la interfaz (src/lib). Node 24 no ejecuta los .ts con
+# `node --test src/`: necesita el patrón explícito, por eso se redefine $TS aquí.
+TS='node --test "src/**/*.test.ts"'
+
+# --- datetime.ts
+run_mutation "bisiesto ignora la regla de 400" src/lib/datetime.ts \
+  '(year % 4 === 0 && year % 100 !== 0) || year % 400 === 0' '(year % 4 === 0 && year % 100 !== 0)' "$TS"
+run_mutation "parseCivil acepta el día 0" src/lib/datetime.ts \
+  'if (c.day < 1 || c.day > daysInMonth(c.year, c.month)) return null;' 'if (c.day > daysInMonth(c.year, c.month)) return null;' "$TS"
+run_mutation "desfase negativo pierde el signo" src/lib/datetime.ts \
+  'return o.negative ? -total : total;' 'return total;' "$TS"
+run_mutation "fecha fija sin fecha previa no aplica" src/lib/datetime.ts \
+  '    return c ? formatCivil(c) : null;
+  }
+  return capture === null' '    return c && capture !== null ? formatCivil(c) : null;
+  }
+  return capture === null' "$TS"
+
+# --- format.ts
+run_mutation "miles sin separador" src/lib/format.ts \
+  's.replace(/\B(?=(\d{3})+(?!\d))/g, ".")' 's' "$TS"
+run_mutation "bytes con unidades decimales" src/lib/format.ts \
+  'while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;' 'while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;' "$TS"
+
+# --- filters.ts
+run_mutation "rango de fechas invertido no se corrige" src/lib/filters.ts \
+  'if (from && to && from > to) [from, to] = [to, from];' '' "$TS"
+run_mutation "agrupar versiones no viaja a la consulta" src/lib/filters.ts \
+  'if (f.groupVersions) q.groupVersions = true;' '' "$TS"
+run_mutation "la consulta comparte el arreglo de etiquetas" src/lib/filters.ts \
+  'q.tagIds = [...f.tagIds];' 'q.tagIds = f.tagIds;' "$TS"
+
+# --- grid.ts
+run_mutation "sin fecha no se agrega al final" src/lib/grid.ts \
+  'push("undated", "Sin fecha", null, null, total - start);' '' "$TS"
+run_mutation "meses no se recortan al total" src/lib/grid.ts \
+  'const count = Math.min(b.count, total - start);' 'const count = b.count;' "$TS"
+run_mutation "filas visibles sin piso" src/lib/grid.ts \
+  'const firstRow = Math.max(0, Math.floor((lo - rowsTop) / rowH));' 'const firstRow = Math.floor((lo - rowsTop) / rowH);' "$TS"
+
+# --- selection.ts
+run_mutation "Mayús no usa el ancla" src/lib/selection.ts \
+  'const lo = Math.min(sel.anchor, ev.index);' 'const lo = ev.index;' "$TS"
+run_mutation "modo todo ignora excepciones" src/lib/selection.ts \
+  'return sel.all ? !sel.excluded.has(id) : sel.ids.has(id);' 'return sel.all ? true : sel.ids.has(id);' "$TS"
+
+# --- importFlow.ts
+run_mutation "mover no exige confirmación" src/lib/importFlow.ts \
+  'if (s.mode === "move" && !s.moveConfirmed) return false;' '' "$TS"
+run_mutation "espacio sin margen" src/lib/importFlow.ts \
+  'plan.bytesNeeded + SPACE_MARGIN <= plan.bytesFree' 'plan.bytesNeeded <= plan.bytesFree' "$TS"
+run_mutation "copiar es el modo por defecto" src/lib/importFlow.ts \
+  '  mode: "move",
+  plan: null,' '  mode: "copy",
+  plan: null,' "$TS"
+run_mutation "error en el análisis no vuelve a origen" src/lib/importFlow.ts \
+  'const back: Step = s.step === "analyzing" ? "select"' 'const back: Step = s.step === "analyzing" ? "review"' "$TS"
+
+# --- release.ts (eliminar clones)
+run_mutation "eliminar sin cantidad exacta" src/lib/release.ts \
+  'return parseConfirmCount(text) === staged;' 'return parseConfirmCount(text) !== null;' "$TS"
+run_mutation "eliminar con cero preparados" src/lib/release.ts \
+  'if (!Number.isSafeInteger(staged) || staged <= 0) return false;' 'if (!Number.isSafeInteger(staged)) return false;' "$TS"
+run_mutation "confirmación acepta coma de miles" src/lib/release.ts \
+  'if (/^\d{1,3}(\.\d{3})+$/.test(t))' 'if (/^\d{1,3}([.,]\d{3})+$/.test(t))' "$TS"
+run_mutation "preparar sin revisión obligatoria" src/lib/release.ts \
+  'if (pendingReview(o, s).length > 0) return false;' '' "$TS"
+run_mutation "originales copiados disponibles en modo mover" src/lib/release.ts \
+  'return cls !== "in_library" || mode === "copy";' 'return true;' "$TS"
+run_mutation "volumen de red mal recortado" src/lib/release.ts \
+  'return `\\\\${unc[1]}\\${unc[2]}\\`;' 'return `\\\\${unc[1]}\\`;' "$TS"
+
+# --- retention.ts (política de conservación)
+run_mutation "max_extras ignorado" src/lib/retention.ts \
+  'if (p.maxExtras !== null && extras >= p.maxExtras) break;' '' "$TS"
+run_mutation "always no cuenta en los extras" src/lib/retention.ts \
+  'let extras = kept.length - 1;' 'let extras = 0;' "$TS"
+run_mutation "maestro elegido a mano ignorado" src/lib/retention.ts \
+  'const master = distinct.find((m) => m.index === forcedMaster) ?? ordered[0];' 'const master = ordered[0];' "$TS"
+run_mutation "copias idénticas entran a la evaluación" src/lib/retention.ts \
+  'const distinct = members.filter((m) => !m.duplicate);' 'const distinct = members;' "$TS"
+run_mutation "calidad prefiere menos píxeles" src/lib/retention.ts \
+  'return b.pixels - a.pixels ||' 'return a.pixels - b.pixels ||' "$TS"
+run_mutation "desempate por ruta más larga" src/lib/retention.ts \
+  'a.path.length - b.path.length' 'b.path.length - a.path.length' "$TS"
+run_mutation "ajuste rápido ignora max_extras" src/lib/retention.ts \
+  '    a.maxExtras === b.maxExtras
+  );' '    true
+  );' "$TS"
+run_mutation "solo el JPG con prioridad estándar" src/lib/retention.ts \
+  'priority: ["camera_jpeg", "export", "raw", "resized"],' 'priority: STD,' "$TS"
+run_mutation "mover tipo fuera del rango" src/lib/retention.ts \
+  'if (i < 0 || j < 0 || j >= p.priority.length) return p;' 'if (i < 0) return p;' "$TS"
+
+# --- clones.ts
+run_mutation "familia vacía permitida" src/lib/clones.ts \
+  'return !!m && m.kept && keptCount(f) <= 1;' 'return false;' "$TS"
+run_mutation "filtro cuenta versiones conservadas" src/lib/clones.ts \
+  'f.members.some((m) => !m.kept && m.reason === reason)' 'f.members.some((m) => m.reason === reason)' "$TS"
+run_mutation "copia idéntica como maestro" src/lib/clones.ts \
+  'return !!m && !m.master && m.reason !== "duplicate";' 'return !!m && !m.master;' "$TS"

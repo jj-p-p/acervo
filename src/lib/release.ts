@@ -1,0 +1,126 @@
+// Lógica pura de "Eliminar clones" (ADR-0014 y ADR-0015): qué clases se proponen, cuáles
+// exigen revisión lado a lado antes de preparar, cuánto se libera por disco y cuándo se
+// habilita la eliminación definitiva.
+
+import type { ImportMode, ReleaseCandidate, ReleaseClass, ReleaseOverview } from "../api/types.ts";
+
+/** Clases que exigen revisión lado a lado antes de poder prepararse (ADR-0015). */
+export const NEEDS_REVIEW: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>(["exports", "resized", "near_discarded"]);
+
+/** Orden de presentación: de más a menos segura. */
+export const CLASS_ORDER: ReleaseClass[] = ["duplicates", "raw_twins", "exports", "resized", "near_discarded", "in_library"];
+
+export const CLASS_LABELS: Record<ReleaseClass, string> = {
+  duplicates: "Copias idénticas",
+  raw_twins: "JPG gemelos de un RAW",
+  exports: "Exportaciones",
+  resized: "Reescaladas o recomprimidas",
+  near_discarded: "Parecidas descartadas",
+  in_library: "Originales ya copiados a la biblioteca",
+};
+
+export interface ReleaseSelection {
+  selected: ReadonlySet<ReleaseClass>;
+  reviewed: ReadonlySet<ReleaseClass>;
+}
+
+/** `in_library` solo existe si el lote se importó copiando (en modo mover el original ya se movió). */
+export function available(cls: ReleaseClass, mode: ImportMode | null): boolean {
+  return cls !== "in_library" || mode === "copy";
+}
+
+/** Selección inicial: todas las clases disponibles con archivos (las que exigen revisión, también). */
+export function initialSelection(o: ReleaseOverview, mode: ImportMode | null): ReleaseSelection {
+  const selected = new Set<ReleaseClass>();
+  for (const c of o.classes) if (c.count > 0 && available(c.class, mode)) selected.add(c.class);
+  return { selected, reviewed: new Set() };
+}
+
+export function toggleClass(s: ReleaseSelection, cls: ReleaseClass, mode: ImportMode | null): ReleaseSelection {
+  const selected = new Set(s.selected);
+  if (selected.has(cls)) selected.delete(cls);
+  else if (available(cls, mode)) selected.add(cls);
+  else return s;
+  return { ...s, selected };
+}
+
+export function markReviewed(s: ReleaseSelection, cls: ReleaseClass): ReleaseSelection {
+  const reviewed = new Set(s.reviewed);
+  reviewed.add(cls);
+  return { ...s, reviewed };
+}
+
+/** Clases marcadas que todavía exigen revisión. */
+export function pendingReview(o: ReleaseOverview, s: ReleaseSelection): ReleaseClass[] {
+  return CLASS_ORDER.filter((c) => {
+    const sum = o.classes.find((x) => x.class === c);
+    return s.selected.has(c) && NEEDS_REVIEW.has(c) && !s.reviewed.has(c) && (sum?.count ?? 0) > 0;
+  });
+}
+
+/** Archivos y bytes de las clases marcadas y disponibles. */
+export function selectedTotals(o: ReleaseOverview, s: ReleaseSelection, mode: ImportMode | null): { count: number; bytes: number } {
+  let count = 0;
+  let bytes = 0;
+  for (const c of o.classes) {
+    if (!s.selected.has(c.class) || !available(c.class, mode)) continue;
+    count += c.count;
+    bytes += c.bytes;
+  }
+  return { count, bytes };
+}
+
+/** Se puede preparar si hay algo marcado y todas las clases que lo exigen fueron revisadas. */
+export function canStage(o: ReleaseOverview, s: ReleaseSelection, mode: ImportMode | null): boolean {
+  if (pendingReview(o, s).length > 0) return false;
+  return selectedTotals(o, s, mode).count > 0;
+}
+
+/** Raíz del volumen de una ruta Windows: "D:\\", "\\\\servidor\\recurso\\". */
+export function volumeOf(path: string): string {
+  const p = path.replace(/\//g, "\\");
+  const unc = /^\\\\(?:\?\\UNC\\)?([^\\]+)\\([^\\]+)/i.exec(p);
+  if (unc && !/^\\\\\?\\[a-z]:/i.test(p)) return `\\\\${unc[1]}\\${unc[2]}\\`;
+  const drive = /^(?:\\\\\?\\)?([a-z]):/i.exec(p);
+  if (drive) return `${drive[1].toUpperCase()}:\\`;
+  return p;
+}
+
+/**
+ * Suma bytes por disco. `base` es el reparto que entrega el backend (`perVolume`) y
+ * `extra` candidatos sueltos que se suman a él. Resultado de mayor a menor.
+ */
+export function sumByVolume(
+  base: { volume: string; bytes: number }[],
+  extra: ReleaseCandidate[],
+): { volume: string; bytes: number }[] {
+  const m = new Map<string, number>();
+  for (const v of base) {
+    const k = volumeOf(v.volume);
+    m.set(k, (m.get(k) ?? 0) + v.bytes);
+  }
+  for (const c of extra) {
+    const k = volumeOf(c.original);
+    m.set(k, (m.get(k) ?? 0) + c.size);
+  }
+  return [...m.entries()]
+    .map(([volume, bytes]) => ({ volume, bytes }))
+    .sort((a, b) => b.bytes - a.bytes || a.volume.localeCompare(b.volume));
+}
+
+/**
+ * Interpreta lo que el usuario escribió para confirmar la eliminación. Acepta dígitos y
+ * puntos de miles bien puestos ("1.234"), nada más.
+ */
+export function parseConfirmCount(text: string): number | null {
+  const t = text.trim();
+  if (/^\d+$/.test(t)) return Number(t);
+  if (/^\d{1,3}(\.\d{3})+$/.test(t)) return Number(t.replace(/\./g, ""));
+  return null;
+}
+
+/** El botón de eliminación definitiva solo se habilita con la cantidad exacta preparada. */
+export function deleteEnabled(text: string, staged: number): boolean {
+  if (!Number.isSafeInteger(staged) || staged <= 0) return false;
+  return parseConfirmCount(text) === staged;
+}

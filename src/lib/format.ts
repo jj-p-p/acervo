@@ -1,0 +1,131 @@
+// Formato de números, tamaños, duraciones y fechas para mostrar. Español neutro.
+
+import { parseCivil } from "./datetime.ts";
+
+export const MONTHS = [
+  "enero", "febrero", "marzo", "abril", "mayo", "junio",
+  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+];
+
+export const MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+
+/** Separador de miles con punto, como se usa en español. */
+export function formatCount(n: number): string {
+  const sign = n < 0 ? "-" : "";
+  const s = String(Math.trunc(Math.abs(n)));
+  return sign + s.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+/** Bytes en unidades binarias con un decimal y coma decimal: "1,5 GB". */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  if (i === 0) return `${Math.round(v)} B`;
+  const txt = v >= 100 ? String(Math.round(v)) : v.toFixed(1).replace(/\.0$/, "");
+  return `${txt.replace(".", ",")} ${units[i]}`;
+}
+
+/** Duración "m:ss" o "h:mm:ss". */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const total = Math.round(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = String(s).padStart(2, "0");
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${ss}`;
+  return `${m}:${ss}`;
+}
+
+/** "12 de marzo de 2019, 18:42". Texto inválido se devuelve tal cual; null → "Sin fecha". */
+export function formatCapture(text: string | null): string {
+  if (text === null) return "Sin fecha";
+  const c = parseCivil(text);
+  if (!c) return text;
+  const hh = String(c.hour).padStart(2, "0");
+  const mm = String(c.minute).padStart(2, "0");
+  return `${c.day} de ${MONTHS[c.month - 1]} de ${c.year}, ${hh}:${mm}`;
+}
+
+/** "marzo de 2019". */
+export function formatMonth(year: number, month: number): string {
+  const name = MONTHS[month - 1] ?? "?";
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} de ${year}`;
+}
+
+/** Tiempo de exposición como "1/250 s" o "2 s". */
+export function formatExposure(text: string | null): string {
+  return text === null ? "—" : `${text} s`;
+}
+
+export function formatAperture(f: number | null): string {
+  return f === null ? "—" : `f/${String(Math.round(f * 10) / 10).replace(".", ",")}`;
+}
+
+export function plural(n: number, one: string, many: string): string {
+  return `${formatCount(n)} ${n === 1 ? one : many}`;
+}
+
+/** Nombre del archivo a partir de una ruta Windows o POSIX. */
+export function basename(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+export function dirname(path: string): string {
+  const i = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return i <= 0 ? path : path.slice(0, i);
+}
+
+const DATE_SOURCE_LABELS: Record<string, string> = {
+  exif: "EXIF de la cámara",
+  exif_digitized: "EXIF (fecha de digitalización)",
+  video: "metadatos del video",
+  sony_xml: "XML de Sony",
+  file_name: "nombre del archivo",
+  file_name_and_mtime: "nombre del archivo y hora de modificación",
+  manual: "ajustada a mano",
+};
+
+export function dateSourceLabel(source: string | null): string {
+  if (source === null) return "sin fecha confiable";
+  return DATE_SOURCE_LABELS[source] ?? source;
+}
+
+const REASON_LABELS: Record<string, string> = {
+  duplicate: "Duplicado idéntico",
+  already_in_library: "Ya está en la biblioteca",
+  raw_twin: "JPG gemelo de un RAW",
+  near_duplicate_discarded: "Parecida descartada",
+  excluded_folder: "Carpeta excluida",
+};
+
+export function reasonLabel(reason: string | null): string {
+  if (reason === null) return "";
+  return REASON_LABELS[reason] ?? reason;
+}
+
+const KIND_LABELS: Record<string, string> = { image: "Foto", raw: "RAW", video: "Video" };
+
+export function kindLabel(kind: string | null): string {
+  return kind === null ? "Otro" : KIND_LABELS[kind] ?? kind;
+}
+
+const COMPANION_LABELS: Record<string, string> = {
+  sony_xml: "XML de Sony",
+  thm: "Miniatura THM",
+  aae: "Ediciones de Apple",
+  xmp: "XMP",
+  srt: "Telemetría SRT",
+  live_video: "Video de Live Photo",
+};
+
+export function companionLabel(kind: string): string {
+  return COMPANION_LABELS[kind] ?? kind;
+}

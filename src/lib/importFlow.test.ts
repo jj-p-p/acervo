@@ -1,0 +1,124 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { PlanSummary, PlanView } from "../api/types.ts";
+import {
+  INITIAL_IMPORT,
+  SPACE_MARGIN,
+  canExecute,
+  importReducer,
+  progressRatio,
+  quarantineCount,
+  sections,
+  spaceOk,
+  stageLabel,
+  type ImportState,
+} from "./importFlow.ts";
+
+const summary = (over: Partial<PlanSummary> = {}): PlanSummary => ({
+  scanned: 10, toImport: 5, toImportBytes: 100, companions: 1, duplicates: 2, alreadyInLibrary: 1,
+  rawTwins: 1, nearGroups: 1, nearDiscarded: 0, undated: 1, screenshots: 0, excludedFolder: 0,
+  otherFiles: 3, images: 3, raws: 1, videos: 1, ...over,
+});
+const plan = (over: Partial<PlanView> = {}, sum: Partial<PlanSummary> = {}): PlanView => ({
+  mode: "copy", sources: ["C:\\Fotos"], summary: summary(sum), folders: [],
+  bytesNeeded: 100, bytesFree: 100 + SPACE_MARGIN, errors: 2, ...over,
+});
+const review = (s: Partial<ImportState> = {}): ImportState => ({ ...INITIAL_IMPORT, step: "review", plan: plan(), ...s });
+
+test("agregar carpetas sin duplicar (mayúsculas y barra final)", () => {
+  let s = importReducer(INITIAL_IMPORT, { type: "addSources", paths: ["C:\\Fotos", "D:\\SD"] });
+  s = importReducer(s, { type: "addSources", paths: ["c:\\fotos\\", "", "E:\\Otra"] });
+  assert.deepEqual(s.sources, ["C:\\Fotos", "D:\\SD", "E:\\Otra"]);
+  s = importReducer(s, { type: "removeSource", path: "D:\\SD" });
+  assert.deepEqual(s.sources, ["C:\\Fotos", "E:\\Otra"]);
+});
+
+test("no se puede empezar sin carpetas", () => {
+  assert.equal(importReducer(INITIAL_IMPORT, { type: "start" }).step, "select");
+  const s = importReducer({ ...INITIAL_IMPORT, sources: ["C:\\x"] }, { type: "start" });
+  assert.equal(s.step, "analyzing");
+});
+
+test("flujo completo: analizar, revisar, ejecutar, informe", () => {
+  let s: ImportState = { ...INITIAL_IMPORT, sources: ["C:\\x"] };
+  s = importReducer(s, { type: "start" });
+  s = importReducer(s, { type: "progress", progress: { job: "analyze", stage: "scan", done: 1, total: 2, detail: null } });
+  assert.equal(s.progress?.done, 1);
+  s = importReducer(s, { type: "analyzed", plan: plan() });
+  assert.equal(s.step, "review");
+  assert.equal(s.progress, null);
+  s = importReducer(s, { type: "execute" });
+  assert.equal(s.step, "executing");
+  const report = { batchId: 1, imported: 5, companions: 1, quarantined: 0, bytes: 100, failed: [], cancelled: false };
+  s = importReducer(s, { type: "executed", report });
+  assert.equal(s.step, "report");
+  assert.equal(s.report?.batchId, 1);
+  assert.deepEqual(importReducer(s, { type: "reset" }), INITIAL_IMPORT);
+});
+
+test("acciones fuera de su paso se ignoran", () => {
+  const s = review();
+  assert.equal(importReducer(s, { type: "analyzed", plan: plan() }), s);
+  assert.equal(importReducer(s, { type: "addSources", paths: ["Z:\\"] }), s);
+  assert.equal(importReducer(INITIAL_IMPORT, { type: "executed", report: {} as never }), INITIAL_IMPORT);
+  assert.equal(importReducer(INITIAL_IMPORT, { type: "planUpdated", plan: plan() }), INITIAL_IMPORT);
+});
+
+test("errores y cancelación vuelven al paso correcto", () => {
+  const analyzing = { ...INITIAL_IMPORT, step: "analyzing" as const, sources: ["C:\\x"] };
+  assert.equal(importReducer(analyzing, { type: "failed", error: "x" }).step, "select");
+  assert.equal(importReducer(analyzing, { type: "cancelled" }).step, "select");
+  const executing = { ...review(), step: "executing" as const };
+  const f = importReducer(executing, { type: "failed", error: "sin espacio" });
+  assert.equal(f.step, "review");
+  assert.equal(f.error, "sin espacio");
+  assert.equal(importReducer(executing, { type: "cancelled" }).step, "executing");
+});
+
+test("modo mover exige confirmación y cambiar el modo la retira", () => {
+  let s = review({ mode: "move" });
+  assert.equal(canExecute(s), false);
+  s = importReducer(s, { type: "confirmMove", value: true });
+  assert.equal(canExecute(s), true);
+  s = importReducer(s, { type: "setMode", mode: "copy" });
+  s = importReducer(s, { type: "setMode", mode: "move" });
+  assert.equal(s.moveConfirmed, false);
+  assert.equal(importReducer(s, { type: "execute" }).step, "review");
+});
+
+test("espacio libre con margen de 1 GB", () => {
+  assert.equal(spaceOk(plan({ bytesNeeded: 100, bytesFree: 100 + SPACE_MARGIN })), true);
+  assert.equal(spaceOk(plan({ bytesNeeded: 100, bytesFree: 99 + SPACE_MARGIN })), false);
+  assert.equal(spaceOk(plan({ bytesNeeded: 0, bytesFree: 0 })), true);
+  assert.equal(canExecute(review({ plan: plan({ bytesFree: 10 }) })), false);
+});
+
+test("sin nada que importar no se ejecuta, salvo mover a cuarentena", () => {
+  assert.equal(canExecute(review({ plan: plan({}, { toImport: 0 }) })), false);
+  assert.equal(canExecute(review({ mode: "move", moveConfirmed: true, plan: plan({}, { toImport: 0 }) })), true);
+  assert.equal(
+    canExecute(review({ mode: "move", moveConfirmed: true, plan: plan({}, { toImport: 0, duplicates: 0, alreadyInLibrary: 0, rawTwins: 0 }) })),
+    false,
+  );
+  assert.equal(quarantineCount(summary({ nearDiscarded: 4 })), 2 + 1 + 1 + 4);
+});
+
+test("secciones con sus cantidades", () => {
+  const s = sections(plan({}, { nearDiscarded: 2, excludedFolder: 3 }));
+  const get = (k: string) => s.find((x) => x.section === k)!.count;
+  assert.equal(get("import"), 5);
+  assert.equal(get("duplicates"), 3);
+  assert.equal(get("excluded"), 5);
+  assert.equal(get("errors"), 2);
+  assert.equal(s.length, 8);
+});
+
+test("etiquetas y fracción de avance", () => {
+  assert.equal(stageLabel("execute", "move"), "Moviendo y verificando");
+  assert.equal(stageLabel("execute", "copy"), "Copiando y verificando");
+  assert.equal(stageLabel("dedupe"), "Comparando duplicados byte a byte");
+  assert.equal(progressRatio(null), null);
+  assert.equal(progressRatio({ job: "analyze", stage: "scan", done: 3, total: 0, detail: null }), null);
+  assert.equal(progressRatio({ job: "analyze", stage: "scan", done: 1, total: 4, detail: null }), 0.25);
+  assert.equal(progressRatio({ job: "analyze", stage: "scan", done: 9, total: 4, detail: null }), 1);
+});

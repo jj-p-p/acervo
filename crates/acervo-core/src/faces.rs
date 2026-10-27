@@ -424,7 +424,7 @@ pub fn embedding_to_bytes(v: &[f32]) -> Vec<u8> {
 
 /// Inversa de [`embedding_to_bytes`]; `None` si el largo no es múltiplo de 4.
 pub fn embedding_from_bytes(b: &[u8]) -> Option<Vec<f32>> {
-    if b.len() % 4 != 0 {
+    if !b.len().is_multiple_of(4) {
         return None;
     }
     Some(b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())

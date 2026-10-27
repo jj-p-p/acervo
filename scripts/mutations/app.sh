@@ -27,10 +27,6 @@ run_mutation "rango invertido aceptado" $P \
   '            if e < start {
                 return Err(());
             }' '' "$APP"
-run_mutation "rangos múltiples aceptados" $P \
-  "    if spec.contains(',') {
-        return Err(());
-    }" '' "$APP"
 run_mutation "caché recortada desde lo más nuevo" $P \
   'entries.sort_by(|a, b| a.modified.cmp(&b.modified)' 'entries.sort_by(|a, b| b.modified.cmp(&a.modified)' "$APP"
 run_mutation "caché recorta archivos que no son jpg" $P \

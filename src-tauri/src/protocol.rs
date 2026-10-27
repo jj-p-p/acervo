@@ -53,9 +53,7 @@ pub const VIDEO_CHUNK: u64 = 4 << 20;
 pub fn parse_range(header: Option<&str>, len: u64) -> Result<Option<ByteRange>, ()> {
     let Some(h) = header else { return Ok(None) };
     let spec = h.trim().strip_prefix("bytes=").ok_or(())?;
-    if spec.contains(',') {
-        return Err(());
-    }
+    // Varios rangos ("0-1,4-5") no se interpretan como números y caen en el error de abajo.
     let (a, b) = spec.split_once('-').ok_or(())?;
     let (a, b) = (a.trim(), b.trim());
     if len == 0 {

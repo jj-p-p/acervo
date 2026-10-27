@@ -1,11 +1,12 @@
 // Personas: grupos de caras sin nombre, personas con sus caras, sugerencias y estado.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Cluster, FaceRef, FacesStatus, Person } from "../api/types.ts";
 import { media } from "../api/media.ts";
 import { useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
-import { Dialog, Empty, Loading, ProgressBar } from "../components/ui.tsx";
+import { Dialog, Empty, Loading, ProgressBar, useEta } from "../components/ui.tsx";
+import { facesProgress } from "../lib/eta.ts";
 import { fold } from "../lib/view.ts";
 import { formatCount, plural } from "../lib/format.ts";
 
@@ -59,6 +60,7 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
   }
 
   const total = status ? status.done + status.pending : 0;
+  const facesEta = useEta(useMemo(() => facesProgress(status), [status]));
   return (
     <div className="page">
       <div className="page-head">
@@ -71,10 +73,12 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
                 {status.error
                   ? `Error: ${status.error}`
                   : status.pending > 0
-                    ? `${status.paused ? "En pausa" : "Buscando caras"}: ${formatCount(status.done)} de ${formatCount(total)} fotos · ${status.device}`
+                    ? `${status.paused ? "En pausa" : "Buscando caras"}: ${formatCount(status.done)} de ${formatCount(total)} fotos${
+                        facesEta ? ` · ${facesEta.percent} %${status.paused ? "" : ` · ${facesEta.remainingText}`}` : ""
+                      } · ${status.device}`
                     : `${formatCount(status.faces)} caras en ${formatCount(status.done)} fotos · ${status.device}`}
               </span>
-              {status.pending > 0 && <ProgressBar ratio={total ? status.done / total : null} label="Avance de caras" />}
+              {status.pending > 0 && <ProgressBar ratio={facesEta ? facesEta.percent / 100 : null} label="Avance de caras" />}
             </div>
             {status.pending > 0 && (
               <button

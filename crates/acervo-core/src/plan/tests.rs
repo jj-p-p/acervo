@@ -218,19 +218,24 @@ fn d0() -> DateTime {
     dt(D0.0, D0.1, D0.2, D0.3, D0.4, D0.5)
 }
 
-fn is_twin(raw_a: Analyzed, jpg_a: Analyzed) -> bool {
+/// Clase de clon del JPG respecto del RAW (`None` si se importa como foto propia).
+fn clone_class(raw_a: Analyzed, jpg_a: Analyzed) -> Option<ExclusionReason> {
     let rp = raw_a.file.path.to_string_lossy().into_owned();
     let jp = jpg_a.file.path.to_string_lossy().into_owned();
     let p = plan(&[raw_a, jpg_a]);
     assert!(matches!(entry(&p, &rp).action, PlanAction::Import { .. }), "el RAW siempre entra");
     match &entry(&p, &jp).action {
-        PlanAction::Exclude { reason: ExclusionReason::RawTwin, keeper, .. } => {
+        PlanAction::Exclude { reason, keeper, .. } => {
             assert_eq!(p.entries[keeper.unwrap()].source, Path::new(&rp));
-            true
+            Some(*reason)
         }
-        PlanAction::Import { .. } => false,
+        PlanAction::Import { .. } => None,
         a => panic!("{a:?}"),
     }
+}
+
+fn is_twin(raw_a: Analyzed, jpg_a: Analyzed) -> bool {
+    clone_class(raw_a, jpg_a) == Some(ExclusionReason::RawTwin)
 }
 
 #[test]
@@ -243,8 +248,12 @@ fn raw_twin_when_everything_matches_even_in_another_folder_and_rotated() {
 }
 
 #[test]
-fn raw_twin_requires_same_stem() {
+fn raw_twin_requires_same_stem_but_a_renamed_camera_jpg_is_an_export() {
     assert!(!is_twin(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/a/DSC01235.JPG", 2, d0())));
+    assert_eq!(
+        clone_class(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/b/vacaciones 3.JPG", 2, d0())),
+        Some(ExclusionReason::Export)
+    );
 }
 
 #[test]
@@ -268,21 +277,23 @@ fn raw_twin_requires_same_subsecond_when_both_have_it() {
 
 #[test]
 fn raw_twin_requires_make_and_model_present_and_equal() {
+    // Al JPG le falta la cámara: no es gemelo, pero sí exportación (derivado).
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().make = None;
-    assert!(!is_twin(raw("C:/a/X.ARW", 1, d0()), j));
+    assert_eq!(clone_class(raw("C:/a/X.ARW", 1, d0()), j), Some(ExclusionReason::Export));
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().model = None;
-    assert!(!is_twin(raw("C:/a/X.ARW", 1, d0()), j));
+    assert_eq!(clone_class(raw("C:/a/X.ARW", 1, d0()), j), Some(ExclusionReason::Export));
+    // Al RAW le falta la cámara o la cámara difiere: foto propia.
     let mut r = raw("C:/a/X.ARW", 1, d0());
     r.meta.as_mut().unwrap().make = None;
-    assert!(!is_twin(r, jpg("C:/a/X.JPG", 2, d0())));
+    assert_eq!(clone_class(r, jpg("C:/a/X.JPG", 2, d0())), None);
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().model = Some("ILCE-6400".into());
-    assert!(!is_twin(raw("C:/a/X.ARW", 1, d0()), j));
+    assert_eq!(clone_class(raw("C:/a/X.ARW", 1, d0()), j), None);
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().make = Some("Canon".into());
-    assert!(!is_twin(raw("C:/a/X.ARW", 1, d0()), j));
+    assert_eq!(clone_class(raw("C:/a/X.ARW", 1, d0()), j), None);
     // Mayúsculas y espacios no importan.
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().make = Some(" sony ".into());
@@ -301,13 +312,16 @@ fn raw_twin_requires_same_serial_when_both_have_it() {
 }
 
 #[test]
-fn edited_jpg_with_other_software_is_not_a_twin() {
+fn edited_jpg_with_other_software_is_an_export_not_a_twin() {
     let soft = |mut a: Analyzed, s: Option<&str>| {
         a.meta.as_mut().unwrap().software = s.map(String::from);
         a
     };
     let r = || soft(raw("C:/a/X.ARW", 1, d0()), Some("ILCE-6000 v3.20"));
-    assert!(!is_twin(r(), soft(jpg("C:/a/X.JPG", 2, d0()), Some("Adobe Photoshop Lightroom Classic 12.0"))));
+    assert_eq!(
+        clone_class(r(), soft(jpg("C:/a/X.JPG", 2, d0()), Some("Adobe Photoshop Lightroom Classic 12.0"))),
+        Some(ExclusionReason::Export)
+    );
     assert!(is_twin(r(), soft(jpg("C:/a/X.JPG", 2, d0()), Some("ILCE-6000 v3.20"))));
     assert!(is_twin(r(), soft(jpg("C:/a/X.JPG", 2, d0()), None)));
     assert!(!is_twin(soft(raw("C:/a/X.ARW", 1, d0()), None), soft(jpg("C:/a/X.JPG", 2, d0()), Some("Algo"))));

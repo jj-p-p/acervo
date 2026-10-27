@@ -274,3 +274,27 @@ test("el estado de caras se convierte en avance", () => {
   assert.equal(p.done, 40);
   assert.equal(overallFraction(p), 0.4);
 });
+
+test("con tiempo suficiente pero pocas muestras sigue calculando", () => {
+  const s = newEta();
+  observe(s, ev({ done: 10, total: 1000 }), 0);
+  observe(s, ev({ done: 70, total: 1000 }), 6000);
+  observe(s, ev({ done: 80, total: 1000 }), 7000);
+  assert.equal(s.samples, 2);
+  assert.ok(s.workedMs >= 5000);
+  assert.equal(remainingSeconds(s), null);
+});
+
+test("un cambio de tramo pequeño no cambia el texto mostrado", () => {
+  const s = newEta();
+  Object.assign(s, { workedMs: 60_000, samples: 10, progress: 0.5 });
+  // Restan 0,5 de avance: 40 min → rate = 0,5 / (40 min en ms).
+  s.rate = 0.5 / (40 * 60_000);
+  assert.equal(shownRemaining(s, 100_000), 40 * 60);
+  // Ahora la estimación es 43 min (tramo de 45): diferencia del 12,5 %, se mantiene.
+  s.rate = 0.5 / (43 * 60_000);
+  assert.equal(shownRemaining(s, 110_000), 40 * 60);
+  // A 55 min la diferencia supera el 20 %: se actualiza.
+  s.rate = 0.5 / (55 * 60_000);
+  assert.equal(shownRemaining(s, 120_000), 55 * 60);
+});

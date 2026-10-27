@@ -20,10 +20,10 @@ fn companions_are_never_release_candidates_in_any_class() {
     let xml = env.file("tarjeta/C0001M01.XML", b"<xml/>");
     let d = Some(dt(2019, 3, 12, 18, 42, 7));
     let r = b.import(analyzed(&raw, MediaKind::Raw, Some(raw_meta(d))), "2019/03/2019-03-12 18.42.07.arw", Category::Dated, d);
-    let t = b.exclude(analyzed(&twin, MediaKind::Image, None), ExclusionReason::RawTwin, Some(r));
-    // Un registro con la clase del principal (como hacía el plan antes de la corrección):
-    // aun así no debe proponerse.
-    b.exclude(companion(&twin_xmp, CompanionKind::Xmp), ExclusionReason::RawTwin, Some(t));
+    b.exclude(analyzed(&twin, MediaKind::Image, None), ExclusionReason::RawTwin, Some(r));
+    // Un registro con la clase y el conservado del principal (como hacía el plan antes de la
+    // corrección): aun así no debe proponerse.
+    b.exclude(companion(&twin_xmp, CompanionKind::Xmp), ExclusionReason::RawTwin, Some(r));
     let v = b.import(analyzed(&video, MediaKind::Video, None), "2021/07/2021-07-01 09.00.00.mp4", Category::Dated, Some(dt(2021, 7, 1, 9, 0, 0)));
     b.companion(companion(&xml, CompanionKind::SonyXml), v, CompanionKind::SonyXml, "2021/07/2021-07-01 09.00.00.xml");
     let report = run(&env, &b, ImportMode::Copy, &StdFs);

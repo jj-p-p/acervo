@@ -61,12 +61,10 @@ run_mutation "umbral de reescalada laxo con maestro fechado" crates/acervo-core/
 run_mutation "el candado de trabajos no excluye" crates/acervo-core/src/library.rs \
   'if let Some(current) = *g {' 'if let Some(current) = None::<&str> {' "$CORE"
 run_mutation "deshacer no vuelve a comprobar antes de cada operación" crates/acervo-core/src/execute.rs \
-  'error: format!("el lote {l} empezó a usar archivos de este lote; se detuvo el deshacer"),
-            });
-            break;' \
-  'error: format!("el lote {l} empezó a usar archivos de este lote; se detuvo el deshacer"),
-            });
-            continue;' "$CORE"
+  'if let Some(l) = later_batch(lib, batch)? {
+            report.problems.push(Problem {' \
+  'if let Some(l) = None::<i64> {
+            report.problems.push(Problem {' "$CORE"
 
 # Hallazgo 8: discos desconectados.
 run_mutation "la recuperación decide con el disco desconectado" crates/acervo-core/src/execute.rs \

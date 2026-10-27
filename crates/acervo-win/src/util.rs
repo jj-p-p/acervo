@@ -15,17 +15,27 @@ pub(crate) fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
 /// Ruta absoluta en forma "verbatim" (`\\?\C:\…` o `\\?\UNC\servidor\recurso\…`), para que
 /// las APIs Win32 acepten rutas de más de 260 caracteres. `std::path::absolute` normaliza
 /// separadores y `..` antes, porque la forma verbatim no los interpreta.
+///
+/// Se trabaja sobre las unidades UTF-16 de la ruta, sin pasar por `String`: un nombre que no
+/// es Unicode válido (un surrogate suelto, posible en NTFS) se conserva tal cual y la llamada
+/// apunta exactamente al mismo archivo que se comprobó (revisión independiente, hallazgo 9).
 pub(crate) fn long_path(path: &Path) -> io::Result<Vec<u16>> {
     let abs = std::path::absolute(path)?;
-    let s = abs.as_os_str().to_string_lossy().into_owned();
-    let out = if s.starts_with(r"\\?\") || s.starts_with(r"\\.\") {
-        s
-    } else if let Some(rest) = s.strip_prefix(r"\\") {
-        format!(r"\\?\UNC\{rest}")
+    let w: Vec<u16> = abs.as_os_str().encode_wide().collect();
+    let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let mut out: Vec<u16> = if w.starts_with(&units(r"\\?\")) || w.starts_with(&units(r"\\.\")) {
+        w
+    } else if w.starts_with(&units(r"\\")) {
+        let mut v = units(r"\\?\UNC\");
+        v.extend_from_slice(&w[2..]);
+        v
     } else {
-        format!(r"\\?\{s}")
+        let mut v = units(r"\\?\");
+        v.extend_from_slice(&w);
+        v
     };
-    Ok(wide(std::ffi::OsStr::new(&out)))
+    out.push(0);
+    Ok(out)
 }
 
 /// Convierte un error de `windows` en `io::Error` conservando el código Win32 cuando lo hay
@@ -94,6 +104,22 @@ mod tests {
             s(&long_path(Path::new(r"\\?\D:\z.jpg")).unwrap()),
             r"\\?\D:\z.jpg"
         );
+    }
+
+    #[test]
+    fn long_path_keeps_names_that_are_not_valid_unicode() {
+        use std::os::windows::ffi::OsStringExt;
+        // "C:\x<surrogate suelto>y.jpg": la versión con pérdida cambiaría el surrogate por U+FFFD.
+        let mut units: Vec<u16> = r"C:\x".encode_utf16().collect();
+        units.push(0xD800);
+        units.extend("y.jpg".encode_utf16());
+        let p = std::path::PathBuf::from(std::ffi::OsString::from_wide(&units));
+        let w = long_path(&p).unwrap();
+        let mut expected: Vec<u16> = r"\\?\".encode_utf16().collect();
+        expected.extend_from_slice(&units);
+        expected.push(0);
+        assert_eq!(w, expected);
+        assert!(!w.contains(&0xFFFD));
     }
 
     #[test]

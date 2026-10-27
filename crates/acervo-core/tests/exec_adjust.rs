@@ -131,7 +131,7 @@ fn setting_a_date_moves_an_undated_item_out_of_sin_fecha() {
     assert_eq!(rel_of(&env, id), "2005/12/2005-12-24 21.00.00.jpg");
     let d = item_detail(&env.lib, id).unwrap();
     assert_eq!(d.category, Category::Dated);
-    assert!(!env.lib.root().join("Sin fecha").exists(), "la carpeta vacía se elimina al deshacer, no aquí");
+    assert!(!env.lib.root().join("Sin fecha").exists(), "la carpeta que quedó vacía se elimina");
     let undo = undo_batch(&env.lib, rep.batch_id, &StdFs, &no_progress).unwrap();
     assert!(undo.problems.is_empty());
     assert_eq!(rel_of(&env, id), "Sin fecha/foto rara.jpg");

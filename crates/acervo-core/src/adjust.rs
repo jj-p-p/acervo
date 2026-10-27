@@ -12,10 +12,12 @@ use std::collections::HashSet;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{category_from_str, category_str, fmt_capture, now_iso, parse_capture, rel_stem, Error, Result};
+use crate::db::{
+    category_from_str, category_str, fmt_capture, now_iso, parse_capture, rel_stem, version_from_str, Error, Result,
+};
 use crate::execute::Problem;
 use crate::library::{checked_rel, Library};
-use crate::model::{Category, DateTime};
+use crate::model::{Category, DateTime, VersionKind};
 use crate::platform::FsOps;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -70,6 +72,9 @@ struct ItemState {
     date_source: Option<String>,
     category: Category,
     companions: Vec<(i64, String)>,
+    family_id: Option<i64>,
+    is_master: bool,
+    version_kind: Option<VersionKind>,
 }
 
 /// Archivo a renombrar de un ítem.
@@ -87,11 +92,62 @@ struct Pending {
     files: Vec<FileMove>,
 }
 
+/// Etiqueta de una versión extra en su nombre (ADR-0016).
+pub fn version_label(kind: Option<VersionKind>) -> &'static str {
+    match kind {
+        Some(VersionKind::Raw) => "raw",
+        Some(VersionKind::CameraJpeg) => "jpg",
+        Some(VersionKind::Export) => "export",
+        Some(VersionKind::Resized) => "reducida",
+        None => "version",
+    }
+}
+
+fn family_members(lib: &Library, fid: i64) -> Result<Vec<i64>> {
+    let conn = lib.db().conn();
+    let mut stmt = conn.prepare("SELECT id FROM items WHERE family_id = ?1 AND pending = 0 ORDER BY id")?;
+    let rows = stmt.query_map([fid], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<i64>>>()?)
+}
+
+/// Renombres de un ítem hacia `stem`: el archivo, sus compañeros y sus `.xmp` propios.
+fn files_for(lib: &Library, fs: &dyn FsOps, it: &ItemState, stem: &str) -> Vec<FileMove> {
+    let old_stem = rel_stem(&it.rel).to_string();
+    let suffix_of = |rel: &str| -> Option<String> {
+        rel.get(..old_stem.len())
+            .filter(|p| p.eq_ignore_ascii_case(&old_stem))
+            .map(|_| rel[old_stem.len()..].to_string())
+    };
+    let mut files = Vec::new();
+    let main_suffix = suffix_of(&it.rel).unwrap_or_default();
+    files.push(FileMove { from: it.rel.clone(), to: format!("{stem}{main_suffix}"), item: Some(it.id), companion: None });
+    for (cid, crel) in &it.companions {
+        // Un compañero siempre comparte la raíz de su ítem; si no (dato raro), se omite.
+        if let Some(suffix) = suffix_of(crel) {
+            files.push(FileMove { from: crel.clone(), to: format!("{stem}{suffix}"), item: None, companion: Some(*cid) });
+        }
+    }
+    // `.xmp` propios que no son compañeros registrados.
+    for suffix in [".xmp", ".acervo.xmp"] {
+        let from = format!("{old_stem}{suffix}");
+        let registered = files.iter().any(|f| f.from.eq_ignore_ascii_case(&from));
+        if !registered && fs.exists(&lib.abs(&from)) {
+            files.push(FileMove { from, to: format!("{stem}{suffix}"), item: None, companion: None });
+        }
+    }
+    if files[0].from == files[0].to {
+        // Misma ruta: solo cambia la fuente de la fecha.
+        files.clear();
+    }
+    files
+}
+
 fn load_item(lib: &Library, id: i64) -> Result<Option<ItemState>> {
     let conn = lib.db().conn();
     let row = conn
         .query_row(
-            "SELECT rel_path, capture, date_source, category FROM items WHERE id = ?1 AND pending = 0",
+            "SELECT rel_path, capture, date_source, category, family_id, is_master, version_kind
+             FROM items WHERE id = ?1 AND pending = 0",
             [id],
             |r| {
                 Ok((
@@ -99,11 +155,16 @@ fn load_item(lib: &Library, id: i64) -> Result<Option<ItemState>> {
                     r.get::<_, Option<String>>(1)?,
                     r.get::<_, Option<String>>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, Option<String>>(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((rel, capture, date_source, category)) = row else { return Ok(None) };
+    let Some((rel, capture, date_source, category, family_id, is_master, version_kind)) = row else {
+        return Ok(None);
+    };
     let mut stmt = conn.prepare("SELECT id, rel_path FROM companions WHERE item_id = ?1 AND pending = 0 ORDER BY id")?;
     let companions = stmt
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -115,6 +176,9 @@ fn load_item(lib: &Library, id: i64) -> Result<Option<ItemState>> {
         date_source,
         category: category_from_str(&category).unwrap_or(Category::Undated),
         companions,
+        family_id,
+        is_master: is_master != 0,
+        version_kind: version_kind.as_deref().and_then(version_from_str),
     }))
 }
 
@@ -136,7 +200,8 @@ fn new_date(item: &ItemState, adj: &DateAdjustment) -> std::result::Result<DateT
     Ok(dt)
 }
 
-/// Ajusta la fecha de los ítems indicados.
+//// Ajusta la fecha de los ítems indicados. Un ítem con familia de versiones (ADR-0016) arrastra
+/// a toda su familia: las versiones se renombran juntas con la raíz del maestro y su etiqueta.
 pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn FsOps) -> Result<AdjustReport> {
     if let DateAdjustment::Set { date } = adj {
         if parse_capture(date).is_none() {
@@ -146,15 +211,22 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
     let mut report = AdjustReport::default();
     let mut items = Vec::new();
     let mut seen = HashSet::new();
-    for id in ids {
-        if !seen.insert(*id) {
+    let mut queue: Vec<i64> = ids.to_vec();
+    while let Some(id) = queue.pop() {
+        if !seen.insert(id) {
             continue;
         }
-        match load_item(lib, *id)? {
-            Some(it) => items.push(it),
+        match load_item(lib, id)? {
+            Some(it) => {
+                if let Some(fid) = it.family_id {
+                    queue.extend(family_members(lib, fid)?);
+                }
+                items.push(it);
+            }
             None => report.problems.push(Problem { path: format!("ítem {id}"), error: "no existe".into() }),
         }
     }
+    items.sort_by_key(|it| it.id);
 
     // Raíces ocupadas, liberando las de los ítems que se van a mover: un desfase puede
     // llevar un ítem al nombre que hoy ocupa otro del mismo ajuste.
@@ -162,49 +234,73 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
     for it in &items {
         taken.remove(&rel_stem(&it.rel).to_lowercase());
     }
-    // Orden determinista: por fecha nueva y luego ruta actual.
-    let mut planned: Vec<(ItemState, DateTime)> = Vec::new();
+
+    // Unidades: una familia completa o un ítem suelto. El maestro va primero.
+    let mut units: Vec<Vec<ItemState>> = Vec::new();
+    let mut by_family: std::collections::BTreeMap<i64, usize> = std::collections::BTreeMap::new();
     for it in items {
-        match new_date(&it, adj) {
-            Ok(dt) => planned.push((it, dt)),
-            Err(e) => report.problems.push(Problem { path: it.rel.clone(), error: e.to_string() }),
+        match it.family_id {
+            Some(fid) => match by_family.get(&fid) {
+                Some(&u) => units[u].push(it),
+                None => {
+                    by_family.insert(fid, units.len());
+                    units.push(vec![it]);
+                }
+            },
+            None => units.push(vec![it]),
         }
     }
-    planned.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.rel.cmp(&b.0.rel)));
+    for u in &mut units {
+        u.sort_by_key(|it| (!it.is_master, it.id));
+    }
+
+    // Fechas nuevas; si un miembro no admite el ajuste, la familia entera queda igual.
+    let mut planned: Vec<(Vec<(ItemState, DateTime)>, DateTime)> = Vec::new();
+    'units: for u in units {
+        let mut members = Vec::with_capacity(u.len());
+        for it in &u {
+            match new_date(it, adj) {
+                Ok(dt) => members.push(dt),
+                Err(e) => {
+                    for it in &u {
+                        report.problems.push(Problem { path: it.rel.clone(), error: e.to_string() });
+                    }
+                    continue 'units;
+                }
+            }
+        }
+        let master_dt = members[0];
+        planned.push((u.into_iter().zip(members).collect(), master_dt));
+    }
+    // Orden determinista: por fecha nueva del maestro y luego ruta actual.
+    planned.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0[0].0.rel.cmp(&b.0[0].0.rel)));
 
     let mut pending: Vec<Pending> = Vec::new();
-    for (it, dt) in planned {
-        let new_category = if it.category == Category::Screenshot { Category::Screenshot } else { Category::Dated };
-        let old_stem = rel_stem(&it.rel).to_string();
-        let stem = allocate_stem(&dated_dir(&dt, new_category), &base_stem(&dt), &taken);
+    for (members, master_dt) in planned {
+        let master = &members[0].0;
+        let new_category = if master.category == Category::Screenshot { Category::Screenshot } else { Category::Dated };
+        let dir = dated_dir(&master_dt, new_category);
+        let stem = allocate_stem(&dir, &base_stem(&master_dt), &taken);
         taken.insert(stem.to_lowercase());
-        let mut files = Vec::new();
-        let suffix_of = |rel: &str| -> Option<String> {
-            rel.get(..old_stem.len())
-                .filter(|p| p.eq_ignore_ascii_case(&old_stem))
-                .map(|_| rel[old_stem.len()..].to_string())
-        };
-        let main_suffix = suffix_of(&it.rel).unwrap_or_default();
-        files.push(FileMove { from: it.rel.clone(), to: format!("{stem}{main_suffix}"), item: Some(it.id), companion: None });
-        for (cid, crel) in &it.companions {
-            // Un compañero siempre comparte la raíz de su ítem; si no (dato raro), se omite.
-            if let Some(suffix) = suffix_of(crel) {
-                files.push(FileMove { from: crel.clone(), to: format!("{stem}{suffix}"), item: None, companion: Some(*cid) });
-            }
+        let mut label_counts: std::collections::HashMap<&'static str, u32> = std::collections::HashMap::new();
+        for (k, (it, dt)) in members.into_iter().enumerate() {
+            let member_stem = if k == 0 {
+                stem.clone()
+            } else {
+                let label = version_label(it.version_kind);
+                loop {
+                    let n = label_counts.entry(label).or_insert(0);
+                    *n += 1;
+                    let candidate = if *n == 1 { format!("{stem} ({label})") } else { format!("{stem} ({label} {n})") };
+                    if !taken.contains(&candidate.to_lowercase()) {
+                        break candidate;
+                    }
+                }
+            };
+            taken.insert(member_stem.to_lowercase());
+            let files = files_for(lib, fs, &it, &member_stem);
+            pending.push(Pending { item: it, new_dt: dt, new_category, files });
         }
-        // `.xmp` propios que no son compañeros registrados.
-        for suffix in [".xmp", ".acervo.xmp"] {
-            let from = format!("{old_stem}{suffix}");
-            let registered = files.iter().any(|f| f.from.eq_ignore_ascii_case(&from));
-            if !registered && fs.exists(&lib.abs(&from)) {
-                files.push(FileMove { from, to: format!("{stem}{suffix}"), item: None, companion: None });
-            }
-        }
-        if files[0].from == files[0].to {
-            // Misma ruta: solo cambia la fuente de la fecha.
-            files.clear();
-        }
-        pending.push(Pending { item: it, new_dt: dt, new_category, files });
     }
 
     let batch = {
@@ -356,6 +452,11 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
             tx.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [id])?;
         }
         tx.commit()?;
+    }
+    for f in &p.files {
+        if let Some((dir, _)) = f.from.rsplit_once('/') {
+            crate::library::prune_empty_dirs(lib, dir);
+        }
     }
     if let Err(e) = crate::xmp::write_sidecar(lib, p.item.id) {
         // La fecha ya está en la base; el `.xmp` se reintenta en la próxima edición.

@@ -118,54 +118,125 @@ fn undo_of_a_copy_removes_only_our_copies_and_leaves_the_origin_bit_for_bit() {
     assert!(undo_batch(&env.lib, report.batch_id, &fs, &no_progress).is_err(), "no se deshace dos veces");
 }
 
+/// Rutas de los clones del lote típico (gemelo JPG y duplicado), que nunca se tocan al importar.
+const CLONES: [&str; 2] = ["tarjeta1/DCIM/DSC01234.JPG", "respaldo/copia de foto.arw"];
+
 #[test]
-fn move_same_volume_renames_quarantines_and_undo_restores_everything() {
+fn move_same_volume_renames_masters_leaves_clones_and_undo_restores_everything() {
     let env = Env::new();
     let b = typical(&env);
     let before = snapshot(&env.src);
     let fs = TestFs::default();
     let report = run(&env, &b, ImportMode::Move, &fs);
     assert_eq!(report.imported, 4);
-    assert_eq!(report.quarantined, 2);
+    assert_eq!(report.quarantined, 0);
     assert_eq!(report.bytes, 0, "renombrar no copia bytes");
-    assert_eq!(report.kept_in_place, 0);
-    assert!(snapshot(&env.src).is_empty(), "todo salió del origen");
-    assert!(fs.removed.lock().unwrap().is_empty());
-
-    // La cuarentena reproduce la ruta original.
-    let q = env.lib.quarantine_dir().join(report.batch_id.to_string());
-    let jpg = env.src.join("tarjeta1").join("DCIM").join("DSC01234.JPG");
-    let mirror = acervo_core::execute::mirror_rel(&jpg).unwrap();
-    assert_eq!(std::fs::read(q.join(mirror.replace('/', "\\"))).unwrap(), b"jpg-bytes-1234");
+    assert_eq!(report.sources_removed, 0);
+    assert!(fs.removed.lock().unwrap().is_empty(), "en el mismo disco no se elimina nada");
+    let left = snapshot(&env.src);
+    assert_eq!(left.keys().cloned().collect::<Vec<_>>(), {
+        let mut v: Vec<String> = CLONES.iter().map(|s| s.to_string()).collect();
+        v.sort();
+        v
+    });
+    for c in CLONES {
+        assert_eq!(left[c], before[c], "los clones quedan intactos en su lugar");
+    }
+    assert!(!env.lib.root().join(".acervo").join("cuarentena").exists());
 
     let undo = undo_batch(&env.lib, report.batch_id, &fs, &no_progress).unwrap();
-    assert_eq!(undo.restored, 7);
+    assert_eq!(undo.restored, 5);
     assert!(undo.problems.is_empty(), "{:?}", undo.problems);
     assert_eq!(snapshot(&env.src), before, "deshacer deja el origen bit a bit igual");
     assert!(snapshot(env.lib.root()).is_empty());
-    assert!(!q.exists(), "la cuarentena vacía del lote se elimina");
     assert_eq!(item_count(&env), 0);
 }
 
 #[test]
-fn move_from_another_volume_copies_and_never_removes_the_original() {
+fn move_across_volumes_removes_each_source_only_after_a_verified_copy() {
     let env = Env::new();
     let b = typical(&env);
     let before = snapshot(&env.src);
     let fs = TestFs { other_volumes: vec![env.src.clone()], ..Default::default() };
     let report = run(&env, &b, ImportMode::Move, &fs);
     assert_eq!(report.imported, 4);
-    assert_eq!(report.kept_in_place, 5, "4 medios y 1 compañero copiados sin mover");
-    assert_eq!(report.excluded_left_in_place, 2, "los excluidos de otro disco no van a cuarentena");
-    assert_eq!(report.quarantined, 0);
-    assert_eq!(snapshot(&env.src), before, "ningún original se elimina");
-    assert!(fs.removed.lock().unwrap().is_empty());
-    let ops: Vec<String> = {
-        let conn = env.lib.db().conn();
-        let mut s = conn.prepare("SELECT DISTINCT kind FROM ops").unwrap();
-        s.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
-    };
-    assert_eq!(ops, vec!["copy".to_string()]);
+    assert_eq!(report.sources_removed, 5, "4 medios y 1 compañero");
+    assert!(report.sources_kept.is_empty(), "{:?}", report.sources_kept);
+    assert_eq!(report.bytes, 56);
+    // En el origen solo quedan los clones, intactos.
+    let left = snapshot(&env.src);
+    assert_eq!(left.len(), 2);
+    for c in CLONES {
+        assert_eq!(left[c], before[c]);
+    }
+    // Lo eliminado son exactamente los cinco orígenes importados, y la biblioteca los tiene.
+    let mut removed: Vec<_> = fs.removed.lock().unwrap().clone();
+    removed.sort();
+    let mut expected: Vec<_> = [0usize, 3, 4, 5, 6].iter().map(|i| b.analyzed[*i].file.path.clone()).collect();
+    expected.sort();
+    assert_eq!(removed, expected);
+    let lib = snapshot(env.lib.root());
+    assert_eq!(lib[RAW], before["tarjeta1/DCIM/DSC01234.ARW"]);
+    assert_eq!(lib[XML], before["tarjeta2/PRIVATE/M4ROOT/CLIP/C0001M01.XML"]);
+
+    // Deshacer devuelve cada archivo a su disco con copia verificada y quita las copias.
+    let undo = undo_batch(&env.lib, report.batch_id, &fs, &no_progress).unwrap();
+    assert!(undo.problems.is_empty(), "{:?}", undo.problems);
+    assert_eq!(undo.restored, 5);
+    assert_eq!(undo.removed, 5);
+    assert_eq!(snapshot(&env.src), before, "el origen vuelve bit a bit");
+    assert!(snapshot(env.lib.root()).is_empty());
+    assert!(!snapshot(&env.src).keys().any(|k| k.ends_with(".acervo-parcial")));
+}
+
+#[test]
+fn a_source_edited_after_its_copy_is_kept_in_place() {
+    let env = Env::new();
+    let b = typical(&env);
+    // La segunda copia es la del primer MTS: su origen cambia justo después de copiarse.
+    let fs = TestFs { other_volumes: vec![env.src.clone()], tamper_source_after_copy: Some(2), ..Default::default() };
+    let report = run(&env, &b, ImportMode::Move, &fs);
+    assert_eq!(report.imported, 4);
+    assert_eq!(report.sources_removed, 4);
+    assert_eq!(report.sources_kept.len(), 1);
+    assert!(report.sources_kept[0].error.contains("byte a byte"), "{:?}", report.sources_kept);
+    let src = &b.analyzed[3].file.path;
+    assert_eq!(std::fs::read(src).unwrap(), b"video uno!", "el origen editado se conserva");
+    assert!(!fs.removed.lock().unwrap().contains(src));
+}
+
+#[test]
+fn remove_source_after_copy_refuses_without_journal_or_inside_the_library() {
+    use acervo_core::library::remove_source_after_copy;
+    let env = Env::new();
+    let b = typical(&env);
+    let report = run(&env, &b, ImportMode::Copy, &StdFs);
+    let src = &b.analyzed[0].file.path;
+    let h = b.analyzed[0].hash;
+    // Hay una copia hecha en el diario, pero ningún remove_source pendiente: se niega.
+    assert!(remove_source_after_copy(&env.lib, &StdFs, report.batch_id, src, RAW, h).is_err());
+    assert!(src.exists());
+    // Con un remove_source pendiente inventado, pero apuntando a un archivo de la biblioteca.
+    let inside = env.lib.abs(MTS1);
+    env.lib
+        .db()
+        .conn()
+        .execute(
+            "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state) VALUES (?1, 99, 'remove_source', ?2, ?3, 1, ?4, 'pending');
+             ",
+            rusqlite::params![report.batch_id, inside.display().to_string(), MTS1, b.analyzed[3].hash.0.to_vec()],
+        )
+        .unwrap();
+    env.lib
+        .db()
+        .conn()
+        .execute(
+            "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state) VALUES (?1, 99, 'copy', ?2, ?3, 1, ?4, 'done')",
+            rusqlite::params![report.batch_id, inside.display().to_string(), MTS1, b.analyzed[3].hash.0.to_vec()],
+        )
+        .unwrap();
+    assert!(remove_source_after_copy(&env.lib, &StdFs, report.batch_id, &inside, MTS1, b.analyzed[3].hash).is_err());
+    assert!(inside.exists());
 }
 
 #[test]

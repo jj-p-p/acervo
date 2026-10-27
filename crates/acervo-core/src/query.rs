@@ -6,12 +6,12 @@ use rusqlite::{params, params_from_iter, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{
-    blob_hash, category_from_str, companion_from_str, date_source_from_str, kind_from_str, Error,
-    Result,
+    blob_hash, category_from_str, companion_from_str, date_source_from_str, kind_from_str,
+    version_from_str, Error, Result,
 };
 use crate::execute::Problem;
 use crate::library::Library;
-use crate::model::{Category, CompanionKind, DateSource, MediaKind};
+use crate::model::{Category, CompanionKind, DateSource, MediaKind, VersionKind};
 
 /// Máximo de ítems por página.
 pub const MAX_LIMIT: u32 = 1000;
@@ -33,6 +33,8 @@ pub struct MediaQuery {
     pub has_gps: Option<bool>,
     pub text: Option<String>,
     pub sort: Option<String>,
+    /// Una fila por familia de versiones: la del maestro (ADR-0016).
+    pub group_versions: Option<bool>,
     #[serde(default)]
     pub offset: u32,
     #[serde(default)]
@@ -53,6 +55,18 @@ pub struct ItemSummary {
     pub favorite: bool,
     pub duration_ms: Option<u64>,
     pub name: String,
+    pub family_id: Option<i64>,
+    /// Versiones de la familia en la biblioteca (1 si no tiene familia).
+    pub version_count: u64,
+    pub version_kind: Option<VersionKind>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VersionRef {
+    pub id: i64,
+    pub kind: Option<VersionKind>,
+    pub name: String,
+    pub master: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -144,6 +158,8 @@ pub struct ItemDetail {
     pub original_path: String,
     pub imported_at: String,
     pub playable: bool,
+    /// Todas las versiones de la familia, el maestro primero (vacío si no tiene familia).
+    pub versions: Vec<VersionRef>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -264,6 +280,15 @@ pub fn build_where(q: &MediaQuery) -> Result<(String, Vec<Value>)> {
         conds.push("items.favorite = ?".into());
         args.push(Value::Integer(f as i64));
     }
+    if q.group_versions == Some(true) {
+        // Representante de la familia: el maestro, o el de menor id si el maestro no está.
+        conds.push(
+            "(items.family_id IS NULL OR items.id = (SELECT m.id FROM items m
+               WHERE m.family_id = items.family_id AND m.pending = 0
+               ORDER BY m.is_master DESC, m.id LIMIT 1))"
+                .into(),
+        );
+    }
     if let Some(g) = q.has_gps {
         conds.push(if g { "items.lat IS NOT NULL" } else { "items.lat IS NULL" }.into());
     }
@@ -335,11 +360,17 @@ fn summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ItemSummary> {
         favorite: r.get::<_, i64>(8)? != 0,
         duration_ms: r.get::<_, Option<i64>>(9)?.map(|v| v as u64),
         name: name_of(&rel),
+        family_id: r.get(11)?,
+        version_count: r.get::<_, i64>(12)? as u64,
+        version_kind: r.get::<_, Option<String>>(13)?.as_deref().and_then(version_from_str),
     })
 }
 
 const SUMMARY_COLS: &str = "items.id, items.kind, items.hash, items.capture, items.width, items.height,
-    items.orientation, items.rating, items.favorite, items.duration_ms, items.rel_path";
+    items.orientation, items.rating, items.favorite, items.duration_ms, items.rel_path, items.family_id,
+    (CASE WHEN items.family_id IS NULL THEN 1 ELSE
+        (SELECT COUNT(*) FROM items v WHERE v.family_id = items.family_id AND v.pending = 0) END),
+    items.version_kind";
 
 /// Página de ítems que cumplen los filtros, con el total.
 pub fn query_items(lib: &Library, q: &MediaQuery) -> Result<QueryResult> {
@@ -444,34 +475,35 @@ pub fn item_detail(lib: &Library, id: i64) -> Result<ItemDetail> {
             |r| {
                 let summary = summary_row(r)?;
                 let rel: String = r.get(10)?;
-                let format: String = r.get(11)?;
+                let format: String = r.get(14)?;
                 let playable = summary.kind == "video" && PLAYABLE.contains(&format.as_str());
                 Ok(ItemDetail {
                     abs_path: lib.abs(&rel).display().to_string(),
                     rel_path: rel,
                     playable,
                     format,
-                    size: r.get::<_, i64>(12)? as u64,
-                    category: category_from_str(&r.get::<_, String>(13)?).unwrap_or(Category::Undated),
-                    date_source: r.get::<_, Option<String>>(14)?.as_deref().and_then(date_source_from_str),
-                    make: r.get(15)?,
-                    model: r.get(16)?,
-                    lens: r.get(17)?,
-                    iso: r.get(18)?,
-                    exposure: r.get(19)?,
-                    f_number: r.get(20)?,
-                    focal_mm: r.get(21)?,
-                    lat: r.get(22)?,
-                    lon: r.get(23)?,
-                    city: r.get(24)?,
-                    country: r.get(25)?,
-                    description: r.get(26)?,
-                    original_path: r.get(27)?,
-                    imported_at: r.get(28)?,
+                    size: r.get::<_, i64>(15)? as u64,
+                    category: category_from_str(&r.get::<_, String>(16)?).unwrap_or(Category::Undated),
+                    date_source: r.get::<_, Option<String>>(17)?.as_deref().and_then(date_source_from_str),
+                    make: r.get(18)?,
+                    model: r.get(19)?,
+                    lens: r.get(20)?,
+                    iso: r.get(21)?,
+                    exposure: r.get(22)?,
+                    f_number: r.get(23)?,
+                    focal_mm: r.get(24)?,
+                    lat: r.get(25)?,
+                    lon: r.get(26)?,
+                    city: r.get(27)?,
+                    country: r.get(28)?,
+                    description: r.get(29)?,
+                    original_path: r.get(30)?,
+                    imported_at: r.get(31)?,
                     summary,
                     tags: Vec::new(),
                     faces: Vec::new(),
                     companions: Vec::new(),
+                    versions: Vec::new(),
                 })
             },
         )
@@ -504,6 +536,22 @@ pub fn item_detail(lib: &Library, id: i64) -> Result<ItemDetail> {
                     person_id: r.get(5)?,
                     person_name: r.get(6)?,
                     suggested: r.get::<_, i64>(7)? != 0,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+    }
+    if let Some(fid) = detail.summary.family_id {
+        let mut stmt = conn.prepare(
+            "SELECT id, version_kind, rel_path, is_master FROM items
+             WHERE family_id = ?1 AND pending = 0 ORDER BY is_master DESC, id",
+        )?;
+        detail.versions = stmt
+            .query_map([fid], |r| {
+                Ok(VersionRef {
+                    id: r.get(0)?,
+                    kind: r.get::<_, Option<String>>(1)?.as_deref().and_then(version_from_str),
+                    name: name_of(&r.get::<_, String>(2)?),
+                    master: r.get::<_, i64>(3)? != 0,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

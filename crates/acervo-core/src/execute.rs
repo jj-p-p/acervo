@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use crate::db::{
     blob_hash, category_str, companion_str, date_source_str, fmt_capture, kind_str, mode_str,
-    now_iso, reason_str, Error, Result,
+    now_iso, reason_str, version_str, Error, Result,
 };
 use crate::library::{
     checked_rel, prune_empty_dirs, remove_own_file, remove_source_after_copy, remove_source_partial, Library, OwnFile,
@@ -308,10 +308,13 @@ pub fn execute(
         }
     }
 
-    // 3. Lote y registro de excluidos (con su conservado, para Eliminar clones).
+    // 3. Lote, familias y registro de excluidos (con su conservado y su familia, para
+    //    Eliminar clones).
+    let family_of: HashMap<u32, i64>;
     let batch = {
         let mut conn = lib.db().conn();
         let tx = conn.transaction()?;
+        family_of = assign_families(&tx, plan)?;
         let srcs: Vec<String> = sources.iter().map(|s| s.display().to_string()).collect();
         tx.execute(
             "INSERT INTO batches (kind, mode, sources, state, started_at) VALUES ('import', ?1, ?2, 'running', ?3)",
@@ -322,8 +325,17 @@ pub fn execute(
             if let PlanAction::Exclude { reason, keeper, .. } = &e.action {
                 let keeper_path = keeper.and_then(|k| plan.entries.get(k)).map(|k| k.source.display().to_string());
                 tx.execute(
-                    "INSERT INTO excluded (batch_id, path, hash, reason, keeper) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![batch, e.source.display().to_string(), e.hash.0.to_vec(), reason_str(*reason), keeper_path],
+                    "INSERT INTO excluded (batch_id, path, hash, reason, keeper, family_id, version_kind)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        batch,
+                        e.source.display().to_string(),
+                        e.hash.0.to_vec(),
+                        reason_str(*reason),
+                        keeper_path,
+                        e.family.and_then(|f| family_of.get(&f.id).copied()),
+                        e.family.map(|f| version_str(f.kind))
+                    ],
                 )?;
             }
         }
@@ -383,7 +395,14 @@ pub fn execute(
             let (item_id, companion_id) = match &e.action {
                 PlanAction::Import { category, date, .. } => {
                     let a = &analyzed[e.source_index];
+                    let family = e.family.and_then(|f| family_of.get(&f.id).map(|id| (*id, f)));
                     insert_item_row(&tx, a, &dst_rel, *category, date.as_ref(), e, batch, &added_at)?;
+                    if let Some((fid, f)) = family {
+                        tx.execute(
+                            "UPDATE items SET family_id = ?1, version_kind = ?2, is_master = ?3 WHERE id = ?4",
+                            params![fid, version_str(f.kind), f.master as i64, tx.last_insert_rowid()],
+                        )?;
+                    }
                     (Some(tx.last_insert_rowid()), None)
                 }
                 PlanAction::Companion { primary, kind, .. } => {
@@ -511,6 +530,45 @@ pub fn execute(
         params![state, now_iso(), batch],
     )?;
     Ok(report)
+}
+
+/// Asigna a cada familia del plan un `family_id` estable de la biblioteca. Si algún miembro
+/// ya está en la biblioteca (`library_item`), la familia se une a la de ese ítem (y si ese
+/// ítem no tenía familia, se le crea una con él como maestro).
+fn assign_families(tx: &rusqlite::Transaction<'_>, plan: &Plan) -> Result<HashMap<u32, i64>> {
+    let mut out: HashMap<u32, i64> = HashMap::new();
+    for e in &plan.entries {
+        let (Some(f), PlanAction::Exclude { library_item: Some(item), .. }) = (e.family, &e.action) else {
+            continue;
+        };
+        if out.contains_key(&f.id) {
+            continue;
+        }
+        let existing: Option<Option<i64>> = tx
+            .query_row("SELECT family_id FROM items WHERE id = ?1", [item], |r| r.get(0))
+            .optional()?;
+        let Some(existing) = existing else { continue };
+        let fid = match existing {
+            Some(fid) => fid,
+            None => {
+                let fid: i64 = tx.query_row("SELECT COALESCE(MAX(family_id), 0) + 1 FROM items", [], |r| r.get(0))?;
+                tx.execute("UPDATE items SET family_id = ?1, is_master = 1 WHERE id = ?2", params![fid, item])?;
+                fid
+            }
+        };
+        out.insert(f.id, fid);
+    }
+    let mut next: i64 = tx.query_row("SELECT COALESCE(MAX(family_id), 0) + 1 FROM items", [], |r| r.get(0))?;
+    let mut ids: Vec<u32> = plan.entries.iter().filter_map(|e| e.family.map(|f| f.id)).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        out.entry(id).or_insert_with(|| {
+            next += 1;
+            next - 1
+        });
+    }
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]

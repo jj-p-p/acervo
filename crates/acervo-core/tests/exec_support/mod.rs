@@ -122,6 +122,11 @@ impl PlanBuilder {
         self.push(a, PlanAction::Exclude { reason, keeper, library_item: None })
     }
 
+    /// Marca la entrada `idx` como miembro de la familia `id` del plan.
+    pub fn family(&mut self, idx: usize, id: u32, kind: VersionKind, master: bool) {
+        self.plan.entries[idx].family = Some(FamilyRef { id, kind, master });
+    }
+
     fn push(&mut self, a: Analyzed, action: PlanAction) -> usize {
         let idx = self.analyzed.len();
         self.plan.entries.push(PlanEntry {
@@ -130,6 +135,7 @@ impl PlanBuilder {
             size: a.file.size,
             hash: a.hash,
             action,
+            family: None,
         });
         self.analyzed.push(a);
         idx
@@ -177,6 +183,9 @@ pub struct TestFs {
     pub fail_copy: Option<usize>,
     /// La N-ésima copia (desde 1) queda con un byte cambiado.
     pub corrupt_copy: Option<usize>,
+    /// Tras la N-ésima copia (desde 1) se agrega un byte al ORIGEN (simula que el usuario lo
+    /// editó justo después de copiarlo).
+    pub tamper_source_after_copy: Option<usize>,
     /// El N-ésimo renombre (desde 1) falla.
     pub fail_rename: Option<usize>,
     pub free: u64,
@@ -191,6 +200,7 @@ impl Default for TestFs {
             other_volumes: Vec::new(),
             fail_copy: None,
             corrupt_copy: None,
+            tamper_source_after_copy: None,
             fail_rename: None,
             free: u64::MAX / 2,
             copies: AtomicUsize::new(0),
@@ -221,6 +231,11 @@ impl FsOps for TestFs {
                 b.push(1);
             }
             std::fs::write(dst, b)?;
+        }
+        if self.tamper_source_after_copy == Some(n) {
+            let mut b = std::fs::read(src)?;
+            b.push(b'!');
+            std::fs::write(src, b)?;
         }
         Ok(())
     }

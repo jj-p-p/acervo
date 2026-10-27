@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::model::{
     Category, CompanionKind, DateSource, DateTime, ExclusionReason, Hash32, ImportMode,
-    MediaKind,
+    MediaKind, VersionKind,
 };
 
 pub mod faces;
@@ -87,6 +87,10 @@ CREATE TABLE items (
     added_at      TEXT NOT NULL,
     thumb_state   INTEGER NOT NULL DEFAULT 0,
     faces_state   INTEGER NOT NULL DEFAULT 0,
+    -- Familia de versiones de una misma toma (ADR-0016): estable dentro de la biblioteca.
+    family_id     INTEGER,
+    version_kind  TEXT CHECK (version_kind IN ('raw', 'camera_jpeg', 'export', 'resized')),
+    is_master     INTEGER NOT NULL DEFAULT 1,
     -- 1 mientras la operación que lo trae a la biblioteca no termina (ADR-0007).
     pending       INTEGER NOT NULL DEFAULT 0
 );
@@ -95,6 +99,7 @@ CREATE INDEX items_hash ON items (hash);
 CREATE INDEX items_batch ON items (batch_id);
 CREATE INDEX items_faces_state ON items (faces_state);
 CREATE INDEX items_thumb_state ON items (thumb_state);
+CREATE INDEX items_family ON items (family_id);
 
 CREATE TABLE companions (
     id       INTEGER PRIMARY KEY,
@@ -178,7 +183,9 @@ CREATE TABLE excluded (
     path     TEXT NOT NULL,
     hash     BLOB NOT NULL,
     reason   TEXT NOT NULL,
-    keeper   TEXT
+    keeper   TEXT,
+    family_id    INTEGER,
+    version_kind TEXT
 );
 CREATE INDEX excluded_batch ON excluded (batch_id);
 
@@ -501,6 +508,21 @@ pub fn companion_from_str(s: &str) -> Option<CompanionKind> {
     })
 }
 
+pub fn version_str(k: VersionKind) -> &'static str {
+    match k {
+        VersionKind::Raw => "raw",
+        VersionKind::CameraJpeg => "camera_jpeg",
+        VersionKind::Export => "export",
+        VersionKind::Resized => "resized",
+    }
+}
+
+pub fn version_from_str(s: &str) -> Option<VersionKind> {
+    [VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized]
+        .into_iter()
+        .find(|k| version_str(*k) == s)
+}
+
 pub fn mode_str(m: ImportMode) -> &'static str {
     match m {
         ImportMode::Copy => "copy",
@@ -633,6 +655,10 @@ mod tests {
         ] {
             assert_eq!(companion_from_str(companion_str(k)), Some(k));
             assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{}\"", companion_str(k)));
+        }
+        for k in [VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized] {
+            assert_eq!(version_from_str(version_str(k)), Some(k));
+            assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{}\"", version_str(k)));
         }
         for m in [ImportMode::Copy, ImportMode::Move] {
             assert_eq!(mode_from_str(mode_str(m)), Some(m));

@@ -551,6 +551,18 @@ mod tests {
     }
 
     #[test]
+    fn arcface_template_matches_opencv() {
+        // Valores de `FaceRecognizerSF::alignCrop` (OpenCV, modules/objdetect/src/face_recognize.cpp):
+        // SFace se entrenó con caras alineadas a exactamente estos puntos.
+        assert_eq!(ARCFACE_REF[0], [38.2946, 51.6963]);
+        assert_eq!(ARCFACE_REF[1], [73.5318, 51.5014]);
+        assert_eq!(ARCFACE_REF[2], [56.0252, 71.7366]);
+        assert_eq!(ARCFACE_REF[3], [41.5493, 92.3655]);
+        assert_eq!(ARCFACE_REF[4], [70.7299, 92.2041]);
+        assert_eq!((DET_SIZE, EMB_SIZE, EMB_DIM, STRIDES), (640, 112, 128, [8, 16, 32]));
+    }
+
+    #[test]
     fn detector_input_is_bgr_nchw_top_left_with_padding() {
         // 2x1: píxel rojo y píxel azul. Escala 320: ancho 640, alto 320.
         let img = RgbImage { width: 2, height: 1, data: vec![255, 0, 0, 0, 0, 255] };

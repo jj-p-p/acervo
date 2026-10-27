@@ -217,7 +217,7 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
             let class = classify(&ext);
             result.files.push(SourceFile { path, size: meta.len(), mtime: mtime_unix(&meta), ext, class });
             count += 1;
-            if count % 500 == 0 {
+            if count.is_multiple_of(500) {
                 progress(Progress {
                     stage: "scan",
                     done: count,

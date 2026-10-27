@@ -154,6 +154,8 @@ fn is_raw_twin(jpg: &Analyzed, raw: &Analyzed) -> bool {
     ratio_close(rj, rr) || ratio_close(rj, 1.0 / rr)
 }
 
+// Los índices recorren a la vez `analyzed`, `fate` y otros vectores paralelos.
+#[allow(clippy::needless_range_loop)]
 pub fn build(input: &PlanInput) -> Plan {
     let an = input.analyzed;
     let n = an.len();
@@ -304,7 +306,7 @@ pub fn build(input: &PlanInput) -> Plan {
         let raw_kept = input.library_items_by_content.contains_key(&c)
             || keeper_of_content
                 .get(&c)
-                .map(|&k| matches!(fate[k], None))
+                .map(|&k| fate[k].is_none())
                 .unwrap_or(false);
         if raw_kept {
             raws_by_stem.entry(lower_stem(&an[i].file.path)).or_default().push(i);

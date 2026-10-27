@@ -13,6 +13,7 @@ import {
   plural,
   reasonLabel,
   cameraLabel,
+  formatInstant,
 } from "./format.ts";
 
 test("formatCount agrupa miles con punto", () => {
@@ -76,4 +77,11 @@ test("cámara sin repetir la marca", () => {
   assert.equal(cameraLabel(null, "iPhone 12"), "iPhone 12");
   assert.equal(cameraLabel("Apple", null), "Apple");
   assert.equal(cameraLabel(null, null), "");
+});
+
+test("instantes UTC del backend en hora local", () => {
+  // Chile en invierno (UTC-4): getTimezoneOffset() = 240.
+  assert.equal(formatInstant("2026-07-01T02:30:00Z", 240), "30 de junio de 2026, 22:30");
+  assert.equal(formatInstant("2026-10-27T21:24:10Z", 0), "27 de octubre de 2026, 21:24");
+  assert.equal(formatInstant("no es fecha", 0), "no es fecha");
 });

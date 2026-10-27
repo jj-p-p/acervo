@@ -105,3 +105,5 @@ run_mutation "espacio por disco ignora las clases elegidas" src/lib/release.ts \
   'perVolume.filter((v) => set.has(v.class)),' 'perVolume,' "$TS"
 run_mutation "cámara repite la marca" src/lib/format.ts \
   'if (!mk || md.toLowerCase().includes(mk.toLowerCase())) return md;' 'if (!mk) return md;' "$TS"
+run_mutation "instante sin pasar a hora local" src/lib/format.ts \
+  'const d = new Date(utc - offsetMinutes * 60_000);' 'const d = new Date(utc);' "$TS"

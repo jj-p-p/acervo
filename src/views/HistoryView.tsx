@@ -5,7 +5,7 @@ import type { BatchInfo, JobProgress, UndoReport } from "../api/types.ts";
 import { useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { Dialog, Empty, JobProgressView, Loading, Notice } from "../components/ui.tsx";
-import { formatCapture, plural } from "../lib/format.ts";
+import { formatInstant, plural } from "../lib/format.ts";
 
 const KIND: Record<BatchInfo["kind"], string> = {
   import: "Importación",
@@ -110,7 +110,7 @@ export function HistoryView({ revision, onChanged, onRelease }: Props) {
                     <span className={`badge ${STATE[b.state].cls}`}>{STATE[b.state].label}</span>
                   </div>
                   <span className="muted">
-                    {formatCapture(b.startedAt)} · {plural(b.items, "elemento", "elementos")}
+                    {formatInstant(b.startedAt)} · {plural(b.items, "elemento", "elementos")}
                   </span>
                   {b.sources.length > 0 && (
                     <span className="faint mono ellipsis" title={b.sources.join("\n")}>

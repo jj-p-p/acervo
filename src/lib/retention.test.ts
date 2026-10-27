@@ -152,3 +152,22 @@ test("edición: mover, colocar, máximos y validez", () => {
   assert.equal(isValidPolicy({ ...p, maxExtras: 1.5 }), false);
   for (const x of PRESETS) assert.equal(isValidPolicy(x.policy), true);
 });
+
+// Paridad con Rust: crates/acervo-core/src/plan/tests/families.rs lee el mismo archivo.
+test("casos compartidos con el plan de Rust", async () => {
+  const { readFileSync } = await import("node:fs");
+  const cases = JSON.parse(readFileSync(new URL("./retention-cases.json", import.meta.url), "utf8")) as {
+    name: string;
+    policy: RetentionPolicy;
+    forcedMaster: number | null;
+    master: number;
+    kept: number[];
+  }[];
+  assert.ok(cases.length >= 10);
+  for (const c of cases) {
+    assert.ok(isValidPolicy(c.policy), c.name);
+    const e = evaluate(c.policy, EXAMPLE_FAMILY, c.forcedMaster)!;
+    assert.equal(e.master, c.master, c.name);
+    assert.deepEqual(sorted(e.kept), c.kept, c.name);
+  }
+});

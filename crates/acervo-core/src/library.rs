@@ -13,7 +13,6 @@ use crate::platform::FsOps;
 /// Carpeta interna de la biblioteca.
 pub const META_DIR: &str = ".acervo";
 const DB_FILE: &str = "acervo.db";
-const QUARANTINE_DIR: &str = "cuarentena";
 /// Sufijo de las copias en curso (ADR-0007).
 pub const PARTIAL_SUFFIX: &str = ".acervo-parcial";
 
@@ -74,15 +73,6 @@ impl Library {
             p.push(part);
         }
         p
-    }
-
-    /// `.acervo/cuarentena/<lote>` relativo a la biblioteca.
-    pub fn quarantine_rel(&self, batch: i64) -> String {
-        format!("{META_DIR}/{QUARANTINE_DIR}/{batch}")
-    }
-
-    pub fn quarantine_dir(&self) -> PathBuf {
-        self.root.join(META_DIR).join(QUARANTINE_DIR)
     }
 
     /// Archivos de la biblioteca y raíces ocupadas (de ítems, compañeros y `.xmp`), para el
@@ -185,6 +175,69 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
         }
     }
     fs.remove_file(&abs)?;
+    Ok(())
+}
+
+/// Salvaguarda de "mover entre volúmenes" (ADR-0015): elimina el origen `src` SOLO si
+/// 1. el diario del lote tiene una operación `remove_source` pendiente para `src` y una
+///    operación `copy` hecha hacia `dst_rel`;
+/// 2. `src` no está dentro de la biblioteca;
+/// 3. la copia de la biblioteca existe, su hash es el del diario y es idéntica byte a byte a
+///    `src` en este momento.
+pub fn remove_source_after_copy(
+    lib: &Library,
+    fs: &dyn FsOps,
+    batch: i64,
+    src: &Path,
+    dst_rel: &str,
+    hash: Hash32,
+) -> Result<()> {
+    checked_rel(dst_rel)?;
+    let src_text = src.display().to_string();
+    let (pending, copied): (i64, i64) = lib.db().conn().query_row(
+        "SELECT
+            (SELECT COUNT(*) FROM ops WHERE batch_id = ?1 AND kind = 'remove_source' AND state = 'pending'
+                AND src = ?2 AND dst = ?3),
+            (SELECT COUNT(*) FROM ops WHERE batch_id = ?1 AND kind = 'copy' AND state = 'done'
+                AND src = ?2 AND dst = ?3)",
+        params![batch, src_text, dst_rel],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if pending == 0 || copied == 0 {
+        return Err(Error::Invalid(format!(
+            "salvaguarda: {src_text} no tiene en el diario una copia verificada hacia {dst_rel}; no se elimina"
+        )));
+    }
+    let root = std::fs::canonicalize(lib.root())?;
+    if std::fs::canonicalize(src)?.starts_with(&root) {
+        return Err(Error::Invalid(format!("salvaguarda: {src_text} está dentro de la biblioteca; no se elimina")));
+    }
+    let copy = lib.abs(dst_rel);
+    if fs.hash_file(&copy)? != hash {
+        return Err(Error::Invalid("la copia en la biblioteca no coincide con el diario; el origen se conserva".into()));
+    }
+    if !fs.files_equal(src, &copy)? {
+        return Err(Error::Invalid("el origen no es idéntico byte a byte a la copia; se conserva".into()));
+    }
+    fs.remove_file(src)?;
+    Ok(())
+}
+
+/// Elimina `<src>.acervo-parcial`, el parcial propio que deja devolver un origen a su disco
+/// al deshacer, solo si el diario del lote tiene un `remove_source` de `src`.
+pub fn remove_source_partial(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Path) -> Result<()> {
+    let src_text = src.display().to_string();
+    let n: i64 = lib.db().conn().query_row(
+        "SELECT COUNT(*) FROM ops WHERE batch_id = ?1 AND kind = 'remove_source' AND src = ?2",
+        params![batch, src_text],
+        |r| r.get(0),
+    )?;
+    if n == 0 {
+        return Err(Error::Invalid(format!("salvaguarda: {src_text} no figura como origen del lote {batch}")));
+    }
+    let mut partial = src.as_os_str().to_os_string();
+    partial.push(PARTIAL_SUFFIX);
+    fs.remove_file(Path::new(&partial))?;
     Ok(())
 }
 

@@ -152,7 +152,7 @@ CREATE TABLE ops (
     id       INTEGER PRIMARY KEY,
     batch_id INTEGER NOT NULL REFERENCES batches(id),
     seq      INTEGER NOT NULL,
-    kind     TEXT NOT NULL CHECK (kind IN ('copy', 'move', 'quarantine', 'rename', 'stage', 'delete')),
+    kind     TEXT NOT NULL CHECK (kind IN ('copy', 'move', 'remove_source', 'rename', 'stage', 'delete')),
     -- Origen: ruta absoluta (importación, preparación y eliminación de liberar espacio) o
     -- relativa a la biblioteca con '/' (renombre de ajuste de fecha, `kind = 'rename'`).
     src      TEXT NOT NULL,
@@ -522,6 +522,8 @@ pub fn reason_str(r: ExclusionReason) -> &'static str {
         ExclusionReason::AlreadyInLibrary => "already_in_library",
         ExclusionReason::RawTwin => "raw_twin",
         ExclusionReason::NearDuplicateDiscarded => "near_duplicate_discarded",
+        ExclusionReason::Export => "export",
+        ExclusionReason::Resized => "resized",
         ExclusionReason::ExcludedFolder => "excluded_folder",
     }
 }
@@ -640,6 +642,8 @@ mod tests {
             ExclusionReason::AlreadyInLibrary,
             ExclusionReason::RawTwin,
             ExclusionReason::NearDuplicateDiscarded,
+            ExclusionReason::Export,
+            ExclusionReason::Resized,
             ExclusionReason::ExcludedFolder,
         ] {
             assert_eq!(serde_json::to_string(&r).unwrap(), format!("\"{}\"", reason_str(r)));

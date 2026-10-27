@@ -1,11 +1,13 @@
-//! Liberar espacio (ADR-0014): el ÚNICO lugar donde Acervo elimina originales del usuario.
+//! Eliminar clones (ADR-0014, ADR-0015): el ÚNICO lugar, junto con mover entre volúmenes,
+//! donde Acervo elimina archivos del usuario.
 //!
 //! Dos pasos:
-//! 1. [`release_stage`] (deshacible con `execute::undo_batch`): cada original de un lote de
-//!    importación terminado se compara byte a byte **en ese momento** contra su contenido en
-//!    la biblioteca (o, para gemelos JPG y parecidas, se comprueba que lo conservado sigue en
-//!    la biblioteca con su hash y que el original no cambió) y se traslada con un renombre en
-//!    su mismo volumen a `<raíz del volumen>\Acervo - para liberar\<lote>\<clase>\<ruta>`.
+//! 1. [`release_stage`] (deshacible con `execute::undo_batch`): cada candidato de un lote de
+//!    importación terminado se verifica **en ese momento** (duplicados y originales ya
+//!    copiados: comparación byte a byte con su copia en la biblioteca; gemelos, exportaciones,
+//!    reescaladas y parecidas: el maestro sigue en la biblioteca con su hash y el clon no
+//!    cambió) y se traslada con un renombre en su mismo volumen a
+//!    `<raíz del volumen>\Acervo - clones por eliminar\<lote>\<clase>\<ruta>`.
 //! 2. [`release_delete`]: solo si el usuario confirma la cantidad exacta, cada archivo
 //!    preparado se vuelve a verificar y recién entonces se elimina, uno a uno, sin
 //!    recursión. La salvaguarda solo permite eliminar dentro de la carpeta de preparación de
@@ -25,61 +27,78 @@ use crate::model::{Cancel, Hash32, Progress};
 use crate::platform::FsOps;
 
 /// Nombre de la carpeta de preparación en la raíz de cada volumen.
-pub const STAGING_DIR: &str = "Acervo - para liberar";
+pub const STAGING_DIR: &str = "Acervo - clones por eliminar";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseClass {
-    /// Importados por copia y duplicados exactos: su contenido idéntico está en la biblioteca.
+    /// Originales que quedaron en su lugar al importar en modo copiar: su contenido idéntico
+    /// está en la biblioteca.
     InLibrary,
-    /// JPG gemelos de un RAW conservado: su contenido NO está en la biblioteca.
+    /// Copias idénticas byte a byte de un maestro (incluye "ya en la biblioteca").
+    Duplicates,
+    /// JPG gemelos de un RAW conservado.
     RawTwins,
-    /// Parecidas descartadas por el usuario: su contenido NO está en la biblioteca.
+    /// Exportaciones o ediciones derivadas del maestro.
+    Exports,
+    /// Versiones reescaladas o recomprimidas del maestro.
+    Resized,
+    /// Parecidas descartadas por el usuario.
     NearDiscarded,
 }
+
+pub const ALL_CLASSES: [ReleaseClass; 6] = [
+    ReleaseClass::InLibrary,
+    ReleaseClass::Duplicates,
+    ReleaseClass::RawTwins,
+    ReleaseClass::Exports,
+    ReleaseClass::Resized,
+    ReleaseClass::NearDiscarded,
+];
 
 impl ReleaseClass {
     pub fn as_str(self) -> &'static str {
         match self {
             ReleaseClass::InLibrary => "in_library",
+            ReleaseClass::Duplicates => "duplicates",
             ReleaseClass::RawTwins => "raw_twins",
+            ReleaseClass::Exports => "exports",
+            ReleaseClass::Resized => "resized",
             ReleaseClass::NearDiscarded => "near_discarded",
         }
     }
 
     fn from_str(s: &str) -> Option<Self> {
-        match s {
-            "in_library" => Some(ReleaseClass::InLibrary),
-            "raw_twins" => Some(ReleaseClass::RawTwins),
-            "near_discarded" => Some(ReleaseClass::NearDiscarded),
-            _ => None,
-        }
+        ALL_CLASSES.into_iter().find(|c| c.as_str() == s)
     }
 
     /// Carpeta dentro de la preparación.
     fn dir(self) -> &'static str {
         match self {
-            ReleaseClass::InLibrary => "en la biblioteca",
+            ReleaseClass::InLibrary => "originales ya copiados",
+            ReleaseClass::Duplicates => "duplicados",
             ReleaseClass::RawTwins => "gemelos JPG",
+            ReleaseClass::Exports => "exportaciones",
+            ReleaseClass::Resized => "reescaladas",
             ReleaseClass::NearDiscarded => "parecidas descartadas",
         }
     }
-}
 
-/// Qué clases se piden. Gemelos y parecidas nunca van por defecto.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ReleaseClasses {
-    pub in_library: bool,
-    pub raw_twins: bool,
-    pub near_discarded: bool,
-}
+    /// `true` si el contenido idéntico está en la biblioteca (se verifica byte a byte); si no,
+    /// se verifica que el maestro siga en la biblioteca con su hash.
+    fn identical_in_library(self) -> bool {
+        matches!(self, ReleaseClass::InLibrary | ReleaseClass::Duplicates)
+    }
 
-impl ReleaseClasses {
-    fn wants(&self, c: ReleaseClass) -> bool {
-        match c {
-            ReleaseClass::InLibrary => self.in_library,
-            ReleaseClass::RawTwins => self.raw_twins,
-            ReleaseClass::NearDiscarded => self.near_discarded,
+    /// Motivo de exclusión del plan que corresponde a la clase (no aplica a `InLibrary`).
+    fn reasons(self) -> &'static [&'static str] {
+        match self {
+            ReleaseClass::InLibrary => &[],
+            ReleaseClass::Duplicates => &["duplicate", "already_in_library"],
+            ReleaseClass::RawTwins => &["raw_twin"],
+            ReleaseClass::Exports => &["export"],
+            ReleaseClass::Resized => &["resized"],
+            ReleaseClass::NearDiscarded => &["near_duplicate_discarded"],
         }
     }
 }
@@ -182,16 +201,15 @@ fn import_batch_done(lib: &Library, batch: i64) -> Result<()> {
     }
 }
 
-/// Candidatos de un lote de importación terminado. Excluye los originales que ya están en
-/// una preparación activa o se eliminaron.
-pub fn release_candidates(lib: &Library, import_batch: i64, include: &ReleaseClasses) -> Result<Vec<ReleaseCandidate>> {
+/// Candidatos de las clases pedidas de un lote de importación terminado. Excluye lo que ya
+/// está en una preparación activa o se eliminó.
+pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseClass]) -> Result<Vec<ReleaseCandidate>> {
     import_batch_done(lib, import_batch)?;
     let conn = lib.db().conn();
     let mut out = Vec::new();
 
-    if include.in_library {
-        // Importados por copia: el original sigue en su lugar y su contenido está en el ítem
-        // (o compañero) que creó la operación.
+    if classes.contains(&ReleaseClass::InLibrary) {
+        // Importados por copia cuyo original sigue en su lugar (no se movió entre volúmenes).
         let mut stmt = conn.prepare(
             "SELECT o.src, o.size, o.hash, o.item_id,
                     COALESCE(c.rel_path, i.rel_path), COALESCE(c.hash, i.hash)
@@ -200,6 +218,8 @@ pub fn release_candidates(lib: &Library, import_batch: i64, include: &ReleaseCla
              LEFT JOIN companions c ON c.id = o.companion_id AND c.pending = 0
              WHERE o.batch_id = ?1 AND o.kind = 'copy' AND o.state = 'done'
                AND (o.companion_id IS NULL OR c.id IS NOT NULL)
+               AND NOT EXISTS (SELECT 1 FROM ops r WHERE r.batch_id = o.batch_id AND r.kind = 'remove_source'
+                               AND r.state = 'done' AND r.src = o.src)
              ORDER BY o.seq",
         )?;
         let rows = stmt.query_map([import_batch], |r| {
@@ -214,9 +234,11 @@ pub fn release_candidates(lib: &Library, import_batch: i64, include: &ReleaseCla
             })
         })?;
         out.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
-        // Duplicados exactos y "ya en la biblioteca": cualquier ítem con el mismo hash tiene
-        // el mismo contenido (se verifica byte a byte al preparar). Los que el modo mover ya
-        // llevó a cuarentena no están en su lugar original.
+    }
+
+    if classes.contains(&ReleaseClass::Duplicates) {
+        // Cualquier ítem con el mismo hash tiene el mismo contenido (se verifica byte a byte
+        // al preparar y al eliminar).
         let mut stmt = conn.prepare(
             "SELECT e.path, e.hash,
                     (SELECT i.id FROM items i WHERE i.hash = e.hash AND i.pending = 0 ORDER BY i.id LIMIT 1),
@@ -224,13 +246,16 @@ pub fn release_candidates(lib: &Library, import_batch: i64, include: &ReleaseCla
                     (SELECT i.size FROM items i WHERE i.hash = e.hash AND i.pending = 0 ORDER BY i.id LIMIT 1)
              FROM excluded e
              WHERE e.batch_id = ?1 AND e.reason IN ('duplicate', 'already_in_library')
-               AND NOT EXISTS (SELECT 1 FROM ops q WHERE q.batch_id = e.batch_id AND q.kind = 'quarantine'
-                                AND q.state = 'done' AND q.src = e.path)
              ORDER BY e.id",
         )?;
         let rows = stmt.query_map([import_batch], |r| {
-            let hash = blob_hash(r.get(1)?);
-            Ok((r.get::<_, String>(0)?, hash, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<i64>>(4)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                blob_hash(r.get(1)?),
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+            ))
         })?;
         for row in rows {
             let (path, hash, id, rel, size) = row?;
@@ -238,7 +263,7 @@ pub fn release_candidates(lib: &Library, import_batch: i64, include: &ReleaseCla
                 out.push(ReleaseCandidate {
                     original: path,
                     size: size as u64,
-                    class: ReleaseClass::InLibrary,
+                    class: ReleaseClass::Duplicates,
                     hash,
                     keeper_item_id: id,
                     keeper_rel: rel,
@@ -248,33 +273,37 @@ pub fn release_candidates(lib: &Library, import_batch: i64, include: &ReleaseCla
         }
     }
 
-    for (class, reason) in [(ReleaseClass::RawTwins, "raw_twin"), (ReleaseClass::NearDiscarded, "near_duplicate_discarded")] {
-        if !include.wants(class) {
+    for class in [ReleaseClass::RawTwins, ReleaseClass::Exports, ReleaseClass::Resized, ReleaseClass::NearDiscarded] {
+        if !classes.contains(&class) {
             continue;
         }
-        // Lo conservado es el ítem que este mismo lote trajo desde la ruta del keeper.
-        let mut stmt = conn.prepare(
-            "SELECT e.path, e.hash, i.id, i.rel_path, i.hash,
-                    (SELECT o.size FROM ops o WHERE o.batch_id = e.batch_id AND o.src = e.path LIMIT 1)
-             FROM excluded e
-             JOIN items i ON i.batch_id = e.batch_id AND i.original_path = e.keeper AND i.pending = 0
-             WHERE e.batch_id = ?1 AND e.reason = ?2
-               AND NOT EXISTS (SELECT 1 FROM ops q WHERE q.batch_id = e.batch_id AND q.kind = 'quarantine'
-                                AND q.state = 'done' AND q.src = e.path)
-             ORDER BY e.id",
-        )?;
-        let rows = stmt.query_map(params![import_batch, reason], |r| {
-            Ok(ReleaseCandidate {
-                original: r.get(0)?,
-                hash: blob_hash(r.get(1)?),
-                keeper_item_id: r.get(2)?,
-                keeper_rel: r.get(3)?,
-                keeper_hash: blob_hash(r.get(4)?),
-                size: r.get::<_, Option<i64>>(5)?.unwrap_or(0) as u64,
-                class,
-            })
-        })?;
-        out.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+        // El maestro es el ítem que este mismo lote trajo desde la ruta del conservado. El
+        // tamaño del clon se lee del disco (el clon no tiene operación en el diario).
+        for reason in class.reasons() {
+            let mut stmt = conn.prepare(
+                "SELECT e.path, e.hash, i.id, i.rel_path, i.hash
+                 FROM excluded e
+                 JOIN items i ON i.batch_id = e.batch_id AND i.original_path = e.keeper AND i.pending = 0
+                 WHERE e.batch_id = ?1 AND e.reason = ?2
+                 ORDER BY e.id",
+            )?;
+            let rows = stmt.query_map(params![import_batch, reason], |r| {
+                Ok(ReleaseCandidate {
+                    original: r.get(0)?,
+                    hash: blob_hash(r.get(1)?),
+                    keeper_item_id: r.get(2)?,
+                    keeper_rel: r.get(3)?,
+                    keeper_hash: blob_hash(r.get(4)?),
+                    size: 0,
+                    class,
+                })
+            })?;
+            for c in rows {
+                let mut c = c?;
+                c.size = std::fs::metadata(&c.original).map(|m| m.len()).unwrap_or(0);
+                out.push(c);
+            }
+        }
     }
 
     // Fuera lo que ya está preparado (y no deshecho) o eliminado en otra liberación.
@@ -293,11 +322,7 @@ pub fn release_candidates(lib: &Library, import_batch: i64, include: &ReleaseCla
 
 /// Resumen por clase y por volumen, para que el usuario elija.
 pub fn release_overview(lib: &Library, import_batch: i64) -> Result<ReleaseOverview> {
-    let all = release_candidates(
-        lib,
-        import_batch,
-        &ReleaseClasses { in_library: true, raw_twins: true, near_discarded: true },
-    )?;
+    let all = release_candidates(lib, import_batch, &ALL_CLASSES)?;
     let mut classes: BTreeMap<ReleaseClass, (u64, u64)> = BTreeMap::new();
     let mut volumes: BTreeMap<String, u64> = BTreeMap::new();
     for c in &all {
@@ -320,13 +345,13 @@ fn verify(lib: &Library, fs: &dyn FsOps, original: &Path, class: ReleaseClass, k
     if !fs.exists(&keeper) {
         return Err("lo conservado ya no está en la biblioteca".into());
     }
-    match class {
-        ReleaseClass::InLibrary => match fs.files_equal(original, &keeper) {
+    match class.identical_in_library() {
+        true => match fs.files_equal(original, &keeper) {
             Ok(true) => Ok(()),
             Ok(false) => Err("no es idéntico byte a byte a su copia en la biblioteca".into()),
             Err(e) => Err(format!("no se pudo comparar: {e}")),
         },
-        ReleaseClass::RawTwins | ReleaseClass::NearDiscarded => {
+        false => {
             match fs.hash_file(&keeper) {
                 Ok(h) if h == keeper_hash => {}
                 Ok(_) => return Err("lo conservado en la biblioteca cambió".into()),

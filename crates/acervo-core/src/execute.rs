@@ -1,19 +1,20 @@
-//! Ejecución segura del plan, deshacer y recuperación (ADR-0007).
+//! Ejecución segura del plan, deshacer y recuperación (ADR-0007, ADR-0015).
 //!
 //! Garantías:
 //! - Ningún destino existente se reemplaza (`copy_no_replace`, `rename_no_replace`).
 //! - Toda copia se verifica releyendo el destino y comparando el BLAKE3 antes de darla por
 //!   buena; el destino final solo aparece por renombre desde `.acervo-parcial`.
-//! - **Ningún original del usuario se elimina, nunca.** Mover es solo un renombre dentro del
-//!   mismo volumen; si el origen está en otro volumen, en modo mover el archivo se copia y el
-//!   original queda donde estaba. Lo excluido en otro volumen tampoco va a cuarentena.
-//! - Lo único que se elimina pasa por [`remove_own_file`]: parciales propios y, al deshacer,
-//!   copias propias cuyo hash sigue coincidiendo.
+//! - Mover en el mismo volumen es un renombre verificado. Mover entre volúmenes es copia
+//!   verificada, comparación byte a byte contra el origen y, solo si coincide, eliminación
+//!   del origen (operación `remove_source`, por la salvaguarda
+//!   [`crate::library::remove_source_after_copy`]). Deshacer lo devuelve a su disco con la
+//!   misma verificación.
+//! - Los clones y lo excluido no se tocan durante la importación, en ningún modo.
 //! - Cada operación queda en el diario (`ops`) como `pending` antes de tocar el disco y como
 //!   `done` después, junto con el ítem en la misma transacción.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use rusqlite::{params, OptionalExtension};
@@ -23,9 +24,12 @@ use crate::db::{
     blob_hash, category_str, companion_str, date_source_str, fmt_capture, kind_str, mode_str,
     now_iso, reason_str, Error, Result,
 };
-use crate::library::{checked_rel, prune_empty_dirs, remove_own_file, Library, OwnFile, PARTIAL_SUFFIX};
+use crate::library::{
+    checked_rel, prune_empty_dirs, remove_own_file, remove_source_after_copy, remove_source_partial, Library, OwnFile,
+    PARTIAL_SUFFIX,
+};
 use crate::model::{
-    Analyzed, Cancel, ExclusionReason, Format, Hash32, ImportMode, MediaKind, Plan, PlanAction,
+    Analyzed, Cancel, Format, Hash32, ImportMode, MediaKind, Plan, PlanAction,
     Progress,
 };
 use crate::platform::FsOps;
@@ -46,15 +50,16 @@ pub struct ImportReport {
     pub batch_id: i64,
     pub imported: u64,
     pub companions: u64,
+    /// Siempre 0 desde ADR-0015 (los clones ya no van a cuarentena); se mantiene por el
+    /// contrato de la interfaz.
     pub quarantined: u64,
     pub bytes: u64,
     pub failed: Vec<Problem>,
     pub cancelled: bool,
-    /// Modo mover: archivos de otro volumen que se copiaron y cuyo original quedó en su
-    /// lugar (Acervo nunca elimina originales).
-    pub kept_in_place: u64,
-    /// Modo mover: excluidos de otro volumen que no se llevaron a cuarentena.
-    pub excluded_left_in_place: u64,
+    /// Modo mover entre volúmenes: orígenes eliminados tras verificar su copia.
+    pub sources_removed: u64,
+    /// Modo mover entre volúmenes: importados cuyo origen quedó en su lugar, con el motivo.
+    pub sources_kept: Vec<Problem>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -131,43 +136,10 @@ fn load_ops(lib: &Library, sql_where: &str, p: impl rusqlite::Params) -> Result<
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Copy,
+    /// Renombre en el mismo volumen.
     Move,
-    Quarantine,
-}
-
-fn action_str(a: Action) -> &'static str {
-    match a {
-        Action::Copy => "copy",
-        Action::Move => "move",
-        Action::Quarantine => "quarantine",
-    }
-}
-
-/// Ruta de cuarentena que reproduce la original: `C:\Fotos\x.jpg` → `C/Fotos/x.jpg`,
-/// `\\srv\share\x.jpg` → `UNC/srv/share/x.jpg`. `None` si la ruta no es absoluta y limpia.
-pub fn mirror_rel(src: &Path) -> Option<String> {
-    let mut parts: Vec<String> = Vec::new();
-    let mut absolute = false;
-    for c in src.components() {
-        match c {
-            Component::Prefix(p) => match p.kind() {
-                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => parts.push((d as char).to_ascii_uppercase().to_string()),
-                Prefix::UNC(s, h) | Prefix::VerbatimUNC(s, h) => {
-                    parts.push("UNC".into());
-                    parts.push(s.to_string_lossy().into_owned());
-                    parts.push(h.to_string_lossy().into_owned());
-                }
-                _ => return None,
-            },
-            Component::RootDir => absolute = true,
-            Component::Normal(n) => parts.push(n.to_string_lossy().into_owned()),
-            Component::CurDir | Component::ParentDir => return None,
-        }
-    }
-    if !absolute || parts.is_empty() {
-        return None;
-    }
-    Some(parts.join("/"))
+    /// Copia verificada y luego eliminación del origen verificada (otro volumen).
+    CrossMove,
 }
 
 /// Nombre del formato que se guarda en la base: el del contenedor para imágenes y la
@@ -280,7 +252,7 @@ fn verified_move(lib: &Library, fs: &dyn FsOps, src: &Path, dst_rel: &str, hash:
     Ok(())
 }
 
-/// Ejecuta el plan. Ver las garantías del módulo.
+//// Ejecuta el plan. Ver las garantías del módulo.
 #[allow(clippy::too_many_arguments)]
 pub fn execute(
     lib: &Library,
@@ -295,7 +267,8 @@ pub fn execute(
     let root = lib.root().to_path_buf();
     let mut report = ImportReport::default();
 
-    // 1. Validación del plan y decisión de la acción de cada entrada.
+    // 1. Validación del plan y decisión de la acción de cada entrada. Lo excluido (clones,
+    //    carpetas excluidas) no tiene acción: no se toca.
     let mut seen_dst: HashSet<String> = HashSet::new();
     let mut actions: Vec<Option<(Action, String)>> = Vec::with_capacity(plan.entries.len());
     for e in &plan.entries {
@@ -311,38 +284,21 @@ pub fn execute(
                 let a = match mode {
                     ImportMode::Copy => Action::Copy,
                     ImportMode::Move if same_volume(fs, &e.source, &root) => Action::Move,
-                    ImportMode::Move => {
-                        report.kept_in_place += 1;
-                        Action::Copy
-                    }
+                    ImportMode::Move => Action::CrossMove,
                 };
                 Some((a, dest_rel.clone()))
             }
-            PlanAction::Exclude { reason, .. } => {
-                if mode == ImportMode::Move && *reason != ExclusionReason::ExcludedFolder {
-                    if same_volume(fs, &e.source, &root) {
-                        // El destino se completa con el id del lote más abajo.
-                        let mirror = mirror_rel(&e.source)
-                            .ok_or_else(|| Error::Invalid(format!("ruta de origen inválida: {}", e.source.display())))?;
-                        Some((Action::Quarantine, mirror))
-                    } else {
-                        report.excluded_left_in_place += 1;
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
+            PlanAction::Exclude { .. } => None,
         };
         actions.push(act);
     }
 
-    // 2. Espacio: solo las copias escriben bytes nuevos (renombrar no ocupa espacio).
+    // 2. Espacio: solo las copias escriben bytes nuevos en el volumen de la biblioteca.
     let needed: u64 = plan
         .entries
         .iter()
         .zip(&actions)
-        .filter(|(_, a)| matches!(a, Some((Action::Copy, _))))
+        .filter(|(_, a)| matches!(a, Some((Action::Copy | Action::CrossMove, _))))
         .map(|(e, _)| e.size)
         .sum();
     if needed > 0 {
@@ -352,7 +308,7 @@ pub fn execute(
         }
     }
 
-    // 3. Lote y registro de excluidos.
+    // 3. Lote y registro de excluidos (con su conservado, para Eliminar clones).
     let batch = {
         let mut conn = lib.db().conn();
         let tx = conn.transaction()?;
@@ -376,14 +332,13 @@ pub fn execute(
     };
     report.batch_id = batch;
 
-    // 4. Orden: principales, compañeros, cuarentena.
+    // 4. Orden: principales y luego compañeros.
     let mut order: Vec<usize> = Vec::new();
-    for pass in 0..3 {
+    for pass in 0..2 {
         for (i, e) in plan.entries.iter().enumerate() {
             let want = match (&e.action, &actions[i]) {
                 (PlanAction::Import { .. }, Some(_)) => 0,
                 (PlanAction::Companion { .. }, Some(_)) => 1,
-                (PlanAction::Exclude { .. }, Some(_)) => 2,
                 _ => continue,
             };
             if want == pass {
@@ -401,11 +356,7 @@ pub fn execute(
             break;
         }
         let e = &plan.entries[i];
-        let (action, rel) = actions[i].clone().expect("solo entradas con acción");
-        let dst_rel = match action {
-            Action::Quarantine => format!("{}/{}", lib.quarantine_rel(batch), rel),
-            _ => rel,
-        };
+        let (action, dst_rel) = actions[i].clone().expect("solo entradas con acción");
         progress(Progress {
             stage: "execute",
             done: seq as u64,
@@ -425,6 +376,7 @@ pub fn execute(
         }
 
         // 4a. Diario: operación pendiente + fila pendiente, en una transacción.
+        let op_kind = if action == Action::Move { "move" } else { "copy" };
         let pending = (|| -> Result<(i64, Option<i64>, Option<i64>)> {
             let mut conn = lib.db().conn();
             let tx = conn.transaction()?;
@@ -443,7 +395,7 @@ pub fn execute(
                     )?;
                     (Some(item), Some(tx.last_insert_rowid()))
                 }
-                PlanAction::Exclude { .. } => (None, None),
+                PlanAction::Exclude { .. } => unreachable!("lo excluido no tiene acción"),
             };
             tx.execute(
                 "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, companion_id)
@@ -451,7 +403,7 @@ pub fn execute(
                 params![
                     batch,
                     seq as i64,
-                    action_str(action),
+                    op_kind,
                     e.source.display().to_string(),
                     dst_rel,
                     e.size as i64,
@@ -474,55 +426,82 @@ pub fn execute(
 
         // 4b. Disco.
         let disk = match action {
-            Action::Copy => verified_copy(lib, fs, batch, &e.source, &dst_rel, e.hash),
+            Action::Copy | Action::CrossMove => verified_copy(lib, fs, batch, &e.source, &dst_rel, e.hash),
             Action::Move => verified_move(lib, fs, &e.source, &dst_rel, e.hash),
-            Action::Quarantine => (|| -> Result<()> {
-                let dst = lib.abs(&dst_rel);
-                if let Some(parent) = dst.parent() {
-                    fs.create_dir_all(parent)?;
-                }
-                fs.rename_no_replace(&e.source, &dst)?;
-                Ok(())
-            })(),
         };
 
         // 4c. Cierre en el diario.
-        let mut conn = lib.db().conn();
-        let tx = conn.transaction()?;
-        match &disk {
-            Ok(()) => {
-                tx.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op_id])?;
-                if let Some(c) = companion_id {
-                    tx.execute("UPDATE companions SET pending = 0 WHERE id = ?1", [c])?;
-                    report.companions += 1;
-                } else if let Some(it) = item_id {
-                    tx.execute("UPDATE items SET pending = 0 WHERE id = ?1", [it])?;
-                    item_of_entry.insert(i, it);
-                    report.imported += 1;
-                } else {
-                    report.quarantined += 1;
+        {
+            let mut conn = lib.db().conn();
+            let tx = conn.transaction()?;
+            match &disk {
+                Ok(()) => {
+                    tx.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op_id])?;
+                    if let Some(c) = companion_id {
+                        tx.execute("UPDATE companions SET pending = 0 WHERE id = ?1", [c])?;
+                        report.companions += 1;
+                    } else if let Some(it) = item_id {
+                        tx.execute("UPDATE items SET pending = 0 WHERE id = ?1", [it])?;
+                        item_of_entry.insert(i, it);
+                        report.imported += 1;
+                    }
+                    if action != Action::Move {
+                        report.bytes += e.size;
+                    }
                 }
-                if action == Action::Copy {
-                    report.bytes += e.size;
+                Err(err) => {
+                    tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(err), op_id])?;
+                    if let Some(c) = companion_id {
+                        tx.execute("DELETE FROM companions WHERE id = ?1", [c])?;
+                    } else if let Some(it) = item_id {
+                        tx.execute("DELETE FROM items WHERE id = ?1", [it])?;
+                    }
+                    report.failed.push(Problem { path: e.source.display().to_string(), error: describe(err) });
                 }
             }
-            Err(err) => {
-                tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(err), op_id])?;
-                if let Some(c) = companion_id {
-                    tx.execute("DELETE FROM companions WHERE id = ?1", [c])?;
-                } else if let Some(it) = item_id {
-                    tx.execute("DELETE FROM items WHERE id = ?1", [it])?;
+            tx.commit()?;
+        }
+
+        // 4d. Mover entre volúmenes: con la copia ya verificada y registrada, se elimina el
+        //     origen solo si sigue siendo idéntico byte a byte a la copia.
+        if action == Action::CrossMove && disk.is_ok() {
+            let rs = {
+                let conn = lib.db().conn();
+                conn.execute(
+                    "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, companion_id)
+                     VALUES (?1, ?2, 'remove_source', ?3, ?4, ?5, ?6, 'pending', ?7, ?8)",
+                    params![
+                        batch,
+                        seq as i64,
+                        e.source.display().to_string(),
+                        dst_rel,
+                        e.size as i64,
+                        e.hash.0.to_vec(),
+                        item_id,
+                        companion_id
+                    ],
+                )?;
+                conn.last_insert_rowid()
+            };
+            let removed = remove_source_after_copy(lib, fs, batch, &e.source, &dst_rel, e.hash);
+            let conn = lib.db().conn();
+            match removed {
+                Ok(()) => {
+                    conn.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [rs])?;
+                    report.sources_removed += 1;
                 }
-                report.failed.push(Problem { path: e.source.display().to_string(), error: describe(err) });
+                Err(err) => {
+                    conn.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(&err), rs])?;
+                    report.sources_kept.push(Problem { path: e.source.display().to_string(), error: describe(&err) });
+                }
             }
         }
-        tx.commit()?;
     }
     progress(Progress { stage: "execute", done: total, total, detail: None });
 
     let state = if report.cancelled {
         "cancelled"
-    } else if report.imported == 0 && report.quarantined == 0 && !report.failed.is_empty() {
+    } else if report.imported == 0 && !report.failed.is_empty() {
         "failed"
     } else {
         "done"
@@ -671,6 +650,10 @@ fn revert_on_disk(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<bool> {
             remove_own_file(lib, fs, op.batch, &op.dst, OwnFile::VerifiedCopy(op.hash))?;
             Ok(true)
         }
+        "remove_source" => {
+            restore_source(lib, fs, op)?;
+            Ok(false)
+        }
         _ => {
             let from = op_dst(lib, op);
             let to = op_src(lib, op);
@@ -681,6 +664,38 @@ fn revert_on_disk(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<bool> {
             Ok(false)
         }
     }
+}
+
+/// Devuelve a su disco un origen que se eliminó al mover entre volúmenes: copia verificada
+/// desde la biblioteca a `<origen>.acervo-parcial` y renombre sin reemplazo. La copia de la
+/// biblioteca la quita después la reversión de su operación `copy`.
+fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
+    let from = lib.abs(&op.dst);
+    let to = PathBuf::from(&op.src);
+    if fs.exists(&to) {
+        return Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "ya hay un archivo en la ruta original",
+        )));
+    }
+    if let Some(parent) = to.parent() {
+        fs.create_dir_all(parent)?;
+    }
+    let mut partial = to.clone().into_os_string();
+    partial.push(PARTIAL_SUFFIX);
+    let partial = PathBuf::from(partial);
+    fs.copy_no_replace(&from, &partial)?;
+    let result = (|| -> Result<()> {
+        if fs.hash_file(&partial)? != op.hash {
+            return Err(Error::Invalid("la copia de vuelta no coincide con el original".into()));
+        }
+        fs.rename_no_replace(&partial, &to)?;
+        Ok(())
+    })();
+    if result.is_err() && fs.exists(&partial) {
+        let _ = remove_source_partial(lib, fs, op.batch, &to);
+    }
+    result
 }
 
 /// Deshace un lote (importación o ajuste de fecha) recorriendo el diario al revés.
@@ -795,7 +810,7 @@ fn mark_pending_failed(lib: &Library, op: &Op, error: &str) -> Result<()> {
     let mut conn = lib.db().conn();
     let tx = conn.transaction()?;
     tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![error, op.id])?;
-    if op.kind != "rename" {
+    if op.kind != "rename" && op.kind != "remove_source" {
         if let Some(c) = op.companion_id {
             tx.execute("DELETE FROM companions WHERE id = ?1 AND pending = 1", [c])?;
         } else if let Some(it) = op.item_id {
@@ -836,9 +851,20 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
                 report.failed += 1;
             }
         }
-        "move" | "quarantine" => {
+        "remove_source" => {
+            // La copia ya está verificada y registrada; si el origen ya no existe, la
+            // eliminación llegó a hacerse. Si existe, queda en su lugar (nada se pierde).
+            if fs.exists(&src) {
+                mark_pending_failed(lib, op, "interrumpida; el origen quedó en su lugar")?;
+                report.failed += 1;
+            } else {
+                mark_pending_done(lib, op)?;
+                report.completed += 1;
+            }
+        }
+        "move" => {
             if fs.exists(&dst) && !fs.exists(&src) {
-                let intact = op.kind == "quarantine" || fs.hash_file(&dst).map(|h| h == op.hash).unwrap_or(false);
+                let intact = fs.hash_file(&dst).map(|h| h == op.hash).unwrap_or(false);
                 if intact {
                     mark_pending_done(lib, op)?;
                     report.completed += 1;
@@ -891,6 +917,16 @@ fn recover_undoing(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
     let dst = op_dst(lib, op);
     let reverted = match op.kind.as_str() {
         "copy" => !fs.exists(&dst),
+        "remove_source" => {
+            // Devuelto solo si el origen está completo; un parcial propio se descarta.
+            let src = op_src(lib, op);
+            let mut partial = src.clone().into_os_string();
+            partial.push(PARTIAL_SUFFIX);
+            if fs.exists(Path::new(&partial)) {
+                remove_source_partial(lib, fs, op.batch, &src)?;
+            }
+            fs.exists(&src) && fs.hash_file(&src).map(|h| h == op.hash).unwrap_or(false)
+        }
         _ => !fs.exists(&dst) && fs.exists(&op_src(lib, op)),
     };
     if reverted {
@@ -941,16 +977,6 @@ pub fn excluded_of_batch(lib: &Library, batch: i64) -> Result<Vec<(String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn mirror_rel_reproduces_the_original_path() {
-        assert_eq!(mirror_rel(Path::new(r"C:\Fotos\viejo\x.jpg")).as_deref(), Some("C/Fotos/viejo/x.jpg"));
-        assert_eq!(mirror_rel(Path::new(r"d:\a.jpg")).as_deref(), Some("D/a.jpg"));
-        assert_eq!(mirror_rel(Path::new(r"\\?\C:\Fotos\x.jpg")).as_deref(), Some("C/Fotos/x.jpg"));
-        assert_eq!(mirror_rel(Path::new(r"\\srv\share\x.jpg")).as_deref(), Some("UNC/srv/share/x.jpg"));
-        assert_eq!(mirror_rel(Path::new(r"relativa\x.jpg")), None);
-        assert_eq!(mirror_rel(Path::new(r"C:\a\..\x.jpg")), None);
-    }
 
     #[test]
     fn exposure_is_human_readable() {

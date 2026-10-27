@@ -144,7 +144,7 @@ function Member({ m, disabled, emptyGuard, onKept, onMaster }: MemberProps) {
     ? { cls: "badge-accent", text: "Maestro" }
     : m.kept
       ? { cls: "badge-ok", text: "Se conserva" }
-      : { cls: "badge-warn", text: isCloneReason(m.reason) ? `Clon: ${CLONE_LABELS[m.reason].toLowerCase()}` : "Clon" };
+      : { cls: "", text: isCloneReason(m.reason) ? `Clon: ${CLONE_LABELS[m.reason].toLowerCase()}` : "Clon" };
   return (
     <div
       className={`near-member${m.kept ? "" : " discarded"}`}

@@ -1280,7 +1280,7 @@ label.check input {
   gap: 2px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 12px;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 
 .tabs button {

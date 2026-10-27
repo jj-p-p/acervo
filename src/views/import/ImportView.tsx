@@ -154,29 +154,29 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
               <h2>2. ¿Cómo las traigo?</h2>
               <div className="mode-cards" role="radiogroup" aria-label="Modo de importación">
                 <ModeCard
-                  mode="copy"
-                  current={s.mode}
-                  onPick={(m) => dispatch({ type: "setMode", mode: m })}
-                  icon="copy"
-                  title="Copiar (recomendado)"
-                  points={[
-                    "Los originales quedan exactamente donde están.",
-                    "Cada copia se verifica byte a byte antes de darla por buena.",
-                    "Necesita espacio libre para las copias.",
-                    "Útil para probar sin tocar nada; luego puedes eliminar los originales ya copiados desde Eliminar clones.",
-                  ]}
-                />
-                <ModeCard
                   mode="move"
                   current={s.mode}
                   onPick={(m) => dispatch({ type: "setMode", mode: m })}
                   icon="move"
-                  title="Mover"
+                  title="Mover (recomendado)"
                   points={[
-                    "En el mismo disco que la biblioteca, los archivos se trasladan (sin copiar).",
-                    "Desde otro disco se copian con verificación y el original queda donde estaba.",
-                    "Duplicados y gemelos del mismo disco van a una cuarentena dentro de la biblioteca.",
-                    "Nada se elimina. Se puede deshacer completo.",
+                    "Cada original (el maestro) pasa a la biblioteca; en el mismo disco es instantáneo.",
+                    "Desde otro disco se copia, se verifica byte a byte y recién entonces se quita de su lugar anterior.",
+                    "Los clones (copias, JPG gemelos, exportaciones, reescaladas) no se tocan: los eliminas después, con revisión.",
+                    "Todo queda en el historial y se puede deshacer.",
+                  ]}
+                />
+                <ModeCard
+                  mode="copy"
+                  current={s.mode}
+                  onPick={(m) => dispatch({ type: "setMode", mode: m })}
+                  icon="copy"
+                  title="Copiar (probar sin tocar nada)"
+                  points={[
+                    "Los originales quedan exactamente donde están.",
+                    "Cada copia se verifica byte a byte antes de darla por buena.",
+                    "Necesita espacio libre para las copias.",
+                    "Más adelante puedes eliminar los originales ya copiados desde Eliminar clones.",
                   ]}
                 />
               </div>
@@ -244,7 +244,7 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
             <div className="stat-grid">
               <Stat value={formatCount(s.report.imported)} label="Importados" accent />
               <Stat value={formatCount(s.report.companions)} label="Compañeros" />
-              <Stat value={formatCount(s.report.quarantined)} label="A cuarentena" />
+              {s.report.quarantined > 0 && <Stat value={formatCount(s.report.quarantined)} label="A cuarentena" />}
               <Stat value={formatBytes(s.report.bytes)} label="Escritos" />
               <Stat value={formatCount(s.report.failed.length)} label="Con problemas" />
             </div>
@@ -268,8 +268,8 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
             <div className="card stack">
               <h3>¿Qué sigue?</h3>
               <p className="muted">
-                Revisa la biblioteca. Cuando estés conforme, puedes liberar espacio en los discos de origen: Acervo
-                compara cada original byte a byte con su copia antes de proponerlo.
+                Revisa la biblioteca. Cuando estés conforme, elimina los clones de los discos de origen: Acervo
+                comprueba cada uno contra su maestro antes de proponerlo, y la eliminación definitiva la confirmas tú.
               </p>
               <div className="row wrap">
                 <button className="btn btn-primary" onClick={onDone}>
@@ -309,7 +309,7 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
         >
           <p>
             {s.mode === "move"
-              ? "Los archivos movidos vuelven a su carpeta original y la cuarentena se vacía de vuelta a su lugar."
+              ? "Los archivos movidos vuelven a su carpeta original (los que venían de otro disco se copian de vuelta con verificación)."
               : "Se quitan de la biblioteca las copias de este lote (solo si siguen idénticas). Los originales no se tocan."}
           </p>
         </Dialog>

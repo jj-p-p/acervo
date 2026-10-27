@@ -55,7 +55,7 @@ export function PlanReview({ state, onPlan, onConfirmMove, onExecute, onDiscard 
     <div className="stack" style={{ gap: 18 }}>
       <Notice>
         <strong>Todavía no se tocó ningún archivo.</strong>
-        <span>Revisa el plan; los cambios en carpetas y parecidas se recalculan al instante.</span>
+        <span>Revisa el plan; los cambios en la política, las familias, las carpetas y las parecidas se recalculan al instante.</span>
       </Notice>
 
       <div className="stat-grid">
@@ -73,7 +73,7 @@ export function PlanReview({ state, onPlan, onConfirmMove, onExecute, onDiscard 
       </p>
 
       {spaceOk(plan) ? (
-        <p className="muted">
+        <p className="muted row">
           <Icon name="check" size={14} className="faint" /> Espacio: se escribirán {formatBytes(plan.bytesNeeded)} y hay {formatBytes(plan.bytesFree)} libres.
         </p>
       ) : (

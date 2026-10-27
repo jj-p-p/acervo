@@ -158,7 +158,7 @@ export function HistoryView({ revision, onChanged, onRelease }: Props) {
         >
           <div className="stack">
             <p>
-              {confirm.kind === "import" && confirm.mode === "move" && "Los archivos movidos vuelven a su carpeta original, incluida la cuarentena."}
+              {confirm.kind === "import" && confirm.mode === "move" && "Los archivos movidos vuelven a su carpeta original (los que venían de otro disco se copian de vuelta con verificación)."}
               {confirm.kind === "import" && confirm.mode !== "move" && "Se quitan de la biblioteca las copias de este lote, solo si siguen idénticas. Los originales no se tocan."}
               {confirm.kind === "adjust" && "Los archivos recuperan su nombre y su fecha anteriores."}
               {confirm.kind === "release" &&

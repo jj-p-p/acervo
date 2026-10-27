@@ -163,7 +163,7 @@ export function PolicyEditor({ value, onChange, disabled }: Props) {
             const kept = preview.kept.includes(m.index);
             return (
               <div key={m.index} className="row">
-                <span className={`badge ${master ? "badge-accent" : kept ? "badge-ok" : "badge-warn"}`} style={{ width: 110, justifyContent: "center" }}>
+                <span className={`badge ${master ? "badge-accent" : kept ? "badge-ok" : ""}`} style={{ width: 110, justifyContent: "center" }}>
                   {master ? "Maestro" : kept ? "Se conserva" : "Clon"}
                 </span>
                 <span className={kept ? "" : "muted"}>{m.label}</span>

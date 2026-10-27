@@ -1,0 +1,272 @@
+//! Protocolo `acervo://` (en Windows, `http://acervo.localhost/...`). Sirve medios solo por
+//! identificador (hash de contenido o id de ítem o de cara), nunca por una ruta que venga en
+//! la URL: la interfaz no puede pedir archivos arbitrarios del disco.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// Recurso pedido.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    Thumb(String),
+    Preview(i64),
+    Video(i64),
+    Face(i64),
+}
+
+/// Interpreta la ruta de la URL (`/thumb/<64 hex>`, `/preview/<id>`, `/video/<id>`,
+/// `/face/<id>`). Rechaza todo lo demás, incluidos `..`, barras extra, mayúsculas en el hash
+/// e ids no positivos.
+pub fn parse_route(path: &str) -> Option<Route> {
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    let mut parts = path.strip_prefix('/')?.split('/');
+    let kind = parts.next()?;
+    let arg = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let id = || arg.parse::<i64>().ok().filter(|&n| n > 0 && arg.bytes().all(|b| b.is_ascii_digit()));
+    match kind {
+        "thumb" if arg.len() == 64 && arg.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => {
+            Some(Route::Thumb(arg.to_string()))
+        }
+        "preview" => id().map(Route::Preview),
+        "video" => id().map(Route::Video),
+        "face" => id().map(Route::Face),
+        _ => None,
+    }
+}
+
+/// Rango de bytes a servir (inclusivo).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteRange {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Bytes máximos por respuesta de video (las peticiones abiertas `bytes=N-` se recortan).
+pub const VIDEO_CHUNK: u64 = 4 << 20;
+
+/// Interpreta un encabezado `Range` de un solo rango para un archivo de `len` bytes.
+/// `Ok(None)` = sin rango (respuesta completa); `Err(())` = rango no satisfacible (416).
+#[allow(clippy::result_unit_err)]
+pub fn parse_range(header: Option<&str>, len: u64) -> Result<Option<ByteRange>, ()> {
+    let Some(h) = header else { return Ok(None) };
+    let spec = h.trim().strip_prefix("bytes=").ok_or(())?;
+    if spec.contains(',') {
+        return Err(());
+    }
+    let (a, b) = spec.split_once('-').ok_or(())?;
+    let (a, b) = (a.trim(), b.trim());
+    if len == 0 {
+        return Err(());
+    }
+    let r = if a.is_empty() {
+        // Sufijo: los últimos N bytes.
+        let n: u64 = b.parse().map_err(|_| ())?;
+        if n == 0 {
+            return Err(());
+        }
+        ByteRange { start: len.saturating_sub(n), end: len - 1 }
+    } else {
+        let start: u64 = a.parse().map_err(|_| ())?;
+        if start >= len {
+            return Err(());
+        }
+        let end = if b.is_empty() {
+            (start + VIDEO_CHUNK - 1).min(len - 1)
+        } else {
+            let e: u64 = b.parse().map_err(|_| ())?;
+            if e < start {
+                return Err(());
+            }
+            e.min(len - 1)
+        };
+        ByteRange { start, end }
+    };
+    Ok(Some(r))
+}
+
+/// Tipo MIME de un video por su extensión.
+pub fn video_mime(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("webm") => "video/webm",
+        Some("mkv") => "video/x-matroska",
+        Some("mts" | "m2ts") => "video/mp2t",
+        Some("avi") => "video/x-msvideo",
+        Some("3gp") => "video/3gpp",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Archivo de la caché con su tamaño y fecha de modificación.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CacheEntry {
+    pub path: PathBuf,
+    pub size: u64,
+    pub modified: SystemTime,
+}
+
+/// Qué archivos borrar para que el total no supere `cap`: los más antiguos primero.
+pub fn prune_selection(mut entries: Vec<CacheEntry>, cap: u64) -> Vec<PathBuf> {
+    let total: u64 = entries.iter().map(|e| e.size).sum();
+    if total <= cap {
+        return Vec::new();
+    }
+    entries.sort_by(|a, b| a.modified.cmp(&b.modified).then_with(|| a.path.cmp(&b.path)));
+    let mut excess = total - cap;
+    let mut out = Vec::new();
+    for e in entries {
+        if excess == 0 {
+            break;
+        }
+        excess = excess.saturating_sub(e.size);
+        out.push(e.path);
+    }
+    out
+}
+
+/// Recorta la caché de `dir` (solo archivos `.jpg` directamente dentro, que son de la app)
+/// hasta `cap` bytes. Nunca toca nada fuera de `dir`.
+pub fn prune_cache_dir(dir: &Path, cap: u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let entries: Vec<CacheEntry> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let p = e.path();
+            let is_jpg = p.extension().and_then(|x| x.to_str()) == Some("jpg");
+            let modified = m.modified().ok()?;
+            (m.is_file() && is_jpg).then_some(CacheEntry { path: p, size: m.len(), modified })
+        })
+        .collect();
+    for p in prune_selection(entries, cap) {
+        if p.parent() == Some(dir) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Recorte de una cara con margen, en píxeles de la imagen: caja normalizada `(x, y, w, h)`
+/// agrandada un `margin` por lado y ajustada a los bordes. `None` si queda vacía.
+pub fn face_crop(img_w: u32, img_h: u32, x: f32, y: f32, w: f32, h: f32, margin: f32) -> Option<(u32, u32, u32, u32)> {
+    if ![x, y, w, h, margin].iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 || margin < 0.0 {
+        return None;
+    }
+    let (iw, ih) = (img_w as f32, img_h as f32);
+    let (bw, bh) = (w * iw, h * ih);
+    let side = bw.max(bh) * (1.0 + 2.0 * margin);
+    let cx = (x + w / 2.0) * iw;
+    let cy = (y + h / 2.0) * ih;
+    let x0 = (cx - side / 2.0).max(0.0).floor();
+    let y0 = (cy - side / 2.0).max(0.0).floor();
+    let x1 = (cx + side / 2.0).min(iw).ceil();
+    let y1 = (cy + side / 2.0).min(ih).ceil();
+    if !(x1 > x0 && y1 > y0 && side.is_finite()) {
+        return None;
+    }
+    Some((x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const H: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn routes_accept_only_identifiers() {
+        assert_eq!(parse_route(&format!("/thumb/{H}")), Some(Route::Thumb(H.into())));
+        assert_eq!(parse_route(&format!("/thumb/{H}?v=1")), Some(Route::Thumb(H.into())));
+        assert_eq!(parse_route("/preview/12"), Some(Route::Preview(12)));
+        assert_eq!(parse_route("/video/3"), Some(Route::Video(3)));
+        assert_eq!(parse_route("/face/9"), Some(Route::Face(9)));
+        for bad in [
+            "/thumb/../../etc",
+            &format!("/thumb/{}", H.to_uppercase()),
+            &format!("/thumb/{}", &H[1..]),
+            &format!("/thumb/{H}/x"),
+            "/preview/0",
+            "/preview/-1",
+            "/preview/+5",
+            "/preview/1e3",
+            "/video/",
+            "/file/C:/x.jpg",
+            "preview/1",
+            "/",
+            "",
+        ] {
+            assert_eq!(parse_route(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn ranges_follow_rfc_7233_for_single_ranges() {
+        assert_eq!(parse_range(None, 100), Ok(None));
+        assert_eq!(parse_range(Some("bytes=0-9"), 100), Ok(Some(ByteRange { start: 0, end: 9 })));
+        assert_eq!(parse_range(Some("bytes=90-200"), 100), Ok(Some(ByteRange { start: 90, end: 99 })));
+        assert_eq!(parse_range(Some("bytes=-10"), 100), Ok(Some(ByteRange { start: 90, end: 99 })));
+        assert_eq!(parse_range(Some("bytes=-500"), 100), Ok(Some(ByteRange { start: 0, end: 99 })));
+        assert_eq!(parse_range(Some("bytes=50-"), 100), Ok(Some(ByteRange { start: 50, end: 99 })));
+        // Las abiertas se recortan a un bloque.
+        let big = VIDEO_CHUNK * 3;
+        assert_eq!(parse_range(Some("bytes=0-"), big), Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 })));
+        for bad in ["bytes=100-", "bytes=5-2", "bytes=-0", "bytes=a-b", "items=0-1", "bytes=0-1,4-5", "bytes=-"] {
+            assert_eq!(parse_range(Some(bad), 100), Err(()), "{bad}");
+        }
+        assert_eq!(parse_range(Some("bytes=0-0"), 0), Err(()));
+    }
+
+    #[test]
+    fn video_types_by_extension() {
+        assert_eq!(video_mime(Path::new("a.MP4")), "video/mp4");
+        assert_eq!(video_mime(Path::new("a.mov")), "video/quicktime");
+        assert_eq!(video_mime(Path::new("a.mts")), "video/mp2t");
+        assert_eq!(video_mime(Path::new("a")), "application/octet-stream");
+    }
+
+    fn entry(name: &str, size: u64, age: u64) -> CacheEntry {
+        CacheEntry { path: PathBuf::from(name), size, modified: SystemTime::UNIX_EPOCH + Duration::from_secs(1000 - age) }
+    }
+
+    #[test]
+    fn pruning_removes_the_oldest_until_under_the_cap() {
+        let e = vec![entry("nuevo", 40, 1), entry("viejo", 30, 9), entry("medio", 30, 5)];
+        assert!(prune_selection(e.clone(), 100).is_empty());
+        assert_eq!(prune_selection(e.clone(), 99), vec![PathBuf::from("viejo")]);
+        assert_eq!(prune_selection(e.clone(), 40), vec![PathBuf::from("viejo"), PathBuf::from("medio")]);
+        assert_eq!(prune_selection(e, 0).len(), 3);
+    }
+
+    #[test]
+    fn pruning_a_directory_only_touches_its_own_jpgs() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("previews");
+        std::fs::create_dir(&cache).unwrap();
+        std::fs::write(cache.join("a.jpg"), vec![0u8; 100]).unwrap();
+        std::fs::write(cache.join("nota.txt"), vec![0u8; 500]).unwrap();
+        std::fs::create_dir(cache.join("sub")).unwrap();
+        std::fs::write(cache.join("sub").join("b.jpg"), vec![0u8; 500]).unwrap();
+        std::fs::write(dir.path().join("fuera.jpg"), vec![0u8; 500]).unwrap();
+        prune_cache_dir(&cache, 0);
+        assert!(!cache.join("a.jpg").exists());
+        assert!(cache.join("nota.txt").exists());
+        assert!(cache.join("sub").join("b.jpg").exists());
+        assert!(dir.path().join("fuera.jpg").exists());
+    }
+
+    #[test]
+    fn face_crops_are_square_with_margin_and_clamped() {
+        // Caja de 100x100 en el centro de 1000x1000, 20 % de margen: 140 px.
+        assert_eq!(face_crop(1000, 1000, 0.45, 0.45, 0.1, 0.1, 0.2), Some((430, 430, 140, 140)));
+        // En la esquina se recorta al borde.
+        let (x, y, w, h) = face_crop(1000, 500, 0.0, 0.0, 0.1, 0.2, 0.2).unwrap();
+        assert_eq!((x, y), (0, 0));
+        assert!(w <= 1000 && h <= 500 && w > 0 && h > 0);
+        assert_eq!(face_crop(1000, 1000, 2.0, 2.0, 0.1, 0.1, 0.2), None);
+        assert_eq!(face_crop(1000, 1000, 0.5, 0.5, f32::NAN, 0.1, 0.2), None);
+    }
+}

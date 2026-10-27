@@ -1,0 +1,74 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Acervo",
+  "version": "0.1.0",
+  "identifier": "com.kakas.acervo",
+  "mainBinaryName": "Acervo",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1440",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Acervo",
+        "width": 1320,
+        "height": 860,
+        "minWidth": 1000,
+        "minHeight": 660,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: http://acervo.localhost; media-src 'self' http://acervo.localhost; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self' http://localhost:1440 ws://localhost:1440; script-src 'self' http://localhost:1440; img-src 'self' data: blob: http://acervo.localhost; media-src 'self' http://acervo.localhost; connect-src ipc: http://ipc.localhost http://localhost:1440 ws://localhost:1440; style-src 'self' 'unsafe-inline' http://localhost:1440; font-src 'self' data:; object-src 'none'; base-uri 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../resources/models/face_detection_yunet_2023mar.onnx": "resources/models/face_detection_yunet_2023mar.onnx",
+      "../resources/models/face_recognition_sface_2021dec.onnx": "resources/models/face_recognition_sface_2021dec.onnx",
+      "../resources/models/LICENSES.md": "resources/models/LICENSES.md",
+      "../resources/geo/cities.tsv": "resources/geo/cities.tsv",
+      "../resources/geo/countries-es.tsv": "resources/geo/countries-es.tsv",
+      "../resources/geo/ATTRIBUTION.md": "resources/geo/ATTRIBUTION.md",
+      "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "../branding/installer/nsis-header.bmp",
+        "sidebarImage": "../branding/installer/nsis-sidebar.bmp",
+        "languages": ["Spanish"],
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Acervo"
+      },
+      "wix": {
+        "language": "es-ES",
+        "bannerPath": "../branding/installer/wix-banner.bmp",
+        "dialogImagePath": "../branding/installer/wix-dialog.bmp",
+        "upgradeCode": "15917D2F-95E4-5642-8823-95A04662F7BC"
+      }
+    },
+    "publisher": "JP",
+    "copyright": "Copyright (C) 2026 JP. Distribuido bajo licencia MIT.",
+    "category": "Photography",
+    "shortDescription": "Ordena, deduplica y cataloga tus fotos y videos",
+    "longDescription": "Acervo consolida fotos y videos de varios discos en una biblioteca ordenada por fecha, detecta duplicados byte a byte, parejas RAW + JPG, exportaciones y versiones reescaladas, y permite etiquetar, buscar por persona, lugar y cámara, todo en local.",
+    "licenseFile": "../LICENSE"
+  }
+}

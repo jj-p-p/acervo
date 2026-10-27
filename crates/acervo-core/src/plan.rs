@@ -1122,6 +1122,9 @@ pub fn build(input: &PlanInput) -> Plan {
                 PlanAction::Companion { primary: entry_of[primary].expect("principal sin entrada"), kind, dest_rel }
             }
             Final::Exclude { reason, keeper, library_item } => {
+                if reason == ExclusionReason::CompanionOfExcluded {
+                    summary.companions_excluded += 1;
+                }
                 if media && is_clone_reason(reason) {
                     summary.clone_bytes += a.file.size;
                 }

@@ -220,6 +220,8 @@ export interface PlanSummary {
   alreadyInLibrary: number;
   rawTwins: number;
   rawDiscarded: number;
+  /** Compañeros de algo que quedó fuera: quedan en su lugar y nunca se eliminan. */
+  companionsExcluded: number;
   exports: number;
   resized: number;
   cloneBytes: number;

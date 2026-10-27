@@ -411,6 +411,8 @@ pub struct PlanSummary {
     pub raw_twins: u64,
     /// RAW descartados frente a su JPG (ajuste "Solo el JPG").
     pub raw_discarded: u64,
+    /// Compañeros de algo que quedó fuera: quedan en su lugar y nunca se eliminan.
+    pub companions_excluded: u64,
     pub exports: u64,
     pub resized: u64,
     /// Bytes de todos los clones (duplicados, gemelos, exportaciones, reescaladas).

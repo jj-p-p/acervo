@@ -55,3 +55,35 @@ fn only_jpg_policy_discards_the_raw_with_its_own_truthful_reason() {
     assert_eq!(p.summary.raw_twins, 0);
     assert!(is_clone_reason(ExclusionReason::RawDiscarded));
 }
+
+#[test]
+fn a_burst_frame_jpg_is_never_an_export_of_another_frames_raw() {
+    // Hallazgo 4: ráfaga sin subsegundo; DSC0002 solo sobrevive como JPG.
+    let d = d0();
+    let p = plan(&[raw("C:/a/DSC0001.ARW", 1, d), jpg("C:/a/DSC0001.JPG", 2, d), jpg("C:/a/DSC0002.JPG", 3, d)]);
+    assert_eq!(excluded(&p, "C:/a/DSC0001.JPG").0, ExclusionReason::RawTwin);
+    assert!(matches!(entry(&p, "C:/a/DSC0002.JPG").action, PlanAction::Import { .. }));
+    // También si el JPG de la cámara es más chico (tamaño de JPG configurado en la cámara).
+    let small = {
+        let mut a = jpg("C:/a/DSC0003.JPG", 4, d);
+        let m = a.meta.as_mut().unwrap();
+        m.width = Some(3008);
+        m.height = Some(2000);
+        a
+    };
+    let mut big_raw = raw("C:/a/DSC0001.ARW", 1, d);
+    big_raw.meta.as_mut().unwrap().width = Some(6000);
+    big_raw.meta.as_mut().unwrap().height = Some(4000);
+    let p = plan(&[big_raw, small]);
+    assert!(matches!(entry(&p, "C:/a/DSC0003.JPG").action, PlanAction::Import { .. }));
+}
+
+#[test]
+fn an_edited_export_of_the_raw_is_still_an_export() {
+    // El arreglo no debe apagar la regla: un JPG con Software de editor sigue siendo export.
+    let d = d0();
+    let mut lr = jpg("C:/lr/DSC0001-Edit.jpg", 2, d);
+    lr.meta.as_mut().unwrap().software = Some("Adobe Photoshop Lightroom Classic 13.0".into());
+    let p = plan(&[raw("C:/a/DSC0001.ARW", 1, d), lr]);
+    assert_eq!(excluded(&p, "C:/lr/DSC0001-Edit.jpg").0, ExclusionReason::Export);
+}

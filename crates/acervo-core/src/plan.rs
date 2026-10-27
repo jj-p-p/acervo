@@ -185,10 +185,32 @@ fn camera_like_software(a: &Analyzed) -> bool {
         || sw.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ' ')
 }
 
+/// `c` es un original de la misma cámara que `m`: declara la misma marca y modelo y su
+/// `Software` es de cámara y no contradice el del maestro.
+fn same_camera_original(c: &Analyzed, m: &Analyzed) -> bool {
+    let (Some(mc), Some(mm)) = (c.meta.as_ref(), m.meta.as_ref()) else { return false };
+    if !has_camera(c) || !has_camera(m) || norm(&mc.make) != norm(&mm.make) || norm(&mc.model) != norm(&mm.model) {
+        return false;
+    }
+    if !camera_like_software(c) {
+        return false;
+    }
+    match (norm(&mc.software), norm(&mm.software)) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
+}
+
 /// `c` es derivado de `m` (ADR-0015): menos píxeles, o `Software` distinto del de cámara del
 /// maestro, o le falta la cámara que el maestro declara, o es un JPEG frente a otro formato
-/// (o el maestro es RAW). Dos originales de cámara de la misma resolución nunca lo son.
+/// (o el maestro es RAW). Dos originales de cámara nunca lo son: un JPG de la misma cámara con
+/// `Software` de cámara solo puede ser gemelo de un RAW (por raíz y demás condiciones) o una
+/// foto independiente, aunque tenga otro formato o menos píxeles (ráfagas, tamaño de JPG de la
+/// cámara; revisión independiente, hallazgo 4).
 fn is_derived(c: &Analyzed, m: &Analyzed) -> bool {
+    if same_camera_original(c, m) {
+        return false;
+    }
     if let (Some(pc), Some(pm)) = (pixels(c), pixels(m)) {
         if pc < pm {
             return true;

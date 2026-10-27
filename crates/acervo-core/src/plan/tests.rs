@@ -248,12 +248,12 @@ fn raw_twin_when_everything_matches_even_in_another_folder_and_rotated() {
 }
 
 #[test]
-fn raw_twin_requires_same_stem_but_a_renamed_camera_jpg_is_an_export() {
+fn raw_twin_requires_same_stem_and_a_renamed_camera_jpg_is_kept() {
     assert!(!is_twin(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/a/DSC01235.JPG", 2, d0())));
-    assert_eq!(
-        clone_class(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/b/vacaciones 3.JPG", 2, d0())),
-        Some(ExclusionReason::Export)
-    );
+    // Un JPG de la misma cámara con Software de cámara no puede ser exportación (revisión,
+    // hallazgo 4): sin la raíz del RAW no hay forma de distinguirlo de otra toma de una
+    // ráfaga, así que se importa como foto propia.
+    assert_eq!(clone_class(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/b/vacaciones 3.JPG", 2, d0())), None);
 }
 
 #[test]

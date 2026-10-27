@@ -18,8 +18,8 @@ import {
   markReviewed,
   parseConfirmCount,
   pendingReview,
+  diskTotals,
   selectedTotals,
-  sumByVolume,
   toggleClass,
   type ReleaseSelection,
 } from "../lib/release.ts";
@@ -104,7 +104,10 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
   );
   const totals = selectedTotals(overview, sel, mode);
   const pending = pendingReview(overview, sel);
-  const perDisk = sumByVolume(overview.perVolume, []);
+  const perDisk = diskTotals(
+    overview.perVolume,
+    [...sel.selected].filter((c) => available(c, mode)),
+  );
 
   const stage = async () => {
     setPhase("staging");

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/acervo-meta", "crates/acervo-core", "crates/acervo-win"]
+members = ["crates/acervo-meta", "crates/acervo-core", "crates/acervo-win", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

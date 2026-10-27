@@ -8,6 +8,7 @@ import { Icon } from "../../components/Icon.tsx";
 import { Loading, Stars } from "../../components/ui.tsx";
 import { containRect, faceRect, nextRating, nextZoom, orientedSize, stepIndex } from "../../lib/view.ts";
 import {
+  cameraLabel,
   companionLabel,
   dateSourceLabel,
   formatAperture,
@@ -279,7 +280,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
                 <>
                   <Icon name="camera" />
                   <div>
-                    <div>{[detail.make, detail.model].filter(Boolean).join(" ")}</div>
+                    <div>{cameraLabel(detail.make, detail.model)}</div>
                     {detail.lens && <div className="faint">{detail.lens}</div>}
                     {(detail.iso || detail.exposure || detail.fNumber || detail.focalMm) && (
                       <div className="faint">
@@ -422,8 +423,18 @@ function FaceRow(props: {
 }) {
   const { backend } = useApp();
   const call = useCall();
+  const [newName, setNewName] = useState("");
   const assign = async (personId: number | null) => {
     if (await call(() => backend.facesAssign([props.faceId], personId).then(() => true))) await props.onDone();
+  };
+  const createAndAssign = async () => {
+    const name = newName.trim();
+    if (!name) return;
+    const id = await call(() => backend.personCreate(name));
+    if (id !== undefined) {
+      setNewName("");
+      await assign(id);
+    }
   };
   return (
     <div className="stack" style={{ gap: 6 }}>
@@ -445,9 +456,26 @@ function FaceRow(props: {
               </option>
             ))}
           </select>
-          <p className="faint" style={{ fontSize: 12.5 }}>
-            Para una persona nueva, ponle nombre a su grupo de caras en Personas.
-          </p>
+          <form
+            className="row"
+            style={{ gap: 6 }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createAndAssign();
+            }}
+          >
+            <input
+              className="field"
+              aria-label="Nombre de una persona nueva"
+              placeholder="O escribe un nombre nuevo"
+              value={newName}
+              maxLength={120}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <button className="btn btn-sm" type="submit" disabled={!newName.trim()}>
+              Crear
+            </button>
+          </form>
           {props.personId !== null && (
             <button className="btn btn-sm btn-ghost" onClick={() => void assign(null)}>
               No es {props.personName}: quitar

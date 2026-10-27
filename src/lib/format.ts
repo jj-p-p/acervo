@@ -133,3 +133,28 @@ const COMPANION_LABELS: Record<string, string> = {
 export function companionLabel(kind: string): string {
   return COMPANION_LABELS[kind] ?? kind;
 }
+
+/** Cámara legible: el modelo, precedido de la marca solo si el modelo no la trae ya. */
+export function cameraLabel(make: string | null, model: string | null): string {
+  const mk = (make ?? "").trim();
+  const md = (model ?? "").trim();
+  if (!md) return mk;
+  if (!mk || md.toLowerCase().includes(mk.toLowerCase())) return md;
+  return `${mk} ${md}`;
+}
+
+/**
+ * Instante UTC del backend ("2026-10-27T21:24:10Z") en hora local con el mismo formato que
+ * las fechas de captura. `offsetMinutes` es el de `Date.getTimezoneOffset()` (inyectable para
+ * probar sin depender de la zona de la máquina).
+ */
+export function formatInstant(iso: string, offsetMinutes = new Date(iso).getTimezoneOffset()): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/.exec(iso);
+  if (!m) return iso;
+  const utc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  const d = new Date(utc - offsetMinutes * 60_000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return formatCapture(
+    `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`,
+  );
+}

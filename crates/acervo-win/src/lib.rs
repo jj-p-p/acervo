@@ -12,6 +12,6 @@ pub mod shell;
 pub mod tz;
 pub mod wic;
 
-pub use fs::WinFs;
+pub use fs::{set_hidden, volume_root, WinFs};
 pub use ml::WinFaceEngine;
 pub use platform::WinPlatform;

@@ -1,0 +1,296 @@
+// Verificación de punta a punta de la app real (exe de Acervo) manejada por CDP, sin
+// dependencias. Todo ocurre en una unidad virtual `subst` que apunta a una carpeta temporal,
+// con APPDATA y LOCALAPPDATA también temporales: no toca carpetas ni perfiles reales.
+//
+// Uso: node e2e.mjs <exe> <unidad X:> <carpeta de capturas>
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [exe, drive, shots] = process.argv.slice(2);
+mkdirSync(shots, { recursive: true });
+const R = `${drive}\\`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = [];
+let failures = 0;
+const ok = (cond, msg) => {
+  log.push(`${cond ? "OK   " : "FALLA"} ${msg}`);
+  if (!cond) failures++;
+};
+
+function tree(dir) {
+  const out = {};
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else out[p.slice(dir.length + 1)] = createHash("sha256").update(readFileSync(p)).digest("hex");
+    }
+  };
+  if (existsSync(dir)) walk(dir);
+  return out;
+}
+
+const env = {
+  ...process.env,
+  APPDATA: `${R}appdata`,
+  LOCALAPPDATA: `${R}localappdata`,
+  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9334",
+};
+mkdirSync(env.APPDATA, { recursive: true });
+mkdirSync(env.LOCALAPPDATA, { recursive: true });
+const app = spawn(exe, [], { env, stdio: "ignore" });
+// Guardián: nunca dejar la app ni este proceso colgados.
+setTimeout(() => {
+  console.log(log.join("\n"));
+  console.log("\ntiempo agotado");
+  app.kill();
+  process.exit(3);
+}, 420_000).unref();
+
+let ws;
+for (let i = 0; i < 120 && !ws; i++) {
+  try {
+    const list = await (await fetch("http://127.0.0.1:9334/json")).json();
+    const page = list.find((t) => t.type === "page");
+    if (page) ws = new WebSocket(page.webSocketDebuggerUrl);
+  } catch {}
+  await sleep(500);
+}
+if (!ws) {
+  console.error("no se pudo conectar con la ventana de Acervo");
+  app.kill();
+  process.exit(2);
+}
+// El evento puede haber ocurrido durante la pausa del bucle: no esperar si ya está abierto.
+if (ws.readyState !== WebSocket.OPEN) await new Promise((r) => ws.addEventListener("open", r));
+let id = 0;
+const pending = new Map();
+const consoleErrors = [];
+ws.addEventListener("message", (ev) => {
+  const msg = JSON.parse(ev.data);
+  if (msg.id && pending.has(msg.id)) {
+    pending.get(msg.id)(msg);
+    pending.delete(msg.id);
+  }
+  if (msg.method === "Runtime.exceptionThrown") consoleErrors.push(msg.params.exceptionDetails.exception?.description ?? "excepción");
+  if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error")
+    consoleErrors.push(msg.params.args.map((a) => a.value ?? a.description).join(" "));
+});
+const send = (method, params = {}) => {
+  const n = ++id;
+  ws.send(JSON.stringify({ id: n, method, params }));
+  return new Promise((r) => pending.set(n, r));
+};
+const evalJs = async (expr) => {
+  const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? "error");
+  return r.result?.result?.value;
+};
+// Llama al backend real por IPC, como lo hace la interfaz.
+const invoke = (cmd, args = {}) =>
+  evalJs(
+    `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)}).then(v => ({ ok: v }), e => ({ err: String(e) }))`,
+  ).then((r) => {
+    if (r && "err" in r) throw new Error(`${cmd}: ${r.err}`);
+    return r?.ok;
+  });
+const invokeErr = (cmd, args = {}) => invoke(cmd, args).then(() => null, (e) => String(e));
+const shot = async (name) => {
+  const r = await send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(shots, `${name}.png`), Buffer.from(r.result.data, "base64"));
+};
+const click = async (text, sel = "button, a, [role=tab], summary") => {
+  const done = await evalJs(
+    `(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(e => e.textContent.trim().includes(${JSON.stringify(text)})); if (!el) return false; el.click(); return true; })()`,
+  );
+  await sleep(900);
+  return done;
+};
+// La CSP no deja usar fetch contra acervo:// (connect-src sin red): se carga como <img>, igual
+// que la interfaz. "200 image/jpeg WxH" si la imagen se decodifica; "404" si falla.
+const fetchStatus = (url) =>
+  evalJs(
+    `new Promise(r => { const i = new Image(); i.onload = () => r("200 image/jpeg " + i.naturalWidth + "x" + i.naturalHeight); i.onerror = () => r("404"); i.src = ${JSON.stringify(url)}; })`,
+  );
+
+await send("Runtime.enable");
+await send("Page.enable");
+await sleep(2000);
+
+try {
+  // ------------------------------------------------------------- A: importar copiando
+  const srcA = [`${R}run1\\origen-a`, `${R}run1\\origen-b`];
+  const before = { ...tree(`${R}run1\\origen-a`), ...tree(`${R}run1\\origen-b`) };
+  const lib1 = `${R}biblioteca`;
+  const info = await invoke("library_create", { path: lib1 });
+  ok(info.path.toUpperCase() === lib1.toUpperCase() && info.itemCount === 0, `biblioteca creada en ${info.path}`);
+  ok(existsSync(join(lib1, ".acervo", "acervo.db")), "existe .acervo/acervo.db");
+  ok((await invokeErr("library_create", { path: lib1 })) !== null, "no se crea una biblioteca sobre una carpeta no vacía");
+
+  const view = await invoke("import_analyze", { sources: srcA, mode: "copy" });
+  const s = view.summary;
+  log.push(`resumen: ${JSON.stringify(s)}`);
+  ok(s.toImport === 6, `6 medios a importar (hay ${s.toImport})`);
+  ok(s.duplicates === 1, "1 duplicado exacto con otro nombre");
+  ok(s.resized === 1, "la copia reducida sin EXIF es un clon reescalado");
+  ok(s.undated === 1 && s.screenshots === 1, "1 sin fecha y 1 captura");
+  ok(s.otherFiles >= 1, "notas.txt cuenta como otro archivo");
+  ok(view.folders.length >= 3 && view.bytesFree > 0, "carpetas y espacio libre");
+  const fams = await invoke("import_clone_families", { offset: 0, limit: 50 });
+  ok(fams.total >= 1 && fams.families.some((f) => f.members.some((m) => m.reason === "resized")), "familia con la reescalada");
+  const dups = await invoke("import_plan_rows", { section: "duplicates", offset: 0, limit: 10 });
+  ok(dups.total === 1 && dups.rows[0].source.endsWith("copia de la playa.jpg"), "el duplicado es la copia de ruta más larga");
+  const thumbStatus = await fetchStatus(`http://acervo.localhost/thumb/${dups.rows[0].hash}`);
+  ok(thumbStatus.startsWith("200 image/jpeg"), `miniatura de la sesión por hash (${thumbStatus})`);
+  ok((await fetchStatus("http://acervo.localhost/thumb/../../x")).startsWith("404"), "el protocolo rechaza rutas");
+
+  const report = await invoke("import_execute");
+  log.push(`informe: ${JSON.stringify(report)}`);
+  ok(report.imported === 6 && report.failed.length === 0, "6 importados sin fallas");
+  const after = { ...tree(`${R}run1\\origen-a`), ...tree(`${R}run1\\origen-b`) };
+  ok(JSON.stringify(before) === JSON.stringify(after), "modo copiar: los originales quedan bit a bit iguales");
+  const libTree = tree(lib1);
+  const expected = [
+    "2019\\03\\2019-03-12 18.42.07.jpg",
+    "2019\\03\\2019-03-13 09.00.00.jpg",
+    "2019\\03\\2019-03-13 09.00.00_2.jpg",
+    "2021\\05\\2021-05-05 10.00.00.jpg",
+    "Capturas\\2022\\07\\2022-07-01 10.00.00.png",
+    "Sin fecha\\dibujo.png",
+  ];
+  for (const e of expected) ok(e in libTree, `en la biblioteca: ${e}`);
+  ok(libTree["2019\\03\\2019-03-12 18.42.07.jpg"] === before["DSC00001.JPG"], "la copia es idéntica al original");
+
+  const q = await invoke("media_query", { query: { offset: 0, limit: 100 } });
+  ok(q.total === 6, `la consulta devuelve 6 (${q.total})`);
+  ok(q.items[q.items.length - 1].capture === null, "los sin fecha van al final");
+  const first = q.items.find((i) => i.name.startsWith("2019-03-12"));
+  await invoke("items_update", { ids: [first.id], patch: { rating: 4, addTags: ["playa"], description: "Atardecer" } });
+  const xmpPath = join(lib1, "2019", "03", "2019-03-12 18.42.07.xmp");
+  ok(existsSync(xmpPath) && readFileSync(xmpPath, "utf8").includes("playa"), "el .xmp pareja tiene la etiqueta");
+  ok(tree(lib1)["2019\\03\\2019-03-12 18.42.07.jpg"] === before["DSC00001.JPG"], "etiquetar no toca la foto");
+  const tags = await invoke("tags_list");
+  const playa = tags.find((t) => t.name === "playa");
+  const byTag = await invoke("media_query", { query: { tagIds: [playa.id], offset: 0, limit: 10 } });
+  ok(byTag.total === 1 && byTag.items[0].id === first.id, "filtrar por etiqueta");
+  const det = await invoke("item_detail", { id: first.id });
+  ok(det.rating === 4 && det.make === "SONY" && det.dateSource === "exif", "detalle con calificación, cámara y fuente de fecha");
+  ok((await fetchStatus(`http://acervo.localhost/preview/${first.id}`)).startsWith("200 image/jpeg"), "vista previa por id");
+  ok((await fetchStatus(`http://acervo.localhost/thumb/${first.hash}`)).startsWith("200 image/jpeg"), "miniatura de la biblioteca");
+  const facets = await invoke("media_facets");
+  ok(facets.cameras.length >= 3, "facetas de cámara");
+
+  // Caras: el trabajador procesa el retrato en segundo plano.
+  let fs;
+  for (let i = 0; i < 60; i++) {
+    fs = await invoke("faces_status");
+    if (fs.pending === 0 && fs.done >= 6) break;
+    await sleep(1000);
+  }
+  log.push(`caras: ${JSON.stringify(fs)}`);
+  ok(fs.pending === 0 && fs.faces >= 1 && !fs.error, `se detectaron caras (${fs.faces}) en ${fs.device}`);
+  const clusters = await invoke("face_clusters", { offset: 0, limit: 10 });
+  ok(clusters.total >= 1, "hay un grupo de caras sin nombre");
+  if (clusters.total >= 1) {
+    const faceId = clusters.clusters[0].faces[0].id;
+    ok((await fetchStatus(`http://acervo.localhost/face/${faceId}`)).startsWith("200 image/jpeg"), "recorte de la cara");
+    const pid = await invoke("cluster_assign", { clusterId: clusters.clusters[0].id, personId: null, newName: "Astronauta" });
+    const people = await invoke("people_list");
+    ok(people.some((p) => p.id === pid && p.name === "Astronauta" && p.faceCount >= 1), "persona creada desde el grupo");
+    const byPerson = await invoke("media_query", { query: { personIds: [pid], offset: 0, limit: 10 } });
+    ok(byPerson.total >= 1, "filtrar por persona");
+    const retratoXmp = join(lib1, "2021", "05", "2021-05-05 10.00.00.xmp");
+    ok(existsSync(retratoXmp) && readFileSync(retratoXmp, "utf8").includes("Astronauta"), "la persona queda en el .xmp");
+  }
+
+  // Interfaz: recargar y capturar pantallas con la biblioteca real.
+  await send("Page.reload");
+  await sleep(2500);
+  await shot("01-biblioteca");
+  // El segundo mosaico es el retrato (mayo de 2021): el visor muestra la cara nombrada.
+  // Doble clic real con el ratón (CDP Input), no un evento sintético.
+  const rect = await evalJs(`(() => { const c = document.querySelectorAll('button.tile')[1]; if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  if (rect) {
+    for (const clickCount of [1, 2]) {
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x: rect.x, y: rect.y, button: "left", clickCount });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rect.x, y: rect.y, button: "left", clickCount });
+    }
+  }
+  await sleep(500);
+  const opened = await evalJs(`document.body.innerText.includes("Fecha") || !!document.querySelector('[role=dialog], .viewer')`);
+  ok(!!rect && opened, "se abre el visor con doble clic");
+  await sleep(2500);
+  await shot("02-visor");
+  await evalJs(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await sleep(600);
+  await click("Personas");
+  await shot("03-personas");
+  await click("Historial");
+  await shot("04-historial");
+  await click("Ajustes");
+  await shot("05-ajustes");
+
+  // Eliminar clones: preparar, deshacer, preparar, confirmar mal, confirmar bien.
+  const batches = await invoke("batches_list");
+  const imp = batches.find((b) => b.kind === "import");
+  const ov = await invoke("release_overview", { importBatchId: imp.id });
+  log.push(`clones: ${JSON.stringify(ov)}`);
+  ok(ov.classes.some((c) => c.class === "duplicates" && c.count === 1), "1 duplicado para eliminar");
+  ok(ov.classes.some((c) => c.class === "resized" && c.count === 1), "1 reescalada para eliminar");
+  ok(ov.perVolume.every((v) => v.class && v.volume.toUpperCase().startsWith(drive.toUpperCase())), "reparto por clase y disco");
+  const dupPath = `${R}run1\\origen-a\\viaje\\copia\\copia de la playa.jpg`;
+  const st1 = await invoke("release_stage", { importBatchId: imp.id, classes: ["duplicates", "resized"] });
+  ok(st1.staged === 2 && !existsSync(dupPath), "preparación: 2 clones apartados");
+  // En una unidad `subst`, GetVolumePathNameW devuelve la carpeta superior existente
+  // (X:\run1\), no X:\; en un disco real es la raíz. Lo importante: queda en la misma unidad.
+  const staged = Object.keys(tree(R)).filter((k) => k.includes("Acervo - clones por eliminar"));
+  log.push(`preparados: ${JSON.stringify(staged)}`);
+  ok(staged.length === 2, "los 2 clones están en una carpeta de preparación de la misma unidad");
+  const und = await invoke("batch_undo", { id: st1.releaseBatchId });
+  ok(und.restored === 2 && existsSync(dupPath), "deshacer la preparación devuelve los clones");
+  const st2 = await invoke("release_stage", { importBatchId: imp.id, classes: ["duplicates", "resized"] });
+  ok(st2.staged === 2, "preparación de nuevo");
+  ok((await invokeErr("release_delete", { releaseBatchId: st2.releaseBatchId, confirmCount: 3 })) !== null, "una cantidad mal escrita no elimina nada");
+  const del = await invoke("release_delete", { releaseBatchId: st2.releaseBatchId, confirmCount: 2 });
+  ok(del.deleted === 2, "eliminación confirmada: 2 clones");
+  const stillThere = tree(`${R}run1`);
+  ok(Object.keys(stillThere).length === 7, `los 7 originales que no eran clones siguen en su lugar (${Object.keys(stillThere).length})`);
+  ok(JSON.stringify(tree(lib1)["2019\\03\\2019-03-12 18.42.07.jpg"]) === JSON.stringify(before["DSC00001.JPG"]), "el maestro sigue intacto");
+
+  // ------------------------------------------------------------- B: mover en el mismo disco y deshacer
+  const srcB = [`${R}run2\\origen-a`, `${R}run2\\origen-b`];
+  const beforeB = tree(`${R}run2`);
+  const lib2 = `${R}biblioteca-mover`;
+  await invoke("library_create", { path: lib2 });
+  const vb = await invoke("import_analyze", { sources: srcB, mode: "move" });
+  ok(vb.mode === "move" && vb.summary.toImport === 6, "plan en modo mover");
+  const rb = await invoke("import_execute");
+  ok(rb.imported === 6 && rb.failed.length === 0, "mover: 6 importados");
+  const leftB = tree(`${R}run2`);
+  ok(!Object.keys(leftB).some((k) => k.endsWith("DSC00001.JPG")), "el maestro salió del origen");
+  ok(Object.keys(leftB).some((k) => k.endsWith("copia de la playa.jpg")), "los clones no se tocan al importar");
+  const bb = (await invoke("batches_list")).find((b) => b.kind === "import");
+  const ub = await invoke("batch_undo", { id: bb.id });
+  ok(ub.problems.length === 0, `deshacer sin problemas (${JSON.stringify(ub.problems)})`);
+  ok(JSON.stringify(tree(`${R}run2`)) === JSON.stringify(beforeB), "deshacer deja el origen bit a bit como estaba");
+  const q2 = await invoke("media_query", { query: { offset: 0, limit: 10 } });
+  ok(q2.total === 0, "la biblioteca queda vacía tras deshacer");
+
+  // Reabrir la primera biblioteca y comprobar que todo sigue.
+  const re = await invoke("library_open", { path: lib1 });
+  ok(re.itemCount === 6, "reabrir la biblioteca conserva los 6 ítems");
+  const st = await invoke("app_state");
+  ok(st.recentLibraries.length >= 2, "recientes");
+} catch (e) {
+  ok(false, `excepción: ${e.stack ?? e}`);
+}
+
+ok(consoleErrors.length === 0, `sin errores de consola (${consoleErrors.join(" | ")})`);
+writeFileSync(join(shots, "resultado.txt"), log.join("\n") + `\n\nfallas: ${failures}\n`);
+console.log(log.join("\n"));
+console.log(`\nfallas: ${failures}`);
+ws.close();
+app.kill();
+process.exit(failures ? 1 : 0);

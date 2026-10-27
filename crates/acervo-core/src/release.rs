@@ -143,6 +143,8 @@ pub struct ReleaseClassSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VolumeBytes {
+    /// Clase de los candidatos sumados: la interfaz suma solo las clases elegidas.
+    pub class: ReleaseClass,
     pub volume: String,
     pub bytes: u64,
 }
@@ -347,18 +349,21 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
 pub fn release_overview(lib: &Library, import_batch: i64) -> Result<ReleaseOverview> {
     let all = release_candidates(lib, import_batch, &ALL_CLASSES)?;
     let mut classes: BTreeMap<ReleaseClass, (u64, u64)> = BTreeMap::new();
-    let mut volumes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut volumes: BTreeMap<(ReleaseClass, String), u64> = BTreeMap::new();
     for c in &all {
         let e = classes.entry(c.class).or_default();
         e.0 += 1;
         e.1 += c.size;
         let v = path_volume_root(Path::new(&c.original)).map(|p| p.display().to_string()).unwrap_or_default();
-        *volumes.entry(v).or_default() += c.size;
+        *volumes.entry((c.class, v)).or_default() += c.size;
     }
     Ok(ReleaseOverview {
         import_batch_id: import_batch,
         classes: classes.into_iter().map(|(class, (count, bytes))| ReleaseClassSummary { class, count, bytes }).collect(),
-        per_volume: volumes.into_iter().map(|(volume, bytes)| VolumeBytes { volume, bytes }).collect(),
+        per_volume: volumes
+            .into_iter()
+            .map(|((class, volume), bytes)| VolumeBytes { class, volume, bytes })
+            .collect(),
     })
 }
 

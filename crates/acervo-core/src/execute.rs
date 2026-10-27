@@ -50,9 +50,6 @@ pub struct ImportReport {
     pub batch_id: i64,
     pub imported: u64,
     pub companions: u64,
-    /// Siempre 0 desde ADR-0015 (los clones ya no van a cuarentena); se mantiene por el
-    /// contrato de la interfaz.
-    pub quarantined: u64,
     pub bytes: u64,
     pub failed: Vec<Problem>,
     pub cancelled: bool,

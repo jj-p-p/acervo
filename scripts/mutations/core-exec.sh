@@ -110,3 +110,9 @@ run_mutation "preparación con otro nombre de carpeta" $R \
   '&& staging.parent().and_then(|p| p.file_name()).map(|n| n == STAGING_DIR).unwrap_or(false);' ';' "$CORE"
 run_mutation "originales movidos como candidatos" $R \
   "AND NOT EXISTS (SELECT 1 FROM ops r WHERE r.batch_id = o.batch_id AND r.kind = 'remove_source'" "AND NOT EXISTS (SELECT 1 FROM ops r WHERE r.batch_id = o.batch_id AND r.kind = 'nada'" "$CORE"
+
+# --- integración (pista G1)
+run_mutation "línea de tiempo siempre descendente" $Q \
+  'let dir = if q.sort.as_deref() == Some("date_asc") { "ASC" } else { "DESC" };' 'let dir = "DESC";' "$CORE"
+run_mutation "reparto por disco sin separar clases" $R \
+  '*volumes.entry((c.class, v)).or_default() += c.size;' '*volumes.entry((ReleaseClass::InLibrary, v)).or_default() += c.size;' "$CORE"

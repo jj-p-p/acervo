@@ -10,6 +10,7 @@ import {
   parseConfirmCount,
   pendingReview,
   selectedTotals,
+  diskTotals,
   sumByVolume,
   toggleClass,
   volumeOf,
@@ -26,7 +27,7 @@ const overview = (over: Partial<Record<string, number>> = {}): ReleaseOverview =
     { class: "near_discarded", count: over.near_discarded ?? 0, bytes: 0 },
     { class: "in_library", count: over.in_library ?? 7, bytes: 700 },
   ],
-  perVolume: [{ volume: "D:\\", bytes: 1000 }],
+  perVolume: [{ class: "duplicates", volume: "D:\\", bytes: 1000 }],
 });
 
 test("in_library solo existe para lotes importados copiando", () => {
@@ -99,6 +100,21 @@ test("suma por disco combina el reparto del backend con candidatos sueltos", () 
     { volume: "F:\\", bytes: 5 },
   ]);
   assert.deepEqual(sumByVolume([], []), []);
+});
+
+test("el espacio por disco cuenta solo las clases elegidas", () => {
+  const per = [
+    { class: "duplicates" as const, volume: "D:\\", bytes: 100 },
+    { class: "raw_twins" as const, volume: "D:\\", bytes: 40 },
+    { class: "raw_twins" as const, volume: "E:\\", bytes: 7 },
+    { class: "exports" as const, volume: "E:\\", bytes: 3 },
+  ];
+  assert.deepEqual(diskTotals(per, ["duplicates"]), [{ volume: "D:\\", bytes: 100 }]);
+  assert.deepEqual(diskTotals(per, ["duplicates", "raw_twins"]), [
+    { volume: "D:\\", bytes: 140 },
+    { volume: "E:\\", bytes: 7 },
+  ]);
+  assert.deepEqual(diskTotals(per, []), []);
 });
 
 test("la eliminación exige la cantidad exacta", () => {

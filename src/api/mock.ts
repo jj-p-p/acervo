@@ -594,8 +594,13 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       { class: "in_library", count: db.batches.find((b) => b.id === importBatchId)?.mode === "copy" ? 2412 : 0, bytes: 2412 * 8_700_000 },
     ],
     perVolume: [
-      { volume: "D:\\", bytes: 1800 * 8_700_000 },
-      { volume: "E:\\", bytes: 612 * 8_700_000 },
+      { class: "duplicates", volume: "D:\\", bytes: 1200 * 7_800_000 },
+      { class: "duplicates", volume: "E:\\", bytes: 640 * 7_800_000 },
+      { class: "raw_twins", volume: "D:\\", bytes: 612 * 7_600_000 },
+      { class: "exports", volume: "D:\\", bytes: 9 * 3_100_000 },
+      { class: "resized", volume: "E:\\", bytes: 14 * 210_000 },
+      { class: "near_discarded", volume: "D:\\", bytes: 3 * 2_300_000 },
+      { class: "in_library", volume: "D:\\", bytes: 2412 * 8_700_000 },
     ],
   });
   const releaseCandidates = (importBatchId: number, cls: ReleaseClass): ReleaseCandidate[] => {
@@ -907,11 +912,12 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
         id: batchId, kind: "import", mode: plan.view.mode, startedAt: "2026-10-27 12:00:00", finishedAt: "2026-10-27 12:03:10",
         state: cancel ? "cancelled" : "done", items: done, sources: plan.view.sources, itemIds: newIds,
       });
-      const quarantined = plan.view.mode === "move" ? plan.view.summary.duplicates + plan.view.summary.rawTwins : 0;
       const report = {
-        batchId, imported: done, companions: plan.view.summary.companions, quarantined,
+        batchId, imported: done, companions: plan.view.summary.companions,
         bytes: done * 9_400_000, failed: [{ path: `${plan.view.sources[0]}\\DCIM\\dañada_1.jpg`, error: "No se pudo leer: el dispositivo no está listo." }],
         cancelled: cancel,
+        sourcesRemoved: plan.view.mode === "move" ? done : 0,
+        sourcesKept: [],
       };
       plan = null;
       return report;
@@ -935,7 +941,6 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       b.state = "undone";
       return { restored: b.mode === "move" ? b.items : 0, removed: b.mode === "copy" ? b.items : 0, problems: [] };
     },
-    quarantineOpen: async () => {},
 
     releaseOverview: async (importBatchId) => {
       await sleep(120);
@@ -984,6 +989,14 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
         const faces = db.faces.filter((f) => f.personId === p.id);
         return { id: p.id, name: p.name, faceCount: faces.length, coverFaceId: faces[0]?.id ?? null };
       }),
+    personCreate: async (name) => {
+      const n = name.trim();
+      if (!n) throw new Error("El nombre no puede estar vacío.");
+      if (db.people.some((p) => p.name.toLowerCase() === n.toLowerCase())) throw new Error(`Ya existe una persona llamada ${n}.`);
+      const id = Math.max(0, ...db.people.map((p) => p.id)) + 1;
+      db.people.push({ id, name: n });
+      return id;
+    },
     faceClusters: async (offset, limit) => {
       const all = clusters();
       return { total: all.length, clusters: all.slice(offset, offset + limit) };

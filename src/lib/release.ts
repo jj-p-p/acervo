@@ -135,6 +135,18 @@ export function sumByVolume(
     .sort((a, b) => b.bytes - a.bytes || a.volume.localeCompare(b.volume));
 }
 
+/** Espacio a liberar por disco contando solo las clases elegidas. */
+export function diskTotals(
+  perVolume: { class: ReleaseClass; volume: string; bytes: number }[],
+  chosen: Iterable<ReleaseClass>,
+): { volume: string; bytes: number }[] {
+  const set = new Set(chosen);
+  return sumByVolume(
+    perVolume.filter((v) => set.has(v.class)),
+    [],
+  );
+}
+
 /**
  * Interpreta lo que el usuario escribió para confirmar la eliminación. Acepta dígitos y
  * puntos de miles bien puestos ("1.234"), nada más.

@@ -39,7 +39,9 @@ pub trait Platform: Send + Sync {
 pub trait FsOps: Send + Sync {
     /// Copia preservando la fecha de modificación. Falla con `AlreadyExists` si `dst` existe.
     fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()>;
-    /// Renombra o mueve (también entre volúmenes). Falla con `AlreadyExists` si `dst` existe.
+    /// Renombra dentro del mismo volumen (sin copiar). Falla con `AlreadyExists` si `dst`
+    /// existe y con error si los volúmenes difieren: mover entre volúmenes lo hace `execute`
+    /// como copia verificada + eliminación del origen (ADR-0007).
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()>;
     /// Elimina un archivo. Solo se usa sobre copias propias verificadas o parciales propios.
     fn remove_file(&self, path: &Path) -> io::Result<()>;

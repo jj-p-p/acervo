@@ -110,19 +110,52 @@ impl Library {
         let mut files = Vec::new();
         let mut taken = HashSet::new();
         {
-            let mut stmt = conn.prepare("SELECT id, rel_path, size, hash, pending FROM items")?;
+            let mut stmt = conn.prepare(
+                "SELECT id, rel_path, size, hash, pending, original_name, kind, format, category, capture,
+                        date_source, exif_capture, exif_subsec, make, model, serial, software, width, height,
+                        dhash, thumb_w, thumb_h, family_id, version_kind, is_master
+                 FROM items",
+            )?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 let rel: String = r.get(1)?;
                 taken.insert(rel_stem(&rel).to_lowercase());
-                if r.get::<_, i64>(4)? == 0 {
-                    files.push(LibraryFile {
-                        item_id: r.get(0)?,
-                        size: r.get::<_, i64>(2)? as u64,
-                        hash: blob_hash(r.get(3)?),
-                        rel_path: rel,
-                    });
+                if r.get::<_, i64>(4)? != 0 {
+                    continue;
                 }
+                let kind = r.get::<_, String>(6).ok().and_then(|s| db::kind_from_str(&s));
+                let format: String = r.get(7)?;
+                let thumb = match (r.get::<_, Option<i64>>(20)?, r.get::<_, Option<i64>>(21)?) {
+                    (Some(w), Some(h)) if w > 0 && h > 0 => Some((w as u32, h as u32)),
+                    _ => None,
+                };
+                files.push(LibraryFile {
+                    item_id: r.get(0)?,
+                    size: r.get::<_, i64>(2)? as u64,
+                    hash: blob_hash(r.get(3)?),
+                    original_name: r.get(5)?,
+                    kind,
+                    format: kind.map(|k| format_from_name(&format, k)),
+                    category: r.get::<_, String>(8).ok().and_then(|s| db::category_from_str(&s)),
+                    capture: r.get::<_, Option<String>>(9)?.and_then(|s| db::parse_capture(&s)),
+                    date_source: r.get::<_, Option<String>>(10)?.and_then(|s| db::date_source_from_str(&s)),
+                    exif_capture: r
+                        .get::<_, Option<String>>(11)?
+                        .and_then(|s| db::parse_capture(&s))
+                        .map(|dt| (dt, r.get::<_, Option<i64>>(12).ok().flatten().map(|v| v as u16))),
+                    make: r.get(13)?,
+                    model: r.get(14)?,
+                    serial: r.get(15)?,
+                    software: r.get(16)?,
+                    width: r.get::<_, Option<i64>>(17)?.map(|v| v as u32),
+                    height: r.get::<_, Option<i64>>(18)?.map(|v| v as u32),
+                    dhash: r.get::<_, Option<i64>>(19)?.map(|v| v as u64),
+                    thumb_dims: thumb,
+                    family_id: r.get(22)?,
+                    version_kind: r.get::<_, Option<String>>(23)?.and_then(|s| db::version_from_str(&s)),
+                    is_master: r.get::<_, i64>(24)? != 0,
+                    rel_path: rel,
+                });
             }
         }
         {
@@ -134,6 +167,41 @@ impl Library {
             }
         }
         Ok(LibraryIndex { files, taken_stems: taken })
+    }
+}
+
+/// Formato de `acervo-meta` a partir del nombre guardado en la base (`execute::format_name`):
+/// el del contenedor para imágenes y la extensión para RAW y video.
+fn format_from_name(name: &str, kind: crate::model::MediaKind) -> crate::model::Format {
+    use crate::model::{Format, MediaKind};
+    use acervo_meta::RawKind;
+    match kind {
+        MediaKind::Raw => Format::Raw(match name {
+            "cr3" => RawKind::Cr3,
+            "raf" => RawKind::Raf,
+            "crw" | "x3f" | "mrw" => RawKind::Other,
+            _ => RawKind::TiffBased,
+        }),
+        MediaKind::Video => match name {
+            "mts" | "m2ts" => Format::Mts,
+            "avi" => Format::Avi,
+            "mkv" | "webm" => Format::Mkv,
+            "wmv" => Format::Wmv,
+            "mpg" | "mpeg" => Format::Mpeg,
+            _ => Format::Mp4,
+        },
+        MediaKind::Image => match name {
+            "jpeg" => Format::Jpeg,
+            "png" => Format::Png,
+            "gif" => Format::Gif,
+            "bmp" => Format::Bmp,
+            "tiff" => Format::Tiff,
+            "webp" => Format::Webp,
+            "heif" => Format::Heif,
+            "avif" => Format::Avif,
+            "jxl" => Format::Jxl,
+            _ => Format::Unknown,
+        },
     }
 }
 

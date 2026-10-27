@@ -210,10 +210,10 @@ fn family_refs_and_families_api() {
     assert_eq!(
         refs,
         vec![
-            Some(FamilyRef { id: 1, kind: Raw, master: true }),
-            Some(FamilyRef { id: 1, kind: CameraJpeg, master: false }),
-            Some(FamilyRef { id: 1, kind: Exp, master: false }),
-            Some(FamilyRef { id: 1, kind: Exp, master: false }),
+            Some(FamilyRef { id: 1, kind: Raw, master: true, library_item: None }),
+            Some(FamilyRef { id: 1, kind: CameraJpeg, master: false, library_item: None }),
+            Some(FamilyRef { id: 1, kind: Exp, master: false, library_item: None }),
+            Some(FamilyRef { id: 1, kind: Exp, master: false, library_item: None }),
         ]
     );
     let mut d = PlanDecisions { policy: raw_plus_jpg(), ..Default::default() };

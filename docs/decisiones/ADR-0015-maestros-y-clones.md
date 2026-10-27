@@ -84,4 +84,14 @@ más píxeles; a igualdad, el archivo más grande; a igualdad, la ruta más cort
   fuera tiene su propia razón y clase (`raw_discarded`), desmarcada por defecto y con revisión
   obligatoria; ya no se presenta como "JPG gemelo". Los JPG gemelos (`raw_twins`) también
   pasan a estar desmarcados por defecto y a exigir revisión lado a lado.
+- **Biblioteca existente (importación disco por disco).** Los ítems de la biblioteca son
+  miembros anclados de su familia: el índice (`LibraryIndex`) lleva por ítem su nombre de
+  origen, captura EXIF con subsegundo, cámara, software, dimensiones, dHash, formato y familia
+  (esquema v2 de la base). En una importación posterior, el gemelo JPG, la exportación o la
+  reescalada de un maestro que ya está en la biblioteca se reconocen como clones de ese
+  maestro. Si la política conserva la versión nueva, se suma a la familia existente con la
+  primera etiqueta libre (`(export 3)` si ya hay `(export)` y `(export 2)`), y las versiones que
+  la familia ya tiene ocupan cupo de `max_extras`. Solo los maestros de la biblioteca anclan
+  familias, y lo que ya está en la biblioteca nunca pasa a ser clon automáticamente: solo lo
+  nuevo puede serlo.
 

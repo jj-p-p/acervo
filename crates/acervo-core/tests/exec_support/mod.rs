@@ -124,7 +124,7 @@ impl PlanBuilder {
 
     /// Marca la entrada `idx` como miembro de la familia `id` del plan.
     pub fn family(&mut self, idx: usize, id: u32, kind: VersionKind, master: bool) {
-        self.plan.entries[idx].family = Some(FamilyRef { id, kind, master });
+        self.plan.entries[idx].family = Some(FamilyRef { id, kind, master, library_item: None });
     }
 
     fn push(&mut self, a: Analyzed, action: PlanAction) -> usize {

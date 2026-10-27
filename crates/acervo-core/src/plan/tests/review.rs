@@ -123,3 +123,109 @@ fn resized_needs_a_closer_match_when_the_master_has_a_capture_date() {
     let p = plan(&[undated("C:/c/foto.jpg"), wa(base ^ 0b111_1111)]);
     assert!(matches!(entry(&p, "C:/wa/IMG-WA0001.jpg").action, PlanAction::Import { .. }));
 }
+
+// ------------------------------------------------------------------ biblioteca existente (A y B)
+
+/// RAW de la toma `d0` que ya está en la biblioteca como maestro de la familia `family`.
+fn library_raw(item: i64, family: Option<i64>) -> LibraryFile {
+    let mut f = LibraryFile::basic(item, "2019/03/2019-03-12 18.42.07.arw", 5000, Hash32([200; 32]));
+    f.original_name = "DSC1.ARW".into();
+    f.kind = Some(MediaKind::Raw);
+    f.format = Some(Format::Raw(RawKind::TiffBased));
+    f.category = Some(Category::Dated);
+    f.capture = Some(d0());
+    f.date_source = Some(DateSource::Exif);
+    f.exif_capture = Some((d0(), None));
+    f.make = Some("SONY".into());
+    f.model = Some("ILCE-6000".into());
+    f.dhash = Some(H);
+    f.thumb_dims = Some((4000, 6000));
+    f.family_id = family;
+    f.is_master = true;
+    f
+}
+
+fn with_library(files: Vec<LibraryFile>) -> Ctx {
+    let mut ctx = Ctx::new();
+    for f in &files {
+        ctx.library.taken_stems.insert(crate::db::rel_stem(&f.rel_path).to_lowercase());
+    }
+    ctx.library.files = files;
+    ctx
+}
+
+fn keep_all() -> RetentionPolicy {
+    RetentionPolicy {
+        raw: KeepRule::Always,
+        camera_jpeg: KeepRule::Always,
+        export: KeepRule::Always,
+        resized: KeepRule::Always,
+        max_extras: None,
+        ..RetentionPolicy::default()
+    }
+}
+
+#[test]
+fn a_twin_of_a_raw_already_in_the_library_is_detected_later() {
+    let ctx = with_library(vec![library_raw(7, None)]);
+    let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, d0())]);
+    assert_eq!(excluded(&p, "C:/n/DSC1.JPG"), (ExclusionReason::RawTwin, None, Some(7)));
+    // Otra toma con el mismo nombre pero otra fecha no es gemela.
+    let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, dt(2020, 1, 1, 0, 0, 0))]);
+    assert!(matches!(entry(&p, "C:/n/DSC1.JPG").action, PlanAction::Import { .. }));
+}
+
+#[test]
+fn a_kept_new_version_joins_the_library_family_with_the_next_free_label() {
+    let mut extra = library_raw(8, Some(3));
+    extra.rel_path = "2019/03/2019-03-12 18.42.07 (jpg).jpg".into();
+    extra.kind = Some(MediaKind::Image);
+    extra.is_master = false;
+    extra.version_kind = Some(VersionKind::CameraJpeg);
+    let mut ctx = with_library(vec![library_raw(7, Some(3)), extra]);
+    ctx.decisions.policy = keep_all();
+    let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, d0())]);
+    assert_eq!(dest(&p, "C:/n/DSC1.JPG"), "2019/03/2019-03-12 18.42.07 (jpg 2).jpg");
+    let f = entry(&p, "C:/n/DSC1.JPG").family.expect("se une a la familia");
+    assert_eq!(f.library_item, Some(7));
+    assert!(!f.master);
+}
+
+#[test]
+fn library_versions_count_against_max_extras() {
+    // La familia ya tiene una versión extra en la biblioteca y la política permite una.
+    let mut extra = library_raw(8, Some(3));
+    extra.rel_path = "2019/03/2019-03-12 18.42.07 (jpg).jpg".into();
+    extra.is_master = false;
+    let mut ctx = with_library(vec![library_raw(7, Some(3)), extra]);
+    ctx.decisions.policy = RetentionPolicy {
+        raw: KeepRule::AsExtra,
+        camera_jpeg: KeepRule::AsExtra,
+        export: KeepRule::AsExtra,
+        resized: KeepRule::AsExtra,
+        max_extras: Some(1),
+        ..RetentionPolicy::default()
+    };
+    let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, d0())]);
+    assert_eq!(excluded(&p, "C:/n/DSC1.JPG").0, ExclusionReason::RawTwin);
+}
+
+#[test]
+fn only_library_masters_anchor_families() {
+    // Una versión extra de la biblioteca (no maestra) no es ancla: un JPG nuevo de la misma
+    // toma se compara con el maestro RAW, no con ella.
+    let mut extra = library_raw(8, Some(3));
+    extra.rel_path = "2019/03/2019-03-12 18.42.07 (export).jpg".into();
+    extra.original_name = "DSC1-Edit.jpg".into();
+    extra.kind = Some(MediaKind::Image);
+    extra.format = Some(Format::Jpeg);
+    extra.software = Some("Adobe Photoshop Lightroom Classic 13.0".into());
+    extra.is_master = false;
+    let ctx = with_library(vec![extra.clone(), library_raw(7, Some(3))]);
+    let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, d0())]);
+    assert_eq!(excluded(&p, "C:/n/DSC1.JPG"), (ExclusionReason::RawTwin, None, Some(7)));
+    // Sin el maestro en el índice, la versión extra sola no ancla nada.
+    let ctx = with_library(vec![extra]);
+    let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, d0())]);
+    assert!(matches!(entry(&p, "C:/n/DSC1.JPG").action, PlanAction::Import { .. }));
+}

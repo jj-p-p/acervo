@@ -33,7 +33,21 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Versión del esquema que entiende este código.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
+
+/// v2: lo que el plan necesita para reconocer clones de un maestro que ya está en la
+/// biblioteca en una importación posterior (ADR-0015): captura EXIF con subsegundo y medidas
+/// de la miniatura. Los ítems anteriores se completan con lo que ya se sabe.
+const MIGRATION_2: &str = r#"
+ALTER TABLE items ADD COLUMN exif_capture TEXT;
+ALTER TABLE items ADD COLUMN exif_subsec INTEGER;
+ALTER TABLE items ADD COLUMN thumb_w INTEGER;
+ALTER TABLE items ADD COLUMN thumb_h INTEGER;
+UPDATE items SET exif_capture = capture WHERE date_source IN ('exif', 'exif_digitized');
+UPDATE items SET thumb_w = CASE WHEN orientation BETWEEN 5 AND 8 THEN height ELSE width END,
+                 thumb_h = CASE WHEN orientation BETWEEN 5 AND 8 THEN width ELSE height END
+ WHERE width IS NOT NULL AND height IS NOT NULL;
+"#;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE batches (
@@ -369,6 +383,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", 1)?;
         tx.commit()?;
     }
+    if version < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_2)?;
+        tx.pragma_update(None, "user_version", 2)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -593,6 +613,40 @@ mod tests {
         assert_eq!(mode, "wal");
         assert_eq!(sync, 2, "FULL");
         assert_eq!(fk, 1);
+    }
+
+    #[test]
+    fn migrates_a_v1_library_and_backfills_family_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(MIGRATION_1).unwrap();
+            tx.pragma_update(None, "user_version", 1).unwrap();
+            tx.commit().unwrap();
+            for (rel, source, orientation) in [("a.arw", "exif", 6), ("b.jpg", "file_name", 1)] {
+                conn.execute(
+                    "INSERT INTO items (rel_path, hash, size, kind, format, category, capture, date_source,
+                                        width, height, orientation, original_path, original_name, added_at)
+                     VALUES (?1, ?2, 1, 'raw', 'arw', 'dated', '2019-03-12 18:42:07', ?3, 6000, 4000, ?4, 'x', 'x', 'now')",
+                    rusqlite::params![rel, vec![0u8; 32], source, orientation],
+                )
+                .unwrap();
+            }
+        }
+        let db = Db::open(&path).unwrap();
+        let conn = db.conn();
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 2);
+        let row = |rel: &str| -> (Option<String>, Option<i64>, Option<i64>) {
+            conn.query_row("SELECT exif_capture, thumb_w, thumb_h FROM items WHERE rel_path = ?1", [rel], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap()
+        };
+        assert_eq!(row("a.arw"), (Some("2019-03-12 18:42:07".into()), Some(4000), Some(6000)), "orientación 6: girada");
+        assert_eq!(row("b.jpg"), (None, Some(6000), Some(4000)), "la fecha del nombre no es EXIF");
     }
 
     #[test]

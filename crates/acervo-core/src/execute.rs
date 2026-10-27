@@ -551,8 +551,15 @@ pub fn execute(
 fn assign_families(tx: &rusqlite::Transaction<'_>, plan: &Plan) -> Result<HashMap<u32, i64>> {
     let mut out: HashMap<u32, i64> = HashMap::new();
     for e in &plan.entries {
-        let (Some(f), PlanAction::Exclude { library_item: Some(item), .. }) = (e.family, &e.action) else {
-            continue;
+        // El ítem ancla de la biblioteca llega por el clon excluido o por la propia familia
+        // (versión nueva que se suma a una familia que ya está en la biblioteca).
+        let Some(f) = e.family else { continue };
+        let item = match &e.action {
+            PlanAction::Exclude { library_item: Some(item), .. } => *item,
+            _ => match f.library_item {
+                Some(item) => item,
+                None => continue,
+            },
         };
         if out.contains_key(&f.id) {
             continue;
@@ -598,13 +605,14 @@ fn insert_item_row(
     let m = a.meta.as_ref();
     let kind = a.media_kind().unwrap_or(MediaKind::Image);
     let ex = m.map(|m| m.exposure).unwrap_or_default();
+    let exif = exif_capture_of(a);
     tx.execute(
         "INSERT INTO items (rel_path, hash, size, kind, format, category, capture, date_source,
             make, model, serial, lens, software, iso, exposure, f_number, focal_mm, width, height,
             orientation, duration_ms, lat, lon, dhash, original_path, original_name, batch_id,
-            added_at, pending)
+            added_at, exif_capture, exif_subsec, thumb_w, thumb_h, pending)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, 1)",
+                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, 1)",
         params![
             rel,
             e.hash.0.to_vec(),
@@ -634,9 +642,24 @@ fn insert_item_row(
             file_name_of(&e.source),
             batch,
             added_at,
+            exif.map(|(dt, _)| fmt_capture(&dt)),
+            exif.and_then(|(_, s)| s),
+            a.thumb_dims.map(|d| d.0),
+            a.thumb_dims.map(|d| d.1),
         ],
     )?;
     Ok(())
+}
+
+/// Captura EXIF (original o digitalizada) con su subsegundo, la misma que usan las reglas de
+/// familia del plan.
+fn exif_capture_of(a: &Analyzed) -> Option<(crate::model::DateTime, Option<u16>)> {
+    use acervo_meta::TimeOrigin;
+    let m = a.meta.as_ref()?;
+    m.capture
+        .filter(|t| t.origin == TimeOrigin::ExifOriginal)
+        .or(m.digitized.filter(|t| t.origin == TimeOrigin::ExifDigitized))
+        .map(|t| (t.dt, t.subsec_ms))
 }
 
 fn describe(e: &Error) -> String {

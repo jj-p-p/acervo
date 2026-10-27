@@ -1,0 +1,8 @@
+node_modules
+dist
+target
+src-tauri/gen/schemas
+*.log
+__pycache__/
+# Modelos ONNX: se descargan con scripts/fetch-models.py y se verifican por SHA-256.
+resources/models/*.onnx

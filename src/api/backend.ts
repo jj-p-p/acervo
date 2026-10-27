@@ -1,0 +1,135 @@
+// Interfaz del backend tal como la ve la UI. La implementación real (`tauri.ts`) llama a
+// `invoke(<comando>, args)` con los nombres de comando de abajo; `mock.ts` es una
+// implementación en memoria para desarrollar en el navegador y para pruebas.
+//
+// CONTRATO con src-tauri: el nombre de cada comando Tauri es el indicado en el comentario y
+// los argumentos se pasan como objeto con las claves indicadas (camelCase).
+
+import type {
+  AdjustReport,
+  AppState,
+  BatchInfo,
+  Cluster,
+  DateAdjustment,
+  FaceRef,
+  Facets,
+  FacesStatus,
+  ImportMode,
+  ImportReport,
+  ItemDetail,
+  ItemPatch,
+  LibraryInfo,
+  MediaQuery,
+  MonthBucket,
+  NearGroupView,
+  Person,
+  PlanRow,
+  PlanSection,
+  PlanView,
+  QueryResult,
+  Settings,
+  UndoReport,
+} from "./types";
+
+export interface Backend {
+  // app_state {}
+  appState(): Promise<AppState>;
+  // library_open { path }
+  libraryOpen(path: string): Promise<LibraryInfo>;
+  // library_create { path }  (la carpeta debe estar vacía o no existir)
+  libraryCreate(path: string): Promise<LibraryInfo>;
+  // library_close {}
+  libraryClose(): Promise<void>;
+  // pick_folder { title }  -> ruta o null (diálogo nativo)
+  pickFolder(title: string): Promise<string | null>;
+  // pick_folders { title } -> rutas (selección múltiple)
+  pickFolders(title: string): Promise<string[]>;
+
+  // settings_get {} / settings_set { settings }
+  settingsGet(): Promise<Settings>;
+  settingsSet(settings: Settings): Promise<void>;
+
+  // media_query { query }
+  mediaQuery(query: MediaQuery): Promise<QueryResult>;
+  // media_timeline { query }  (ignora offset/limit)
+  mediaTimeline(query: MediaQuery): Promise<MonthBucket[]>;
+  // media_facets {}
+  mediaFacets(): Promise<Facets>;
+  // item_detail { id }
+  itemDetail(id: number): Promise<ItemDetail>;
+  // items_update { ids, patch }
+  itemsUpdate(ids: number[], patch: ItemPatch): Promise<void>;
+  // items_adjust_date { ids, adjustment }
+  itemsAdjustDate(ids: number[], adjustment: DateAdjustment): Promise<AdjustReport>;
+  // item_reveal { id }  (abre el Explorador con el archivo seleccionado)
+  itemReveal(id: number): Promise<void>;
+  // item_open_external { id }  (abre con la app predeterminada del sistema)
+  itemOpenExternal(id: number): Promise<void>;
+  // tags_list {}
+  tagsList(): Promise<{ id: number; name: string; count: number }[]>;
+  // tag_rename { id, name } / tag_delete { id }
+  tagRename(id: number, name: string): Promise<void>;
+  tagDelete(id: number): Promise<void>;
+
+  // import_analyze { sources, mode }  -> emite `job-progress` con job "analyze"
+  importAnalyze(sources: string[], mode: ImportMode): Promise<PlanView>;
+  // import_cancel {}  (cancela el análisis o la ejecución en curso)
+  importCancel(): Promise<void>;
+  // import_plan_view {}
+  importPlanView(): Promise<PlanView>;
+  // import_plan_rows { section, offset, limit }
+  importPlanRows(section: PlanSection, offset: number, limit: number): Promise<{ total: number; rows: PlanRow[] }>;
+  // import_near_groups {}
+  importNearGroups(): Promise<NearGroupView[]>;
+  // import_set_near_decision { groupId, discard }  (índices a descartar dentro del grupo)
+  importSetNearDecision(groupId: number, discard: number[]): Promise<PlanView>;
+  // import_set_excluded_dirs { dirs }
+  importSetExcludedDirs(dirs: string[]): Promise<PlanView>;
+  // import_execute {}  -> emite `job-progress` con job "execute"
+  importExecute(): Promise<ImportReport>;
+  // import_discard {}  (olvida el plan en memoria)
+  importDiscard(): Promise<void>;
+
+  // batches_list {}
+  batchesList(): Promise<BatchInfo[]>;
+  // batch_undo { id }  -> emite `job-progress` con job "undo"
+  batchUndo(id: number): Promise<UndoReport>;
+  // quarantine_open {}  (abre la carpeta de cuarentena en el Explorador)
+  quarantineOpen(): Promise<void>;
+
+  // people_list {}
+  peopleList(): Promise<Person[]>;
+  // face_clusters { offset, limit }  (grupos de caras sin persona, de mayor a menor)
+  faceClusters(offset: number, limit: number): Promise<{ total: number; clusters: Cluster[] }>;
+  // cluster_assign { clusterId, personId, newName }  (uno de los dos) -> id de la persona
+  clusterAssign(clusterId: number, personId: number | null, newName: string | null): Promise<number>;
+  // cluster_dismiss { clusterId }  (no son caras de interés: se ocultan)
+  clusterDismiss(clusterId: number): Promise<void>;
+  // person_rename { id, name } / person_merge { from, into } / person_delete { id }
+  personRename(id: number, name: string): Promise<void>;
+  personMerge(from: number, into: number): Promise<void>;
+  personDelete(id: number): Promise<void>;
+  // person_faces { id, offset, limit }
+  personFaces(id: number, offset: number, limit: number): Promise<{ total: number; faces: FaceRef[] }>;
+  // person_suggestions { id, limit }
+  personSuggestions(id: number, limit: number): Promise<FaceRef[]>;
+  // faces_assign { faceIds, personId }  (personId null = quitar persona)
+  facesAssign(faceIds: number[], personId: number | null): Promise<void>;
+  // faces_reject { faceIds, personId }  (no es esta persona: deja de sugerirse)
+  facesReject(faceIds: number[], personId: number): Promise<void>;
+  // faces_status {} / faces_set_paused { paused }
+  facesStatus(): Promise<FacesStatus>;
+  facesSetPaused(paused: boolean): Promise<void>;
+
+  // Suscripción al evento `job-progress`. Devuelve la función para desuscribirse.
+  onProgress(cb: (p: import("./types").JobProgress) => void): Promise<() => void>;
+}
+
+/** URL de miniatura por hash de contenido (sirve también para el plan de importación). */
+export const thumbUrl = (hash: string) => `http://acervo.localhost/thumb/${hash}`;
+/** Vista previa grande (JPEG 2048 px) de un ítem de la biblioteca. */
+export const previewUrl = (id: number) => `http://acervo.localhost/preview/${id}`;
+/** Archivo de video original con soporte de Range. */
+export const videoUrl = (id: number) => `http://acervo.localhost/video/${id}`;
+/** Recorte de una cara (JPEG 160 px). */
+export const faceUrl = (id: number) => `http://acervo.localhost/face/${id}`;

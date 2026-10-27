@@ -1,0 +1,6 @@
+# Postura anti supply-chain (ver docs/decisiones/ADR-0002-supply-chain.md).
+# - minimumReleaseAge: no instalar versiones publicadas hace menos de 7 dias.
+# - allowBuilds vacio: todo script de instalacion queda bloqueado y obliga a revisarlo
+#   antes de aprobarlo aqui de forma explicita.
+minimumReleaseAge: 10080
+allowBuilds: {}

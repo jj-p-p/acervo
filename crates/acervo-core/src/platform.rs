@@ -1,0 +1,127 @@
+//! Servicios del sistema que el núcleo usa a través de traits, para poder probarlo con
+//! dobles. `acervo-win` los implementa con APIs de Windows.
+//!
+//! CONTRATO: lo implementa la pista D y lo consumen las pistas B y C.
+
+use std::io;
+use std::path::Path;
+
+use crate::model::{DateTime, Hash32, MediaKind, RgbImage};
+use acervo_meta::Preview;
+
+/// Decodificación de imágenes y conversión de zona horaria.
+pub trait Platform: Send + Sync {
+    /// Convierte un instante UTC (segundos Unix) a hora de pared local con las reglas de zona
+    /// horaria vigentes en esa fecha.
+    fn utc_to_local(&self, unix_secs: i64) -> DateTime;
+
+    /// Genera la miniatura del medio en `out_jpeg` (JPEG, lado mayor `max_px`, orientación
+    /// EXIF aplicada; crea la carpeta si falta; escribe en temporal y renombra) y devuelve la
+    /// imagen reducida para calcular el dHash. Para RAW, si el códec falla usa `previews`.
+    /// Para video devuelve el fotograma que entrega el Shell.
+    fn thumbnail(
+        &self,
+        path: &Path,
+        kind: MediaKind,
+        previews: &[Preview],
+        out_jpeg: &Path,
+        max_px: u32,
+    ) -> io::Result<RgbImage>;
+
+    /// Decodifica la imagen completa (orientada) con el lado mayor limitado a `max_px`.
+    fn decode(&self, path: &Path, kind: MediaKind, previews: &[Preview], max_px: u32) -> io::Result<RgbImage>;
+
+    /// Codifica una imagen RGB como JPEG en `out` (calidad 0-100).
+    fn encode_jpeg(&self, img: &RgbImage, out: &Path, quality: u8) -> io::Result<()>;
+}
+
+/// Operaciones de archivo seguras (ADR-0007). Ninguna reemplaza un destino existente.
+pub trait FsOps: Send + Sync {
+    /// Copia preservando la fecha de modificación. Falla con `AlreadyExists` si `dst` existe.
+    fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()>;
+    /// Renombra o mueve (también entre volúmenes). Falla con `AlreadyExists` si `dst` existe.
+    fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()>;
+    /// Elimina un archivo. Solo se usa sobre copias propias verificadas o parciales propios.
+    fn remove_file(&self, path: &Path) -> io::Result<()>;
+    fn create_dir_all(&self, path: &Path) -> io::Result<()>;
+    /// `true` si ambas rutas existentes (o sus carpetas más cercanas existentes) están en el
+    /// mismo volumen.
+    fn same_volume(&self, a: &Path, b: &Path) -> io::Result<bool>;
+    /// Bytes libres disponibles para el usuario en el volumen de `path`.
+    fn free_space(&self, path: &Path) -> io::Result<u64>;
+    fn exists(&self, path: &Path) -> bool;
+    /// BLAKE3 del archivo completo.
+    fn hash_file(&self, path: &Path) -> io::Result<Hash32>;
+    /// Comparación byte a byte.
+    fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool>;
+}
+
+/// Inferencia de los modelos de caras (ADR-0010). La preparación de tensores y la
+/// interpretación de salidas es matemática pura en `crate::faces`.
+pub trait FaceEngine: Send + Sync {
+    /// Ejecuta YuNet sobre un tensor 1x3x640x640 (BGR, 0-255, NCHW). Devuelve las 12 salidas
+    /// en el orden `cls_8, cls_16, cls_32, obj_8, obj_16, obj_32, bbox_8, bbox_16, bbox_32,
+    /// kps_8, kps_16, kps_32`, cada una aplanada.
+    fn detect(&self, input: &[f32]) -> io::Result<Vec<Vec<f32>>>;
+    /// Ejecuta SFace sobre un tensor 1x3x112x112 (RGB, 0-255, NCHW) y devuelve 128 valores
+    /// sin normalizar.
+    fn embed(&self, input: &[f32]) -> io::Result<Vec<f32>>;
+    /// Descripción del dispositivo en uso ("GPU: NVIDIA GeForce RTX 5060" o "CPU").
+    fn device(&self) -> String;
+}
+
+/// Implementación de `FsOps` portable con `std`, para pruebas y como referencia. NO es
+/// segura frente a carreras (comprueba existencia y luego actúa); en producción se usa la de
+/// `acervo-win`, que delega la garantía en el sistema operativo.
+pub struct StdFs;
+
+impl FsOps for StdFs {
+    fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        let mut input = std::fs::File::open(src)?;
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+        io::copy(&mut input, &mut output)?;
+        output.sync_all()?;
+        if let Ok(m) = std::fs::metadata(src).and_then(|m| m.modified()) {
+            let _ = output.set_modified(m);
+        }
+        Ok(())
+    }
+
+    fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        if dst.exists() {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "el destino ya existe"));
+        }
+        std::fs::rename(src, dst)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        std::fs::remove_file(path)
+    }
+
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(path)
+    }
+
+    fn same_volume(&self, a: &Path, b: &Path) -> io::Result<bool> {
+        fn root(p: &Path) -> Option<std::path::Component<'_>> {
+            p.components().next()
+        }
+        Ok(root(a) == root(b))
+    }
+
+    fn free_space(&self, _path: &Path) -> io::Result<u64> {
+        Ok(u64::MAX)
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn hash_file(&self, path: &Path) -> io::Result<Hash32> {
+        crate::hash::hash_file(path)
+    }
+
+    fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool> {
+        crate::hash::files_equal(a, b)
+    }
+}

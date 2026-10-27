@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/acervo-meta", "crates/acervo-core", "crates/acervo-win"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["JP"]
+
+[profile.dev.package."*"]
+# Las dependencias (SQLite, BLAKE3) se compilan optimizadas incluso en debug: las pruebas
+# hashean archivos de verdad.
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

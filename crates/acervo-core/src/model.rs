@@ -1,0 +1,285 @@
+//! Tipos compartidos entre los módulos del núcleo y con `src-tauri`.
+//!
+//! CONTRATO: todas las pistas dependen de este archivo. Cambiarlo exige coordinar.
+
+use std::path::PathBuf;
+
+pub use acervo_meta::{DateTime, Format, MediaKind, MediaMeta, Timestamp};
+use serde::{Deserialize, Serialize};
+
+/// BLAKE3 de 32 bytes del contenido completo de un archivo.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Hash32(pub [u8; 32]);
+
+impl Hash32 {
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    pub fn from_hex(s: &str) -> Option<Self> {
+        if s.len() != 64 || !s.is_ascii() {
+            return None;
+        }
+        let mut out = [0u8; 32];
+        for (i, chunk) in s.as_bytes().chunks(2).enumerate() {
+            let hex = std::str::from_utf8(chunk).ok()?;
+            out[i] = u8::from_str_radix(hex, 16).ok()?;
+        }
+        Some(Self(out))
+    }
+}
+
+impl std::fmt::Debug for Hash32 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Hash32({})", &self.to_hex()[..12])
+    }
+}
+
+/// Imagen RGB de 8 bits por canal, filas contiguas sin relleno (`data.len() == w*h*3`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RgbImage {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// Archivo compañero de un medio (ADR-0005).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanionKind {
+    /// `C0001M01.XML` de Sony XAVC S.
+    SonyXml,
+    Thm,
+    Aae,
+    Xmp,
+    Srt,
+    /// Video corto de una Live Photo (`.MOV` con la misma raíz que la imagen).
+    LiveVideo,
+}
+
+/// Clasificación de un archivo encontrado en el escaneo, por extensión.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileClass {
+    /// Medio con el tipo que sugiere su extensión (la firma real la confirma `acervo-meta`).
+    Media(MediaKind),
+    /// Posible compañero; la asociación real la decide el plan.
+    Companion(CompanionKind),
+    /// Cualquier otro archivo: se cuenta pero no se importa.
+    Other,
+}
+
+/// Archivo encontrado al escanear las carpetas de origen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceFile {
+    /// Ruta absoluta.
+    pub path: PathBuf,
+    pub size: u64,
+    /// Última modificación en segundos Unix (UTC), si se pudo leer.
+    pub mtime: Option<i64>,
+    /// Extensión en minúsculas, sin punto (`"arw"`); vacía si no tiene.
+    pub ext: String,
+    pub class: FileClass,
+}
+
+/// Resultado del análisis de un archivo de medio o compañero.
+#[derive(Clone, Debug)]
+pub struct Analyzed {
+    pub file: SourceFile,
+    pub hash: Hash32,
+    /// Metadatos si se pudieron leer.
+    pub meta: Option<MediaMeta>,
+    /// Motivo si la lectura de metadatos falló (se muestra en el informe, no impide importar).
+    pub meta_error: Option<String>,
+    /// Fecha del XML de Sony compañero, si existe (`C0001.MP4` → `C0001M01.XML`).
+    pub sidecar_time: Option<Timestamp>,
+    /// dHash de la miniatura (solo imágenes y RAW decodificables).
+    pub dhash: Option<u64>,
+    /// Ancho y alto de la miniatura decodificada (para comparar proporciones), ya orientada.
+    pub thumb_dims: Option<(u32, u32)>,
+    /// Clase de equivalencia de contenido confirmada byte a byte (ver `dedupe`). Dos
+    /// archivos con el mismo `content_id` son idénticos. Lo asigna `dedupe::confirm`.
+    pub content_id: u32,
+}
+
+impl Analyzed {
+    /// Tipo de medio según la firma real si hay metadatos; si no, según la extensión.
+    pub fn media_kind(&self) -> Option<MediaKind> {
+        if let Some(k) = self.meta.as_ref().and_then(|m| m.format.kind()) {
+            return Some(k);
+        }
+        match self.file.class {
+            FileClass::Media(k) => Some(k),
+            _ => None,
+        }
+    }
+}
+
+/// Cómo se resolvió la fecha de un ítem (ADR-0006).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DateSource {
+    Exif,
+    ExifDigitized,
+    Video,
+    SonyXml,
+    FileName,
+    FileNameAndMtime,
+    /// Fijada o ajustada a mano por el usuario.
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedDate {
+    /// Hora de pared local.
+    pub dt: DateTime,
+    pub source: DateSource,
+}
+
+/// Resultado de resolver la fecha: la fecha usable para nombrar (si hay) y, si no la hay,
+/// una sugerencia (fecha de modificación) para mostrar en la interfaz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DateResolution {
+    pub date: Option<ResolvedDate>,
+    pub suggestion: Option<DateTime>,
+}
+
+/// Carpeta de destino de un ítem dentro de la biblioteca.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    /// `AAAA/MM/`
+    Dated,
+    /// `Capturas/AAAA/MM/`
+    Screenshot,
+    /// `Sin fecha/`
+    Undated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportMode {
+    Copy,
+    Move,
+}
+
+/// Motivo por el que un archivo no entra a la biblioteca.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExclusionReason {
+    /// Idéntico byte a byte a otro archivo del lote que sí se importa.
+    Duplicate,
+    /// Idéntico byte a byte a un archivo que ya está en la biblioteca.
+    AlreadyInLibrary,
+    /// JPG/HEIC gemelo de un RAW que se importa (ADR-0005).
+    RawTwin,
+    /// Parecida descartada por el usuario.
+    NearDuplicateDiscarded,
+    /// Está en una carpeta que el usuario excluyó en la revisión.
+    ExcludedFolder,
+}
+
+/// Archivo que ya está en la biblioteca, para detectar duplicados y nombres ocupados.
+#[derive(Clone, Debug)]
+pub struct LibraryFile {
+    pub item_id: i64,
+    /// Ruta relativa a la biblioteca con separador `/`.
+    pub rel_path: String,
+    pub size: u64,
+    pub hash: Hash32,
+}
+
+/// Lo que el plan necesita saber de la biblioteca existente.
+#[derive(Clone, Debug, Default)]
+pub struct LibraryIndex {
+    pub files: Vec<LibraryFile>,
+    /// Raíces ocupadas, en minúsculas: `"2019/03/2019-03-12 18.42.07"`. Incluye las de los
+    /// compañeros y `.xmp`.
+    pub taken_stems: std::collections::HashSet<String>,
+}
+
+/// Una acción del plan para un archivo de origen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanAction {
+    /// Entra a la biblioteca en `dest_rel` (relativa, separador `/`).
+    Import {
+        dest_rel: String,
+        category: Category,
+        date: Option<ResolvedDate>,
+    },
+    /// Compañero que acompaña a la entrada `primary` (índice en `Plan::entries`).
+    Companion { primary: usize, kind: CompanionKind, dest_rel: String },
+    /// No entra. `keeper` es el índice de la entrada que sí entra (duplicado, gemelo RAW,
+    /// parecida) o `None` (ya en la biblioteca, carpeta excluida).
+    Exclude { reason: ExclusionReason, keeper: Option<usize>, library_item: Option<i64> },
+}
+
+/// Una entrada del plan: un archivo de origen y qué se hará con él.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanEntry {
+    /// Índice en el vector de `Analyzed` que recibió el plan.
+    pub source_index: usize,
+    pub source: PathBuf,
+    pub size: u64,
+    pub hash: Hash32,
+    pub action: PlanAction,
+}
+
+/// Grupo de parecidas para revisión (índices en `Analyzed`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NearGroup {
+    pub id: u32,
+    pub members: Vec<usize>,
+}
+
+/// Decisiones del usuario sobre el plan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanDecisions {
+    /// Índices (en `Analyzed`) de parecidas que el usuario descartó.
+    pub discard_near: std::collections::BTreeSet<usize>,
+    /// Carpetas excluidas (rutas absolutas): todo lo que esté debajo no se importa.
+    pub excluded_dirs: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSummary {
+    pub scanned: u64,
+    pub to_import: u64,
+    pub to_import_bytes: u64,
+    pub companions: u64,
+    pub duplicates: u64,
+    pub already_in_library: u64,
+    pub raw_twins: u64,
+    pub near_groups: u64,
+    pub near_discarded: u64,
+    pub undated: u64,
+    pub screenshots: u64,
+    pub excluded_folder: u64,
+    pub other_files: u64,
+    pub images: u64,
+    pub raws: u64,
+    pub videos: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    pub entries: Vec<PlanEntry>,
+    pub near_groups: Vec<NearGroup>,
+    pub summary: PlanSummary,
+}
+
+/// Avance de un trabajo largo, para la interfaz.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    /// Etapa: "scan", "analyze", "dedupe", "near", "plan", "execute", "undo", "faces",
+    /// "thumbs", "adjust", "recover".
+    pub stage: &'static str,
+    pub done: u64,
+    pub total: u64,
+    /// Ruta o texto de lo que se está procesando.
+    pub detail: Option<String>,
+}
+
+/// Bandera de cancelación compartida entre la interfaz y el trabajo.
+pub type Cancel = std::sync::atomic::AtomicBool;

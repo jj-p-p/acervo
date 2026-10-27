@@ -1,0 +1,345 @@
+// Contrato entre la interfaz y el backend Rust (src-tauri). Cada tipo tiene su espejo con
+// `#[serde(rename_all = "camelCase")]` en `src-tauri/src/dto.rs`. Cambiarlo exige
+// coordinar ambos lados.
+
+export type MediaKind = "image" | "raw" | "video";
+export type Category = "dated" | "screenshot" | "undated";
+export type ImportMode = "copy" | "move";
+export type DateSource =
+  | "exif"
+  | "exif_digitized"
+  | "video"
+  | "sony_xml"
+  | "file_name"
+  | "file_name_and_mtime"
+  | "manual";
+export type ExclusionReason =
+  | "duplicate"
+  | "already_in_library"
+  | "raw_twin"
+  | "near_duplicate_discarded"
+  | "excluded_folder";
+export type CompanionKind = "sony_xml" | "thm" | "aae" | "xmp" | "srt" | "live_video";
+
+export interface LibraryInfo {
+  path: string;
+  name: string;
+  itemCount: number;
+}
+
+export interface AppState {
+  library: LibraryInfo | null;
+  recentLibraries: string[];
+  version: string;
+}
+
+export interface Settings {
+  theme: "system" | "light" | "dark";
+  /** "auto" usa la GPU si existe. */
+  faceDevice: "auto" | "cpu";
+  /** Detección de caras en segundo plano activada. */
+  facesEnabled: boolean;
+  importThreads: number;
+}
+
+// ---------------------------------------------------------------- biblioteca
+
+export interface MediaQuery {
+  /** "AAAA-MM-DD", inclusivo. */
+  dateFrom?: string;
+  dateTo?: string;
+  kinds?: MediaKind[];
+  categories?: Category[];
+  /** "Marca Modelo" tal como lo devuelve `facets`. */
+  cameras?: string[];
+  /** Todos deben estar presentes. */
+  tagIds?: number[];
+  personIds?: number[];
+  country?: string;
+  city?: string;
+  minRating?: number;
+  favorite?: boolean;
+  hasGps?: boolean;
+  /** Busca en nombre, ruta original, descripción, etiquetas, personas y lugar. */
+  text?: string;
+  sort?: "date_desc" | "date_asc" | "added_desc";
+  offset: number;
+  limit: number;
+}
+
+export interface ItemSummary {
+  id: number;
+  kind: MediaKind;
+  /** Hash hex del contenido, para `acervo://thumb/<hash>`. */
+  hash: string;
+  /** "AAAA-MM-DD hh:mm:ss" o null si no tiene fecha. */
+  capture: string | null;
+  width: number | null;
+  height: number | null;
+  orientation: number | null;
+  rating: number;
+  favorite: boolean;
+  durationMs: number | null;
+  name: string;
+}
+
+export interface QueryResult {
+  total: number;
+  items: ItemSummary[];
+}
+
+export interface MonthBucket {
+  year: number;
+  month: number;
+  count: number;
+}
+
+export interface Facet {
+  /** Valor para el filtro: id numérico (etiquetas, personas) o texto (cámara, país). */
+  value: string;
+  label: string;
+  count: number;
+}
+
+export interface Facets {
+  cameras: Facet[];
+  tags: Facet[];
+  people: Facet[];
+  countries: Facet[];
+  cities: Facet[];
+  years: Facet[];
+}
+
+export interface FaceBox {
+  id: number;
+  /** Normalizados 0-1 respecto de la imagen orientada. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  personId: number | null;
+  personName: string | null;
+  suggested: boolean;
+}
+
+export interface Companion {
+  relPath: string;
+  kind: CompanionKind;
+}
+
+export interface ItemDetail extends ItemSummary {
+  relPath: string;
+  absPath: string;
+  format: string;
+  size: number;
+  category: Category;
+  dateSource: DateSource | null;
+  make: string | null;
+  model: string | null;
+  lens: string | null;
+  iso: number | null;
+  exposure: string | null;
+  fNumber: number | null;
+  focalMm: number | null;
+  lat: number | null;
+  lon: number | null;
+  city: string | null;
+  country: string | null;
+  description: string;
+  tags: { id: number; name: string }[];
+  faces: FaceBox[];
+  companions: Companion[];
+  originalPath: string;
+  importedAt: string;
+  /** El visor puede reproducirlo con <video>. */
+  playable: boolean;
+}
+
+export interface ItemPatch {
+  rating?: number;
+  favorite?: boolean;
+  description?: string;
+  addTags?: string[];
+  removeTagIds?: number[];
+}
+
+export type DateAdjustment =
+  | { kind: "shift"; seconds: number }
+  | { kind: "set"; date: string /* "AAAA-MM-DD hh:mm:ss" */ };
+
+export interface AdjustReport {
+  batchId: number;
+  renamed: number;
+  problems: Problem[];
+}
+
+export interface Problem {
+  path: string;
+  error: string;
+}
+
+// ---------------------------------------------------------------- importación
+
+export interface PlanSummary {
+  scanned: number;
+  toImport: number;
+  toImportBytes: number;
+  companions: number;
+  duplicates: number;
+  alreadyInLibrary: number;
+  rawTwins: number;
+  nearGroups: number;
+  nearDiscarded: number;
+  undated: number;
+  screenshots: number;
+  excludedFolder: number;
+  otherFiles: number;
+  images: number;
+  raws: number;
+  videos: number;
+}
+
+export interface SourceFolder {
+  path: string;
+  /** Medios encontrados directamente o debajo de esta carpeta. */
+  count: number;
+  excluded: boolean;
+}
+
+export interface PlanView {
+  mode: ImportMode;
+  sources: string[];
+  summary: PlanSummary;
+  folders: SourceFolder[];
+  /** Bytes a escribir y libres en el volumen de la biblioteca. */
+  bytesNeeded: number;
+  bytesFree: number;
+  errors: number;
+}
+
+export type PlanSection =
+  | "import"
+  | "duplicates"
+  | "raw_twins"
+  | "undated"
+  | "screenshots"
+  | "companions"
+  | "excluded"
+  | "errors";
+
+export interface PlanRow {
+  index: number;
+  source: string;
+  size: number;
+  hash: string;
+  kind: MediaKind | null;
+  /** Destino relativo si entra, o null. */
+  dest: string | null;
+  capture: string | null;
+  dateSource: DateSource | null;
+  reason: ExclusionReason | null;
+  /** Ruta del archivo que sí entra (duplicados, gemelos). */
+  keeper: string | null;
+  /** Sugerencia de fecha (modificación) para los sin fecha. */
+  suggestion: string | null;
+  error: string | null;
+}
+
+export interface NearMember {
+  index: number;
+  source: string;
+  hash: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  capture: string | null;
+  camera: string | null;
+  discarded: boolean;
+}
+
+export interface NearGroupView {
+  id: number;
+  members: NearMember[];
+}
+
+export interface ImportReport {
+  batchId: number;
+  imported: number;
+  companions: number;
+  quarantined: number;
+  bytes: number;
+  failed: Problem[];
+  cancelled: boolean;
+}
+
+export interface BatchInfo {
+  id: number;
+  kind: "import" | "adjust";
+  mode: ImportMode | null;
+  startedAt: string;
+  finishedAt: string | null;
+  state: "running" | "done" | "failed" | "cancelled" | "undone";
+  items: number;
+  sources: string[];
+}
+
+export interface UndoReport {
+  restored: number;
+  removed: number;
+  problems: Problem[];
+}
+
+// ---------------------------------------------------------------- personas
+
+export interface Person {
+  id: number;
+  name: string;
+  faceCount: number;
+  coverFaceId: number | null;
+}
+
+export interface FaceRef {
+  id: number;
+  itemId: number;
+  score: number;
+}
+
+export interface Cluster {
+  id: number;
+  size: number;
+  faces: FaceRef[];
+}
+
+export interface FacesStatus {
+  pending: number;
+  done: number;
+  faces: number;
+  running: boolean;
+  paused: boolean;
+  device: string;
+  error: string | null;
+}
+
+// ---------------------------------------------------------------- eventos
+
+export type JobStage =
+  | "scan"
+  | "analyze"
+  | "dedupe"
+  | "near"
+  | "plan"
+  | "execute"
+  | "undo"
+  | "faces"
+  | "thumbs"
+  | "adjust"
+  | "recover";
+
+/** Evento `job-progress`. */
+export interface JobProgress {
+  job: "analyze" | "execute" | "undo" | "faces" | "thumbs" | "adjust";
+  stage: JobStage;
+  done: number;
+  total: number;
+  detail: string | null;
+}

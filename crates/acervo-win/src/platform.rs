@@ -23,12 +23,18 @@ pub struct WinPlatform;
 
 fn read_range(path: &Path, p: &Preview) -> io::Result<Vec<u8>> {
     if p.len == 0 || p.len > MAX_PREVIEW_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "vista previa de tamaño inválido"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "vista previa de tamaño inválido",
+        ));
     }
     let mut f = std::fs::File::open(path)?;
     let file_len = f.metadata()?.len();
     if p.offset.checked_add(p.len).is_none_or(|end| end > file_len) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "vista previa fuera del archivo"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "vista previa fuera del archivo",
+        ));
     }
     f.seek(SeekFrom::Start(p.offset))?;
     let mut buf = vec![0u8; p.len as usize];
@@ -54,7 +60,9 @@ fn decode_still(path: &Path, previews: &[Preview], max_px: u32) -> io::Result<Rg
     let meta_orientation = meta.as_ref().and_then(|m| m.orientation);
     let declared = meta.as_ref().and_then(|m| Some((m.width?, m.height?)));
     let previews: Vec<Preview> = if previews.is_empty() {
-        meta.as_ref().map(|m| m.previews.clone()).unwrap_or_default()
+        meta.as_ref()
+            .map(|m| m.previews.clone())
+            .unwrap_or_default()
     } else {
         previews.to_vec()
     };
@@ -103,9 +111,17 @@ impl Platform for WinPlatform {
         Ok(img)
     }
 
-    fn decode(&self, path: &Path, kind: MediaKind, previews: &[Preview], max_px: u32) -> io::Result<RgbImage> {
+    fn decode(
+        &self,
+        path: &Path,
+        kind: MediaKind,
+        previews: &[Preview],
+        max_px: u32,
+    ) -> io::Result<RgbImage> {
         match kind {
-            MediaKind::Video => shell::thumbnail(path, max_px.clamp(16, 1024)).map(|img| fit_image(img, max_px)),
+            MediaKind::Video => {
+                shell::thumbnail(path, max_px.clamp(16, 1024)).map(|img| fit_image(img, max_px))
+            }
             MediaKind::Image | MediaKind::Raw => decode_still(path, previews, max_px),
         }
     }

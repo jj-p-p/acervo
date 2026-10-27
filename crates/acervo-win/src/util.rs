@@ -5,7 +5,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoIncrementMTAUsage, CoInitializeEx, COINIT_MULTITHREADED};
 
 /// Cadena UTF-16 terminada en cero.
 pub(crate) fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
@@ -43,9 +43,20 @@ thread_local! {
     static COM_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+static MTA_KEEPALIVE: std::sync::Once = std::sync::Once::new();
+
 /// Inicializa COM en modo MTA en el hilo actual una sola vez. Si el hilo ya estaba en otro
 /// modo (STA de la interfaz), se usa tal cual: WIC y Windows ML funcionan en ambos.
+///
+/// Además mantiene vivo el MTA del proceso con `CoIncrementMTAUsage`: `windows-rs` guarda
+/// en estáticos las fábricas de activación de WinRT, y si el último hilo del MTA termina, el
+/// apartamento se destruye y esas fábricas quedan colgando (acceso inválido al crear un
+/// motor de caras desde otro hilo después).
 pub(crate) fn ensure_com() {
+    MTA_KEEPALIVE.call_once(|| {
+        // La cookie no se libera nunca: el MTA vive lo que vive el proceso.
+        let _ = unsafe { CoIncrementMTAUsage() };
+    });
     COM_READY.with(|ready| {
         if !ready.get() {
             let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -67,15 +78,29 @@ mod tests {
 
     #[test]
     fn long_path_forms() {
-        assert_eq!(s(&long_path(Path::new(r"C:\a\b\..\c.jpg")).unwrap()), r"\\?\C:\a\c.jpg");
-        assert_eq!(s(&long_path(Path::new(r"C:/x/y.jpg")).unwrap()), r"\\?\C:\x\y.jpg");
-        assert_eq!(s(&long_path(Path::new(r"\\srv\fotos\a.jpg")).unwrap()), r"\\?\UNC\srv\fotos\a.jpg");
-        assert_eq!(s(&long_path(Path::new(r"\\?\D:\z.jpg")).unwrap()), r"\\?\D:\z.jpg");
+        assert_eq!(
+            s(&long_path(Path::new(r"C:\a\b\..\c.jpg")).unwrap()),
+            r"\\?\C:\a\c.jpg"
+        );
+        assert_eq!(
+            s(&long_path(Path::new(r"C:/x/y.jpg")).unwrap()),
+            r"\\?\C:\x\y.jpg"
+        );
+        assert_eq!(
+            s(&long_path(Path::new(r"\\srv\fotos\a.jpg")).unwrap()),
+            r"\\?\UNC\srv\fotos\a.jpg"
+        );
+        assert_eq!(
+            s(&long_path(Path::new(r"\\?\D:\z.jpg")).unwrap()),
+            r"\\?\D:\z.jpg"
+        );
     }
 
     #[test]
     fn win32_errors_keep_their_kind() {
-        let e = to_io(windows::core::Error::from_hresult(windows::core::HRESULT(0x8007_0050u32 as i32)));
+        let e = to_io(windows::core::Error::from_hresult(windows::core::HRESULT(
+            0x8007_0050u32 as i32,
+        )));
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(e.raw_os_error(), Some(80));
     }

@@ -31,14 +31,24 @@ pub fn apply_orientation(img: RgbImage, orientation: u16) -> RgbImage {
             out[d..d + 3].copy_from_slice(&img.data[s..s + 3]);
         }
     }
-    RgbImage { width: ow as u32, height: oh as u32, data: out }
+    RgbImage {
+        width: ow as u32,
+        height: oh as u32,
+        data: out,
+    }
 }
 
 /// Algunos códecs (RAW de Microsoft, HEIF con `irot`) entregan la imagen ya girada. Si la
 /// orientación implica girar 90° y las proporciones decodificadas ya están invertidas
 /// respecto de las dimensiones sin orientar que declara el archivo, no se vuelve a girar.
-pub fn already_rotated(orientation: u16, declared: Option<(u32, u32)>, decoded: (u32, u32)) -> bool {
-    let Some((dw, dh)) = declared else { return false };
+pub fn already_rotated(
+    orientation: u16,
+    declared: Option<(u32, u32)>,
+    decoded: (u32, u32),
+) -> bool {
+    let Some((dw, dh)) = declared else {
+        return false;
+    };
     if !(5..=8).contains(&orientation) || dw == dh || decoded.0 == decoded.1 {
         return false;
     }
@@ -54,7 +64,11 @@ mod tests {
     ///   4 5 6
     fn sample() -> RgbImage {
         let data = (1..=6u8).flat_map(|v| [v, 0, 0]).collect();
-        RgbImage { width: 3, height: 2, data }
+        RgbImage {
+            width: 3,
+            height: 2,
+            data,
+        }
     }
 
     fn reds(img: &RgbImage) -> Vec<u8> {

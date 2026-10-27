@@ -32,7 +32,12 @@ fn copy_preserves_content_and_modification_time() {
     let data: Vec<u8> = (0..300_000u32).map(|i| (i % 253) as u8).collect();
     write(&src, &data);
     let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_552_416_127);
-    std::fs::File::options().write(true).open(&src).unwrap().set_modified(old).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&src)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
     WinFs.copy_no_replace(&src, &dst).unwrap();
     assert_eq!(std::fs::read(&dst).unwrap(), data);
     assert_eq!(std::fs::metadata(&dst).unwrap().modified().unwrap(), old);
@@ -71,10 +76,16 @@ fn works_with_paths_longer_than_max_path() {
     WinFs.copy_no_replace(&src, &dst).unwrap();
     assert!(WinFs.exists(&dst));
     assert!(WinFs.files_equal(&src, &dst).unwrap());
-    assert_eq!(WinFs.copy_no_replace(&src, &dst).unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert_eq!(
+        WinFs.copy_no_replace(&src, &dst).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
     let moved = deep.join("movida.jpg");
     WinFs.rename_no_replace(&dst, &moved).unwrap();
-    assert_eq!(WinFs.hash_file(&moved).unwrap(), WinFs.hash_file(&src).unwrap());
+    assert_eq!(
+        WinFs.hash_file(&moved).unwrap(),
+        WinFs.hash_file(&src).unwrap()
+    );
     WinFs.remove_file(&moved).unwrap();
     assert!(!WinFs.exists(&moved));
 }
@@ -96,7 +107,10 @@ fn remove_file_refuses_directories_and_deletes_only_one_file() {
     WinFs.remove_file(&a).unwrap();
     assert!(!a.exists());
     assert!(b.exists());
-    assert_eq!(WinFs.remove_file(&a).unwrap_err().kind(), ErrorKind::NotFound);
+    assert_eq!(
+        WinFs.remove_file(&a).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
 }
 
 #[test]
@@ -111,7 +125,10 @@ fn remove_file_refuses_symbolic_links() {
         eprintln!("sin permiso para crear enlaces simbólicos: se omite esta comprobación");
         return;
     }
-    assert_eq!(WinFs.remove_file(&link).unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert_eq!(
+        WinFs.remove_file(&link).unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
     assert!(link.exists() && target.exists());
 }
 
@@ -122,7 +139,9 @@ fn volume_and_free_space() {
     let not_yet = dir.path().join("no/existe/aun.jpg");
     std::fs::create_dir(&a).unwrap();
     assert!(WinFs.same_volume(&a, &not_yet).unwrap());
-    assert!(WinFs.same_volume(dir.path(), &std::env::temp_dir()).unwrap());
+    assert!(WinFs
+        .same_volume(dir.path(), &std::env::temp_dir())
+        .unwrap());
     assert!(WinFs.free_space(&not_yet).unwrap() > 0);
     // Un volumen distinto, si existe en esta máquina (unidad de otra letra).
     let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
@@ -132,10 +151,18 @@ fn volume_and_free_space() {
         if drive.eq_ignore_ascii_case(&system) || !Path::new(&root).exists() {
             continue;
         }
-        if std::path::absolute(dir.path()).unwrap().to_string_lossy().to_uppercase().starts_with(&drive.to_uppercase()) {
+        if std::path::absolute(dir.path())
+            .unwrap()
+            .to_string_lossy()
+            .to_uppercase()
+            .starts_with(&drive.to_uppercase())
+        {
             continue;
         }
-        assert!(!WinFs.same_volume(dir.path(), Path::new(&root)).unwrap(), "{root}");
+        assert!(
+            !WinFs.same_volume(dir.path(), Path::new(&root)).unwrap(),
+            "{root}"
+        );
         break;
     }
 }

@@ -222,6 +222,12 @@ fn adjusting_a_family_moves_all_versions_together_and_undo_restores_them() {
         assert!(!now.contains_key(&old), "quedó {old}");
         assert_eq!(now.get(&new), lib_before.get(&old), "{new} debía ser {old} renombrado");
     }
+    // Nada fuera de la familia de B cambió.
+    for (k, h) in &lib_before {
+        if !k.starts_with("2020/05/") {
+            assert_eq!(now.get(k), Some(h), "{k} no es de la familia de B y cambió");
+        }
+    }
     // El contenido es el mismo: solo cambiaron nombres.
     let mut a: Vec<Hash32> = lib_before.values().copied().collect();
     let mut b: Vec<Hash32> = now.values().copied().filter(|_| true).collect();

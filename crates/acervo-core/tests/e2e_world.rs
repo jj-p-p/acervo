@@ -188,3 +188,22 @@ fn a_burst_jpeg_of_another_shot_is_not_an_export_of_the_neighbouring_raw() {
         assert!(matches!(e.action, PlanAction::Import { .. }), "{p}: {:?}", e.action);
     }
 }
+
+#[test]
+fn forcing_the_only_kept_version_to_be_a_clone_is_ignored() {
+    // Con "solo la mejor", el RAW es lo único que se conserva de B: marcarlo a mano como clon
+    // dejaría la foto sin ninguna versión, así que el plan lo ignora (ADR-0016).
+    let w = World::new();
+    let roots = build_world(&w);
+    let base = analyze_and_plan(&w.lib, &w.thumbs, &roots, decisions("mejor"), &StdFs, &TestPlatform, None);
+    let raw = base.analysis.analyzed.iter().position(|a| rel_of(&w, &a.file.path) == B_RAW).unwrap();
+    let mut d = decisions("mejor");
+    d.force_clone.insert(raw);
+    let plan = replan(&w.lib, &base.analysis, &d, &TestPlatform);
+    let e = plan.entries.iter().find(|e| e.source_index == raw).unwrap();
+    assert!(matches!(&e.action, PlanAction::Import { dest_rel, .. } if dest_rel == "2020/05/2020-05-01 10.00.00.arw"), "{:?}", e.action);
+    let fams = acervo_core::plan::families(&plan, &base.analysis.analyzed, &d);
+    for f in fams {
+        assert!(f.members.iter().any(|m| m.kept), "una familia quedó sin versiones");
+    }
+}

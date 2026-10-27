@@ -395,14 +395,17 @@ pub fn query_items(lib: &Library, q: &MediaQuery) -> Result<QueryResult> {
     Ok(QueryResult { total: total as u64, items })
 }
 
-/// Cantidad por mes de los ítems con fecha que cumplen los filtros, del más reciente al más
-/// antiguo (ignora `offset` y `limit`).
+/// Cantidad por mes de los ítems con fecha que cumplen los filtros, en el mismo sentido que la
+/// consulta (`date_asc` del más antiguo al más reciente; el resto al revés), para que la
+/// cuadrícula y la línea de tiempo coincidan. Ignora `offset` y `limit`.
 pub fn timeline(lib: &Library, q: &MediaQuery) -> Result<Vec<MonthBucket>> {
     let (cond, args) = build_where(q)?;
+    order_by(q.sort.as_deref())?;
+    let dir = if q.sort.as_deref() == Some("date_asc") { "ASC" } else { "DESC" };
     let conn = lib.db().conn();
     let mut stmt = conn.prepare(&format!(
         "SELECT CAST(substr(capture, 1, 4) AS INTEGER) AS y, CAST(substr(capture, 6, 2) AS INTEGER) AS m, COUNT(*)
-         FROM items WHERE {cond} AND items.capture IS NOT NULL GROUP BY y, m ORDER BY y DESC, m DESC"
+         FROM items WHERE {cond} AND items.capture IS NOT NULL GROUP BY y, m ORDER BY y {dir}, m {dir}"
     ))?;
     let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
         Ok(MonthBucket { year: r.get(0)?, month: r.get::<_, i64>(1)? as u8, count: r.get::<_, i64>(2)? as u64 })

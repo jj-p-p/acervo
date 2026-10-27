@@ -79,7 +79,13 @@ fn candidates_are_split_by_class_and_only_what_is_asked() {
     assert_eq!(twin.size, 10);
     let o = release_overview(lib, f.import).unwrap();
     assert_eq!(o.classes.iter().map(|c| c.count).sum::<u64>(), 7);
-    assert_eq!(o.per_volume.len(), 1);
+    // Un solo disco: una entrada por clase, con los mismos bytes que el resumen de la clase.
+    assert_eq!(o.per_volume.len(), o.classes.len());
+    for c in &o.classes {
+        let v: Vec<_> = o.per_volume.iter().filter(|v| v.class == c.class).collect();
+        assert_eq!(v.len(), 1, "{:?}", c.class);
+        assert_eq!(v[0].bytes, c.bytes, "{:?}", c.class);
+    }
     // Solo desde lotes de importación terminados.
     assert!(release_candidates(lib, 999, &ALL_CLASSES).is_err());
 }

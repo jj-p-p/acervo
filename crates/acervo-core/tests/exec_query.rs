@@ -118,6 +118,10 @@ fn tags_rating_favorite_people_and_place_filters() {
         MonthBucket { year: 2020, month: 6, count: 2 },
         MonthBucket { year: 2019, month: 3, count: 1 },
     ]);
+    // La línea de tiempo sigue el sentido de la consulta, como la cuadrícula.
+    let asc = timeline(&env.lib, &MediaQuery { sort: Some("date_asc".into()), ..q() }).unwrap();
+    assert_eq!(asc.iter().map(|b| (b.year, b.month)).collect::<Vec<_>>(), vec![(2019, 3), (2020, 6), (2021, 1)]);
+    assert!(timeline(&env.lib, &MediaQuery { sort: Some("x".into()), ..q() }).is_err());
 }
 
 #[test]

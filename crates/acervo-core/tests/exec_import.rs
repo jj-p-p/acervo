@@ -54,7 +54,6 @@ fn copy_imports_verified_copies_and_never_touches_originals() {
 
     assert_eq!(report.imported, 4);
     assert_eq!(report.companions, 1);
-    assert_eq!(report.quarantined, 0);
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(report.bytes, (14 + 9 + 21 + 6 + 6) as u64);
     assert_eq!(snapshot(&env.src), before, "copiar no cambia nada en el origen");
@@ -129,7 +128,6 @@ fn move_same_volume_renames_masters_leaves_clones_and_undo_restores_everything()
     let fs = TestFs::default();
     let report = run(&env, &b, ImportMode::Move, &fs);
     assert_eq!(report.imported, 4);
-    assert_eq!(report.quarantined, 0);
     assert_eq!(report.bytes, 0, "renombrar no copia bytes");
     assert_eq!(report.sources_removed, 0);
     assert!(fs.removed.lock().unwrap().is_empty(), "en el mismo disco no se elimina nada");

@@ -5,7 +5,7 @@
 #
 # Las mutaciones viven en scripts/mutations/*.sh, una por área, como llamadas a
 # `run_mutation <etiqueta> <archivo> <texto-original> <texto-mutado> <comando-de-prueba>`.
-# Comandos de prueba disponibles: $META, $CORE, $WIN, $TS.
+# Comandos de prueba disponibles: $META, $CORE, $WIN, $APP, $TS.
 #
 # Uso (Git Bash, desde la raíz):  bash scripts/mutation-check.sh
 #   MUTATION_FILTER=<regex>  ejecuta solo las mutaciones cuya etiqueta coincide.
@@ -49,6 +49,7 @@ PY
 META="cargo test -q -p acervo-meta"
 CORE="cargo test -q -p acervo-core"
 WIN="cargo test -q -p acervo-win"
+APP="cargo test -q -p acervo-app"
 TS="node --test \"src/**/*.test.ts\""
 
 for f in scripts/mutations/${MUTATION_FILES:-*.sh}; do

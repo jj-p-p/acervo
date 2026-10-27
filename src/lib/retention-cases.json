@@ -1,0 +1,72 @@
+[
+  {
+    "name": "solo la mejor versión",
+    "policy": { "priority": ["raw", "camera_jpeg", "export", "resized"], "raw": "never", "cameraJpeg": "never", "export": "never", "resized": "never", "maxExtras": 0 },
+    "forcedMaster": null,
+    "master": 0,
+    "kept": [0]
+  },
+  {
+    "name": "RAW + JPG de cámara",
+    "policy": { "priority": ["raw", "camera_jpeg", "export", "resized"], "raw": "always", "cameraJpeg": "always", "export": "never", "resized": "never", "maxExtras": null },
+    "forcedMaster": null,
+    "master": 0,
+    "kept": [0, 1]
+  },
+  {
+    "name": "la mejor + 1 versión si existe",
+    "policy": { "priority": ["raw", "camera_jpeg", "export", "resized"], "raw": "as_extra", "cameraJpeg": "as_extra", "export": "as_extra", "resized": "as_extra", "maxExtras": 1 },
+    "forcedMaster": null,
+    "master": 0,
+    "kept": [0, 1]
+  },
+  {
+    "name": "solo el JPG",
+    "policy": { "priority": ["camera_jpeg", "export", "raw", "resized"], "raw": "never", "cameraJpeg": "never", "export": "never", "resized": "never", "maxExtras": 0 },
+    "forcedMaster": null,
+    "master": 1,
+    "kept": [1]
+  },
+  {
+    "name": "todas las versiones",
+    "policy": { "priority": ["raw", "camera_jpeg", "export", "resized"], "raw": "always", "cameraJpeg": "always", "export": "always", "resized": "always", "maxExtras": null },
+    "forcedMaster": null,
+    "master": 0,
+    "kept": [0, 1, 2, 3]
+  },
+  {
+    "name": "extras como versión extra, máximo 2: la exportación de más píxeles primero",
+    "policy": { "priority": ["raw", "camera_jpeg", "export", "resized"], "raw": "as_extra", "cameraJpeg": "as_extra", "export": "as_extra", "resized": "as_extra", "maxExtras": 2 },
+    "forcedMaster": null,
+    "master": 0,
+    "kept": [0, 1, 2]
+  },
+  {
+    "name": "los siempre cuentan en el cupo de extras",
+    "policy": { "priority": ["raw", "camera_jpeg", "export", "resized"], "raw": "never", "cameraJpeg": "always", "export": "as_extra", "resized": "never", "maxExtras": 1 },
+    "forcedMaster": null,
+    "master": 0,
+    "kept": [0, 1]
+  },
+  {
+    "name": "un siempre se conserva aunque el cupo sea 0",
+    "policy": { "priority": ["raw", "camera_jpeg", "export", "resized"], "raw": "never", "cameraJpeg": "always", "export": "as_extra", "resized": "never", "maxExtras": 0 },
+    "forcedMaster": null,
+    "master": 0,
+    "kept": [0, 1]
+  },
+  {
+    "name": "la prioridad decide qué extra entra primero",
+    "policy": { "priority": ["raw", "export", "camera_jpeg", "resized"], "raw": "as_extra", "cameraJpeg": "as_extra", "export": "as_extra", "resized": "as_extra", "maxExtras": 1 },
+    "forcedMaster": null,
+    "master": 0,
+    "kept": [0, 2]
+  },
+  {
+    "name": "maestro elegido a mano",
+    "policy": { "priority": ["raw", "camera_jpeg", "export", "resized"], "raw": "always", "cameraJpeg": "always", "export": "never", "resized": "never", "maxExtras": null },
+    "forcedMaster": 3,
+    "master": 3,
+    "kept": [0, 1, 3]
+  }
+]

@@ -244,10 +244,22 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
             <div className="stat-grid">
               <Stat value={formatCount(s.report.imported)} label="Importados" accent />
               <Stat value={formatCount(s.report.companions)} label="Compañeros" />
-              {s.report.quarantined > 0 && <Stat value={formatCount(s.report.quarantined)} label="A cuarentena" />}
+              {s.report.sourcesRemoved > 0 && <Stat value={formatCount(s.report.sourcesRemoved)} label="Movidos desde otro disco" />}
               <Stat value={formatBytes(s.report.bytes)} label="Escritos" />
               <Stat value={formatCount(s.report.failed.length)} label="Con problemas" />
             </div>
+            {s.report.sourcesKept.length > 0 && (
+              <Notice kind="warn">
+                <strong>
+                  {plural(s.report.sourcesKept.length, "archivo se copió pero su original quedó en su lugar", "archivos se copiaron pero sus originales quedaron en su lugar")}.
+                </strong>
+                {s.report.sourcesKept.slice(0, 20).map((p) => (
+                  <span key={p.path} className="selectable">
+                    <span className="mono">{p.path}</span>: {p.error}
+                  </span>
+                ))}
+              </Notice>
+            )}
             {s.report.failed.length > 0 && (
               <div className="card">
                 <div className="section-title">Archivos con problemas</div>

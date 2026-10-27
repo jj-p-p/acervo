@@ -52,7 +52,7 @@ test("flujo completo: analizar, revisar, ejecutar, informe", () => {
   s = importReducer(s, { type: "confirmMove", value: true });
   s = importReducer(s, { type: "execute" });
   assert.equal(s.step, "executing");
-  const report = { batchId: 1, imported: 5, companions: 1, quarantined: 0, bytes: 100, failed: [], cancelled: false };
+  const report = { batchId: 1, imported: 5, companions: 1, bytes: 100, failed: [], cancelled: false, sourcesRemoved: 0, sourcesKept: [] };
   s = importReducer(s, { type: "executed", report });
   assert.equal(s.step, "report");
   assert.equal(s.report?.batchId, 1);

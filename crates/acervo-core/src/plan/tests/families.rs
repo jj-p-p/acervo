@@ -384,3 +384,36 @@ fn only_the_family_master_entry_is_flagged_master() {
     assert!(!entry(&p, "D:/respaldo/DSC01234.ARW").family.unwrap().master);
     assert_eq!(entry(&p, "D:/respaldo/DSC01234.ARW").family.unwrap().kind, Raw);
 }
+
+/// Paridad con la interfaz: los mismos casos que `src/lib/retention.test.ts` evalúa con la
+/// réplica en TypeScript de la regla de ADR-0016. Si una de las dos implementaciones cambia y
+/// la otra no, falla alguna de las dos pruebas.
+#[test]
+fn retention_matches_the_interface_cases() {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Case {
+        name: String,
+        policy: RetentionPolicy,
+        forced_master: Option<usize>,
+        master: usize,
+        kept: Vec<usize>,
+    }
+    let cases: Vec<Case> = serde_json::from_str(include_str!("../../../../../src/lib/retention-cases.json")).unwrap();
+    assert!(cases.len() >= 10);
+    // Mismo orden que EXAMPLE_FAMILY: 0 RAW, 1 JPG, 2 export del RAW, 3 export del JPG.
+    let srcs = [RAW, JPG, LR, PS];
+    for c in cases {
+        let p = run_with(&family(), |d| {
+            d.policy = c.policy.clone();
+            if let Some(m) = c.forced_master {
+                d.forced_masters.insert(m);
+            }
+        });
+        let kept: Vec<usize> =
+            (0..4).filter(|&i| matches!(entry(&p, srcs[i]).action, PlanAction::Import { .. })).collect();
+        assert_eq!(kept, c.kept, "{}", c.name);
+        let master = (0..4).find(|&i| entry(&p, srcs[i]).family.is_some_and(|f| f.master));
+        assert_eq!(master, Some(c.master), "{}", c.name);
+    }
+}

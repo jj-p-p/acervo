@@ -1,0 +1,196 @@
+//! Respuestas del protocolo `acervo://` (rutas y validación en `protocol.rs`).
+
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use acervo_core::db::{blob_hash, kind_from_str};
+use acervo_core::faces;
+use acervo_core::model::{Hash32, MediaKind};
+use acervo_core::pipeline::{thumb_path, THUMB_PX};
+use acervo_core::platform::Platform;
+use rusqlite::OptionalExtension;
+use tauri::http::{header, Request, Response, StatusCode};
+
+use crate::protocol::{face_crop, parse_range, parse_route, prune_cache_dir, video_mime, Route};
+use crate::state::AppState;
+
+/// Tope de la caché de vistas previas.
+pub const PREVIEW_CACHE_CAP: u64 = 2 << 30;
+pub const PREVIEW_PX: u32 = 2048;
+pub const FACE_PX: u32 = 160;
+
+fn status(code: StatusCode, msg: &str) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(code)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body(msg.as_bytes().to_vec())
+        .unwrap_or_default()
+}
+
+fn jpeg(path: &Path) -> Response<Vec<u8>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Response::builder()
+            .header(header::CONTENT_TYPE, "image/jpeg")
+            .header(header::CACHE_CONTROL, "private, max-age=31536000, immutable")
+            .body(bytes)
+            .unwrap_or_default(),
+        Err(_) => status(StatusCode::NOT_FOUND, "no encontrado"),
+    }
+}
+
+/// Ítem por id: (ruta relativa, tipo, hash).
+fn item(state: &AppState, id: i64) -> Option<(PathBuf, MediaKind, Hash32)> {
+    let lib = state.library()?;
+    let row: Option<(String, String, Vec<u8>)> = lib
+        .db()
+        .conn()
+        .query_row("SELECT rel_path, kind, hash FROM items WHERE id = ?1 AND pending = 0", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()
+        .ok()?;
+    let (rel, kind, hash) = row?;
+    Some((lib.abs(&rel), kind_from_str(&kind)?, blob_hash(hash)))
+}
+
+/// Archivo con ese contenido: un ítem de la biblioteca o un archivo de la importación en
+/// revisión.
+fn file_with_hash(state: &AppState, hash: &Hash32) -> Option<(PathBuf, MediaKind)> {
+    if let Some(lib) = state.library() {
+        let row: Option<(String, String)> = lib
+            .db()
+            .conn()
+            .query_row("SELECT rel_path, kind FROM items WHERE hash = ?1 LIMIT 1", [hash.0.to_vec()], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+            .ok()?;
+        if let Some((rel, kind)) = row {
+            return Some((lib.abs(&rel), kind_from_str(&kind)?));
+        }
+    }
+    let g = state.session();
+    let s = g.as_ref()?;
+    let a = s.analysis.analyzed.iter().find(|a| a.hash == *hash)?;
+    Some((a.file.path.clone(), a.media_kind()?))
+}
+
+fn previews_of(path: &Path, kind: MediaKind) -> Vec<acervo_meta::Preview> {
+    if kind == MediaKind::Raw {
+        acervo_meta::read_meta(path).map(|m| m.previews).unwrap_or_default()
+    } else {
+        Vec::new()
+    }
+}
+
+fn thumb(state: &AppState, hex: &str) -> Response<Vec<u8>> {
+    let Some(hash) = Hash32::from_hex(hex) else { return status(StatusCode::BAD_REQUEST, "hash inválido") };
+    let out = thumb_path(&state.thumbs_dir(), &hash);
+    if !out.is_file() {
+        let Some((path, kind)) = file_with_hash(state, &hash) else {
+            return status(StatusCode::NOT_FOUND, "no encontrado");
+        };
+        if let Err(e) = state.platform.thumbnail(&path, kind, &previews_of(&path, kind), &out, THUMB_PX) {
+            return status(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string());
+        }
+    }
+    jpeg(&out)
+}
+
+fn preview(state: &AppState, id: i64) -> Response<Vec<u8>> {
+    let Some((path, kind, hash)) = item(state, id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+    let dir = state.previews_dir();
+    let out = dir.join(format!("{}.jpg", hash.to_hex()));
+    if !out.is_file() {
+        let made = match kind {
+            MediaKind::Video => state.platform.thumbnail(&path, kind, &[], &out, 1280).map(|_| ()),
+            _ => std::fs::create_dir_all(&dir).and_then(|_| {
+                let img = state.platform.decode(&path, kind, &previews_of(&path, kind), PREVIEW_PX)?;
+                state.platform.encode_jpeg(&img, &out, 88)
+            }),
+        };
+        if let Err(e) = made {
+            return status(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string());
+        }
+        prune_cache_dir(&dir, PREVIEW_CACHE_CAP);
+    }
+    jpeg(&out)
+}
+
+fn face(state: &AppState, id: i64) -> Response<Vec<u8>> {
+    let Some(lib) = state.library() else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+    let out = state.faces_dir().join(format!("{id}.jpg"));
+    if !out.is_file() {
+        let Ok(Some(info)) = lib.db().face_info(id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+        let path = lib.abs(&info.rel_path);
+        let made = (|| -> std::io::Result<()> {
+            let img = state.platform.decode(&path, info.kind, &previews_of(&path, info.kind), crate::worker::FACES_DECODE_PX)?;
+            let (x, y, w, h) = face_crop(img.width, img.height, info.x, info.y, info.w, info.h, 0.25)
+                .ok_or_else(|| std::io::Error::other("cara fuera de la imagen"))?;
+            let mut crop = Vec::with_capacity((w * h * 3) as usize);
+            for row in y..y + h {
+                let start = ((row * img.width + x) * 3) as usize;
+                crop.extend_from_slice(&img.data[start..start + (w * 3) as usize]);
+            }
+            let crop = acervo_core::model::RgbImage { width: w, height: h, data: crop };
+            let small = faces::resize(&crop, FACE_PX, FACE_PX);
+            std::fs::create_dir_all(state.faces_dir())?;
+            state.platform.encode_jpeg(&small, &out, 85)
+        })();
+        if let Err(e) = made {
+            return status(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string());
+        }
+    }
+    jpeg(&out)
+}
+
+fn video(state: &AppState, id: i64, range: Option<&str>) -> Response<Vec<u8>> {
+    let Some((path, kind, _)) = item(state, id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+    if kind != MediaKind::Video {
+        return status(StatusCode::NOT_FOUND, "no es un video");
+    }
+    let Ok(mut f) = std::fs::File::open(&path) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    // Sin encabezado Range se responde igual con el primer bloque (206): un video puede pesar
+    // gigas y no se carga entero en memoria.
+    let r = match parse_range(Some(range.unwrap_or("bytes=0-")), len) {
+        Ok(Some(r)) => r,
+        _ => {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .body(Vec::new())
+                .unwrap_or_default()
+        }
+    };
+    let n = (r.end - r.start + 1) as usize;
+    let mut buf = vec![0u8; n];
+    if f.seek(SeekFrom::Start(r.start)).and_then(|_| f.read_exact(&mut buf)).is_err() {
+        return status(StatusCode::INTERNAL_SERVER_ERROR, "no se pudo leer el video");
+    }
+    Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_TYPE, video_mime(&path))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_RANGE, format!("bytes {}-{}/{len}", r.start, r.end))
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(buf)
+        .unwrap_or_default()
+}
+
+/// Atiende una petición del protocolo.
+pub fn handle(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    if req.method() != tauri::http::Method::GET {
+        return status(StatusCode::METHOD_NOT_ALLOWED, "solo GET");
+    }
+    match parse_route(req.uri().path()) {
+        Some(Route::Thumb(h)) => thumb(state, &h),
+        Some(Route::Preview(id)) => preview(state, id),
+        Some(Route::Face(id)) => face(state, id),
+        Some(Route::Video(id)) => {
+            let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
+            video(state, id, range)
+        }
+        None => status(StatusCode::NOT_FOUND, "ruta desconocida"),
+    }
+}

@@ -264,12 +264,13 @@ mod tests {
 
     #[test]
     fn adaptation_field_is_skipped() {
-        // Paquetes con campo de adaptación (afc = 3) de 7 bytes de relleno antes del payload.
+        // Paquetes con campo de adaptación (afc = 3) de 170 bytes: quedan 13 de payload, así
+        // que el bloque MDPM cruza varios paquetes y el relleno lo cortaría si no se salta.
         let sei = mdpm_sei(0x06, 2014, 5, 6, 7, 8, 9);
         let mut f = Vec::new();
-        for (i, chunk) in sei.chunks(176).chain(std::iter::repeat_n(&[0xaau8; 176][..], 3)).enumerate() {
-            let mut p = vec![0x47, 0x40, 0x11, 0x30 | (i as u8 & 0x0f), 7];
-            p.extend_from_slice(&[0xff; 7]);
+        for (i, chunk) in sei.chunks(13).chain(std::iter::repeat_n(&[0xaau8; 13][..], 3)).enumerate() {
+            let mut p = vec![0x47, 0x40, 0x11, 0x30 | (i as u8 & 0x0f), 170];
+            p.extend_from_slice(&[0xff; 170]);
             p.extend_from_slice(chunk);
             p.resize(188, 0xaa);
             f.extend(p);

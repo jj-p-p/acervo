@@ -6,6 +6,7 @@ import { useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { Loading } from "../components/ui.tsx";
 import { applyTheme } from "../lib/theme.ts";
+import { PolicyEditor } from "../components/PolicyEditor.tsx";
 import { formatCount } from "../lib/format.ts";
 
 export function SettingsView({ version }: { version: string }) {
@@ -51,6 +52,17 @@ export function SettingsView({ version }: { version: string }) {
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="setting" style={{ alignItems: "flex-start", flexDirection: "column" }}>
+          <div className="text">
+            <strong>Qué versiones conservar</strong>
+            <span className="muted">
+              Cuando una foto existe en varias versiones (RAW, JPG, exportaciones, reescaladas), qué se guarda en la
+              biblioteca por defecto. En cada importación puedes cambiarlo, y foto por foto también.
+            </span>
+          </div>
+          <PolicyEditor value={s.retention} onChange={(retention) => void save({ ...s, retention })} />
         </div>
 
         <div className="setting">

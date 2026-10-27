@@ -25,7 +25,9 @@ import type {
   PlanSection,
   PlanView,
   CloneFamily,
+  ExclusionReason,
   FamilyMember,
+  RetentionPolicy,
   ReleaseCandidate,
   ReleaseClass,
   ReleaseOverview,
@@ -33,6 +35,7 @@ import type {
 } from "./types.ts";
 import { formatCivil, fromSeconds, parseCivil, shiftText, toSeconds } from "../lib/datetime.ts";
 import { fold } from "../lib/view.ts";
+import { DEFAULT_POLICY, evaluate, isValidPolicy, type VersionCandidate } from "../lib/retention.ts";
 
 // ------------------------------------------------------------------ utilidades
 
@@ -200,7 +203,31 @@ function buildDb(): Db {
       originalPath: original,
       importedAt: "2026-10-20 10:00:00",
       playable: false,
+      familyId: null,
+      versionCount: 1,
+      versionKind: kind === "raw" ? "raw" : kind === "image" && cam ? "camera_jpeg" : null,
+      versions: [],
     });
+    // Algunas tomas de la Sony conservan también su JPG como versión (ADR-0016).
+    if (kind === "raw" && rng() < 0.3) {
+      const jpg = db.items[db.items.length - 1];
+      jpg.familyId = id;
+      jpg.versionCount = 2;
+      db.items.push({
+        ...jpg,
+        id: db.nextItem++,
+        kind: "image",
+        hash: hexOf(rng),
+        name: jpg.name.replace(/\.arw$/, " (jpg).jpg"),
+        relPath: jpg.relPath.replace(/\.arw$/, " (jpg).jpg"),
+        absPath: jpg.absPath.replace(/\.arw$/, " (jpg).jpg"),
+        format: "JPG",
+        size: Math.floor(jpg.size / 3),
+        originalPath: jpg.originalPath.replace(/\.ARW$/, ".JPG"),
+        versionKind: "camera_jpeg",
+        tags: [...jpg.tags],
+      });
+    }
     if (kind !== "video" && !screenshot && rng() < 0.3) {
       const n = 1 + Math.floor(rng() * 3);
       for (let k = 0; k < n; k++) {
@@ -267,12 +294,15 @@ function matches(db: Db, it: ItemDetail, q: MediaQuery): boolean {
 }
 
 export function queryItems(db: Db, q: MediaQuery): ItemDetail[] {
-  return db.items.filter((it) => matches(db, it, q)).sort(compareItems(q.sort));
+  return db.items
+    .filter((it) => matches(db, it, q))
+    .filter((it) => !q.groupVersions || it.familyId === null || it.familyId === it.id)
+    .sort(compareItems(q.sort));
 }
 
 function summaryOf(it: ItemDetail): ItemSummary {
-  const { id, kind, hash, capture, width, height, orientation, rating, favorite, durationMs, name } = it;
-  return { id, kind, hash, capture, width, height, orientation, rating, favorite, durationMs, name };
+  const { id, kind, hash, capture, width, height, orientation, rating, favorite, durationMs, name, familyId, versionCount, versionKind } = it;
+  return { id, kind, hash, capture, width, height, orientation, rating, favorite, durationMs, name, familyId, versionCount, versionKind };
 }
 
 function facesOf(db: Db, itemId: number): FaceBox[] {
@@ -300,50 +330,98 @@ function countFacet(values: (string | null)[]): Facet[] {
 
 // ------------------------------------------------------------------ importación simulada
 
+interface MockMember {
+  base: Omit<FamilyMember, "master" | "kept" | "manual" | "reason">;
+  duplicate: boolean;
+}
+
+interface MockFamily {
+  id: number;
+  members: MockMember[];
+  forcedMaster: number | null;
+  manual: Map<number, boolean>;
+}
+
 interface MockPlan {
   view: PlanView;
   base: number;
   folderCounts: Map<string, number>;
   excluded: Set<string>;
   near: NearGroupView[];
-  families: CloneFamily[];
+  families: MockFamily[];
 }
 
-/** Familias verosímiles de las cuatro clases de clon (ADR-0015). */
-function makeFamilies(src: string, rng: () => number): CloneFamily[] {
-  const out: CloneFamily[] = [];
-  let index = 5000;
-  const member = (over: Partial<FamilyMember>): FamilyMember => ({
-    index: index++, source: "", hash: hexOf(rng), size: 0, width: null, height: null, capture: null,
-    camera: null, software: null, reason: null, kept: false, ...over,
+/** Clase de clon de un miembro que no se conserva. */
+function cloneReason(m: MockMember): ExclusionReason {
+  if (m.duplicate) return "duplicate";
+  if (m.base.kind === "export") return "export";
+  if (m.base.kind === "resized") return "resized";
+  return "raw_twin";
+}
+
+/** Vista de una familia aplicando la política y las decisiones manuales (mismo algoritmo que la UI). */
+export function familyView(f: MockFamily, policy: RetentionPolicy): CloneFamily {
+  const cands: VersionCandidate[] = f.members.map((m) => ({
+    index: m.base.index,
+    kind: m.base.kind,
+    pixels: (m.base.width ?? 0) * (m.base.height ?? 0),
+    size: m.base.size,
+    path: m.base.source,
+    duplicate: m.duplicate,
+  }));
+  const e = evaluate(policy, cands, f.forcedMaster)!;
+  const members: FamilyMember[] = f.members.map((m) => {
+    const isMaster = m.base.index === e.master;
+    const manual = f.manual.has(m.base.index) && !isMaster && !m.duplicate;
+    const kept = isMaster || (manual ? f.manual.get(m.base.index)! : e.kept.includes(m.base.index));
+    return { ...m.base, master: isMaster, kept, manual, reason: kept ? null : cloneReason(m) };
   });
+  members.sort((a, b) => Number(b.master) - Number(a.master) || Number(b.kept) - Number(a.kept));
+  return { id: f.id, members };
+}
+
+/** Familias verosímiles: copias idénticas, RAW + JPG, exportaciones y reescaladas (ADR-0015/0016). */
+function makeFamilies(src: string, rng: () => number): MockFamily[] {
+  const out: MockFamily[] = [];
+  let index = 5000;
+  const member = (over: Partial<MockMember["base"]>, duplicate = false): MockMember => ({
+    duplicate,
+    base: {
+      index: index++, source: "", hash: hexOf(rng), size: 0, width: null, height: null, capture: null,
+      camera: null, software: null, kind: "camera_jpeg", ...over,
+    },
+  });
+  const sony = { camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20" };
   for (let i = 0; i < 48; i++) {
     const kind = i % 4;
     const day = String(1 + (i % 28)).padStart(2, "0");
     const capture = `2018-07-${day} 1${i % 10}:2${i % 10}:3${i % 10}`;
     const n = String(2000 + i);
+    const members: MockMember[] = [];
     if (kind === 0) {
-      const master = member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.JPG`, size: 7_800_000, width: 6000, height: 4000, capture, camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20" });
-      const copies = 1 + (i % 3);
-      const clones = Array.from({ length: copies }, (_, k) =>
-        member({ ...master, index: index++, hash: master.hash, source: `${src}\\Respaldo ${2019 + k}\\fotos viejas\\${k ? `copia de DSC0${n}` : `DSC0${n}`}.JPG`, reason: "duplicate" }),
-      );
-      out.push({ id: i + 1, master, clones });
-    } else if (kind === 1) {
-      const master = member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.ARW`, size: 24_100_000, width: 6000, height: 4000, capture, camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20" });
-      out.push({ id: i + 1, master, clones: [member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.JPG`, size: 7_600_000, width: 6000, height: 4000, capture, camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20", reason: "raw_twin" })] });
-    } else if (kind === 2) {
-      const master = member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.ARW`, size: 24_300_000, width: 6000, height: 4000, capture, camera: "Sony ILCE-6000", software: "ILCE-6000 v3.20" });
-      out.push({ id: i + 1, master, clones: [member({ source: `${src}\\Exportadas\\Viaje sur\\DSC0${n}-editada.jpg`, size: 3_100_000, width: 2048, height: 1365, capture, camera: "Sony ILCE-6000", software: "Adobe Lightroom Classic 13.1", reason: "export" })] });
+      const jpg = member({ source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.JPG`, size: 7_800_000, width: 6000, height: 4000, capture, ...sony });
+      members.push(jpg);
+      for (let k = 0; k < 1 + (i % 3); k++) {
+        members.push(member({ ...jpg.base, index: index++, source: `${src}\\Respaldo ${2019 + k}\\fotos viejas\\${k ? `copia de DSC0${n}` : `DSC0${n}`}.JPG` }, true));
+      }
+    } else if (kind === 1 || kind === 2) {
+      // El ejemplo del usuario: RAW, su JPG, un export del RAW y (a veces) uno del JPG.
+      members.push(member({ kind: "raw", source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.ARW`, size: 24_100_000, width: 6000, height: 4000, capture, ...sony }));
+      members.push(member({ kind: "camera_jpeg", source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.JPG`, size: 7_600_000, width: 6000, height: 4000, capture, ...sony }));
+      if (kind === 2) {
+        members.push(member({ kind: "export", source: `${src}\\Exportadas\\Viaje sur\\DSC0${n}-raw.jpg`, size: 3_100_000, width: 3600, height: 2400, capture, camera: sony.camera, software: "Adobe Lightroom Classic 13.1" }));
+        members.push(member({ kind: "export", source: `${src}\\Exportadas\\Instagram\\DSC0${n}-jpg.jpg`, size: 1_200_000, width: 2048, height: 1365, capture, camera: sony.camera, software: "Snapseed 2.21" }));
+      }
     } else {
-      const master = member({ source: `${src}\\DCIM\\Camera\\IMG_2018070${i % 9}_1${i % 10}2${i % 10}3${i % 10}.jpg`, size: 4_900_000, width: 4032, height: 3024, capture, camera: "Apple iPhone 12", software: "14.4" });
-      out.push({ id: i + 1, master, clones: [member({ source: `${src}\\WhatsApp\\Media\\WhatsApp Images\\IMG-20180703-WA00${String(i).padStart(2, "0")}.jpg`, size: 210_000, width: 1600, height: 1200, reason: "resized" })] });
+      members.push(member({ source: `${src}\\DCIM\\Camera\\IMG_2018070${i % 9}_1${i % 10}2${i % 10}3${i % 10}.jpg`, size: 4_900_000, width: 4032, height: 3024, capture, camera: "Apple iPhone 12", software: "14.4" }));
+      members.push(member({ kind: "resized", source: `${src}\\WhatsApp\\Media\\WhatsApp Images\\IMG-20180703-WA00${String(i).padStart(2, "0")}.jpg`, size: 210_000, width: 1600, height: 1200 }));
     }
+    out.push({ id: i + 1, members, forcedMaster: null, manual: new Map() });
   }
   return out;
 }
 
-function makePlan(sources: string[], mode: ImportMode): MockPlan {
+function makePlan(sources: string[], mode: ImportMode, retention: RetentionPolicy): MockPlan {
   const rng = mulberry32(sources.join("|").length * 7919 + 13);
   const folderCounts = new Map<string, number>();
   for (const s of sources) {
@@ -368,6 +446,7 @@ function makePlan(sources: string[], mode: ImportMode): MockPlan {
   const plan: MockPlan = {
     view: {
       mode,
+      retention,
       sources,
       summary: {
         scanned: 0, toImport: 0, toImportBytes: 0, companions: 0, duplicates: 0, alreadyInLibrary: 0,
@@ -397,15 +476,16 @@ function recompute(p: MockPlan): void {
     else included += count;
   }
   const discarded = p.near.reduce((n, g) => n + g.members.filter((m) => m.discarded).length, 0);
-  // Los clones que el usuario desmarcó se importan como fotos propias.
-  const keptBy = (reason: string) => p.families.reduce((n, f) => n + f.clones.filter((c) => c.kept && c.reason === reason).length, 0);
-  const totalBy = (reason: string) => p.families.reduce((n, f) => n + f.clones.filter((c) => c.reason === reason).length, 0);
+  // Las familias de muestra se escalan al tamaño del análisis simulado.
+  const views = p.families.map((f) => familyView(f, p.view.retention));
+  const clonesBy = (reason: string) => views.reduce((n, f) => n + f.members.filter((m) => !m.kept && m.reason === reason).length, 0);
+  const keptVersions = views.reduce((n, f) => n + f.members.filter((m) => m.kept).length, 0);
   const scale = Math.max(1, Math.floor(included / 400));
-  const duplicates = Math.floor(included * 0.31) - keptBy("duplicate");
-  const rawTwins = totalBy("raw_twin") * scale - keptBy("raw_twin");
-  const exports = totalBy("export") * scale - keptBy("export");
-  const resized = totalBy("resized") * scale - keptBy("resized");
-  const toImport = Math.max(0, included - duplicates - rawTwins - exports - resized - discarded);
+  const duplicates = Math.floor(included * 0.25) + clonesBy("duplicate") * scale;
+  const rawTwins = clonesBy("raw_twin") * scale;
+  const exports = clonesBy("export") * scale;
+  const resized = clonesBy("resized") * scale;
+  const toImport = Math.max(0, included - Math.floor(included * 0.25) - discarded) + keptVersions * scale;
   const s = p.view.summary;
   Object.assign(s, {
     scanned: included + excluded + 57,
@@ -495,7 +575,7 @@ function planRow(v: PlanView, section: PlanSection, i: number): PlanRow {
 export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
   const db = buildDb();
   let library: AppState["library"] = null;
-  let settings: Settings = { theme: "system", faceDevice: "auto", facesEnabled: true, importThreads: 4 };
+  let settings: Settings = { retention: DEFAULT_POLICY, theme: "system", faceDevice: "auto", facesEnabled: true, importThreads: 4 };
   let plan: MockPlan | null = null;
   let cancel = false;
   let facesPaused = false;
@@ -638,7 +718,13 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     itemDetail: async (id) => {
       await sleep(40);
       const it = get(id);
-      return { ...it, faces: facesOf(db, id), tags: [...it.tags] };
+      const versions =
+        it.familyId === null
+          ? [{ id: it.id, kind: it.versionKind, name: it.name, master: true }]
+          : db.items
+              .filter((x) => x.familyId === it.familyId)
+              .map((x) => ({ id: x.id, kind: x.versionKind, name: x.name, master: x.id === x.familyId }));
+      return { ...it, faces: facesOf(db, id), tags: [...it.tags], versions };
     },
     itemsUpdate: async (ids, patch) => {
       await sleep(60);
@@ -714,7 +800,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
           await sleep(70);
         }
       }
-      plan = makePlan(sources, mode);
+      plan = makePlan(sources, mode, settings.retention);
       return plan.view;
     },
     importCancel: async () => {
@@ -748,14 +834,31 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     importCloneFamilies: async (offset, limit) => {
       await sleep(60);
       if (!plan) throw new Error("No hay un plan en curso.");
-      const all = plan.families;
-      return { total: all.length, families: all.slice(offset, offset + limit).map((f) => structuredClone(f)) };
+      const p = plan;
+      const all = p.families.map((f) => familyView(f, p.view.retention)).filter((f) => f.members.length > 1);
+      return { total: all.length, families: all.slice(offset, offset + limit) };
     },
-    importSetCloneKept: async (index, kept) => {
+    importSetRetention: async (policy) => {
       if (!plan) throw new Error("No hay un plan en curso.");
-      const clone = plan.families.flatMap((f) => f.clones).find((c) => c.index === index);
-      if (!clone) throw new Error("Ese archivo no es un clon de ninguna familia.");
-      clone.kept = kept;
+      if (!isValidPolicy(policy)) throw new Error("La política no es válida.");
+      plan.view.retention = policy;
+      recompute(plan);
+      return plan.view;
+    },
+    importSetMemberKept: async (index, kept) => {
+      if (!plan) throw new Error("No hay un plan en curso.");
+      const f = plan.families.find((x) => x.members.some((m) => m.base.index === index));
+      if (!f) throw new Error("Ese archivo no pertenece a ninguna familia.");
+      const view = familyView(f, plan.view.retention);
+      const member = view.members.find((m) => m.index === index)!;
+      if (member.master && kept === false) throw new Error("El maestro siempre se conserva. Elige otro maestro primero.");
+      if (member.reason === "duplicate" && kept) throw new Error("Una copia idéntica nunca se guarda dos veces.");
+      const next = new Map(f.manual);
+      if (kept === null) next.delete(index);
+      else next.set(index, kept);
+      const trial = familyView({ ...f, manual: next }, plan.view.retention);
+      if (!trial.members.some((m) => m.kept)) throw new Error("Cada foto debe conservar al menos una versión.");
+      f.manual = next;
       recompute(plan);
       return plan.view;
     },
@@ -763,12 +866,11 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       if (!plan) throw new Error("No hay un plan en curso.");
       const f = plan.families.find((x) => x.id === familyId);
       if (!f) throw new Error("Familia desconocida.");
-      const i = f.clones.findIndex((c) => c.index === index);
-      if (i < 0) throw new Error("Ese archivo no pertenece a la familia.");
-      const next = f.clones[i];
-      const old = f.master;
-      f.clones[i] = { ...old, reason: next.reason, kept: false };
-      f.master = { ...next, reason: null, kept: false };
+      const m = f.members.find((x) => x.base.index === index);
+      if (!m) throw new Error("Ese archivo no pertenece a la familia.");
+      if (m.duplicate) throw new Error("Una copia idéntica no puede ser maestro.");
+      f.forcedMaster = index;
+      f.manual.delete(index);
       recompute(plan);
       return plan.view;
     },

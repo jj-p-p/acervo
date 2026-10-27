@@ -11,8 +11,17 @@ const q = (over: object = {}) => ({ offset: 0, limit: 10, sort: "date_desc" as c
 
 test("datos deterministas", () => {
   const again = buildMockDbForTests();
-  assert.equal(db.items.length, 3000);
+  assert.ok(db.items.length > 3000);
   assert.deepEqual(again.items.slice(0, 5).map((i) => i.hash), db.items.slice(0, 5).map((i) => i.hash));
+});
+
+test("agrupar versiones deja una sola tarjeta por familia (la del maestro)", () => {
+  const all = queryItems(db, q({ limit: 1e6 }));
+  const grouped = queryItems(db, q({ limit: 1e6, groupVersions: true }));
+  const extra = db.items.filter((i) => i.familyId !== null && i.familyId !== i.id).length;
+  assert.ok(extra > 0);
+  assert.equal(all.length - grouped.length, extra);
+  assert.ok(grouped.every((i) => i.familyId === null || i.familyId === i.id));
 });
 
 test("orden por fecha con los sin fecha al final", () => {

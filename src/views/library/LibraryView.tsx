@@ -77,7 +77,6 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
         await call(() => Promise.reject(e));
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend, queryKey, call]);
 
   useEffect(() => {
@@ -93,7 +92,6 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
   const itemAt = useCallback((index: number): ItemSummary | undefined => {
     const page = pages.current.get(Math.floor(index / PAGE));
     return page?.[index % PAGE];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version]);
 
   const onRange = useCallback(
@@ -113,7 +111,6 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
         );
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [backend, queryKey],
   );
 
@@ -188,6 +185,10 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
           <option value="date_asc">Más antiguas primero</option>
           <option value="added_desc">Agregadas recientemente</option>
         </select>
+        <label className="check" title="Mostrar una sola tarjeta por toma cuando conservas varias versiones (RAW, JPG, exportaciones)">
+          <input type="checkbox" checked={filters.groupVersions} onChange={(e) => setFilters({ ...filters, groupVersions: e.target.checked })} />
+          Agrupar versiones
+        </label>
         <span className="spacer" />
         <span className="muted">{total === null ? "Cargando…" : `${formatCount(count)} elementos`}</span>
         <div className="seg" aria-label="Tamaño de las miniaturas">

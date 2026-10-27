@@ -9,6 +9,9 @@ import { Icon } from "../../components/Icon.tsx";
 import { Loading, Notice } from "../../components/ui.tsx";
 import { SPACE_MARGIN, canExecute, cloneCount, sections, spaceOk, type ImportState } from "../../lib/importFlow.ts";
 import { Clones } from "./Clones.tsx";
+import { PolicyEditor } from "../../components/PolicyEditor.tsx";
+import { PRESETS, matchPreset } from "../../lib/retention.ts";
+import type { RetentionPolicy } from "../../api/types.ts";
 import { basename, dateSourceLabel, formatBytes, formatCapture, formatCount, kindLabel, plural, reasonLabel } from "../../lib/format.ts";
 import { Stat } from "./ImportView.tsx";
 
@@ -35,6 +38,13 @@ export function PlanReview({ state, onPlan, onConfirmMove, onExecute, onDiscard 
     const dirs = exclude ? [...current, path] : current.filter((p) => p !== path);
     setBusy(true);
     const next = await call(() => backend.importSetExcludedDirs(dirs));
+    setBusy(false);
+    if (next) onPlan(next);
+  };
+
+  const setRetention = async (policy: RetentionPolicy) => {
+    setBusy(true);
+    const next = await call(() => backend.importSetRetention(policy));
     setBusy(false);
     if (next) onPlan(next);
   };
@@ -75,6 +85,16 @@ export function PlanReview({ state, onPlan, onConfirmMove, onExecute, onDiscard 
           </span>
         </Notice>
       )}
+
+      <details className="card">
+        <summary style={{ cursor: "pointer" }}>
+          <strong>Qué versiones conservar</strong>{" "}
+          <span className="muted">({PRESETS.find((p) => p.id === matchPreset(plan.retention))?.label ?? "personalizado"}; solo para esta importación)</span>
+        </summary>
+        <div style={{ marginTop: 12 }}>
+          <PolicyEditor value={plan.retention} disabled={busy} onChange={(p) => void setRetention(p)} />
+        </div>
+      </details>
 
       {plan.folders.length > 0 && (
         <details className="card">
@@ -292,7 +312,6 @@ function NearGroups({ onPlan }: { onPlan: (p: PlanView) => void }) {
   };
   useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!groups) return <Loading />;

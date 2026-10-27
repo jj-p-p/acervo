@@ -1,7 +1,7 @@
 // Cuadrícula virtual: solo existen en el DOM las celdas visibles (más un margen). La
 // geometría sale de `lib/grid.ts`.
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ItemSummary } from "../../api/types.ts";
 import { media } from "../../api/media.ts";
 import { Icon } from "../../components/Icon.tsx";
@@ -90,7 +90,7 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid(props, ref) {
     [layout, scrollToIndex],
   );
 
-  const onKey = (e: React.KeyboardEvent) => {
+  const onKey = (e: KeyboardEvent) => {
     if (total === 0) return;
     const cur = cursor ?? 0;
     let next: number | null = null;
@@ -174,7 +174,7 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid(props, ref) {
                   <Icon name="heart-filled" size={16} />
                 </span>
               )}
-              {(it.kind !== "image" || it.rating > 0) && (
+              {(it.kind !== "image" || it.rating > 0 || it.versionCount > 1) && (
                 <span className="tile-badges">
                   {it.kind === "video" && (
                     <span className="tile-badge">
@@ -183,6 +183,12 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid(props, ref) {
                     </span>
                   )}
                   {it.kind === "raw" && <span className="tile-badge">RAW</span>}
+                  {it.versionCount > 1 && (
+                    <span className="tile-badge" title="Versiones de la misma toma">
+                      <Icon name="stack" size={10} />
+                      {it.versionCount} versiones
+                    </span>
+                  )}
                   {it.rating > 0 && (
                     <span className="tile-badge">
                       <Icon name="star-filled" size={10} />

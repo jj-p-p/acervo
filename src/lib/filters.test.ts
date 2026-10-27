@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EMPTY_FILTERS, activeCount, groupsByMonth, toQuery, toggleIn, validDay } from "./filters.ts";
 
 test("sin filtros solo viajan paginación y orden", () => {
-  assert.deepEqual(toQuery(EMPTY_FILTERS, 40, 20), { offset: 40, limit: 20, sort: "date_desc" });
+  assert.deepEqual(toQuery({ ...EMPTY_FILTERS, groupVersions: false }, 40, 20), { offset: 40, limit: 20, sort: "date_desc" });
   assert.equal(activeCount(EMPTY_FILTERS), 0);
 });
 
@@ -24,6 +24,7 @@ test("cada filtro llega a la consulta", () => {
       minRating: 4,
       favoriteOnly: true,
       gpsOnly: true,
+      groupVersions: true,
       sort: "date_asc",
     },
     0,
@@ -46,6 +47,7 @@ test("cada filtro llega a la consulta", () => {
     minRating: 4,
     favorite: true,
     hasGps: true,
+    groupVersions: true,
   });
 });
 
@@ -70,6 +72,12 @@ test("la consulta no comparte arreglos con el estado", () => {
   const q = toQuery(f, 0, 1);
   q.tagIds!.push(2);
   assert.deepEqual(f.tagIds, [1]);
+});
+
+test("agrupar versiones está activo por defecto y no cuenta como filtro", () => {
+  assert.equal(toQuery(EMPTY_FILTERS, 0, 1).groupVersions, true);
+  assert.equal(activeCount(EMPTY_FILTERS), 0);
+  assert.equal(toQuery({ ...EMPTY_FILTERS, groupVersions: false }, 0, 1).groupVersions, undefined);
 });
 
 test("activeCount cuenta grupos de filtros", () => {

@@ -1,4 +1,5 @@
-// Familias de clones en la revisión del plan (ADR-0015): filtros, ahorro y etiquetas.
+// Familias de versiones en la revisión del plan (ADR-0015 y ADR-0016): filtros, ahorro,
+// etiquetas y reglas de edición por miembro.
 
 import type { CloneFamily, ExclusionReason, FamilyMember } from "../api/types.ts";
 
@@ -14,7 +15,7 @@ export const CLONE_LABELS: Record<CloneReason, string> = {
 };
 
 export const CLONE_HELP: Record<CloneReason, string> = {
-  duplicate: "Igual byte a byte al maestro.",
+  duplicate: "Igual byte a byte a otra versión: nunca se guarda dos veces.",
   raw_twin: "El JPG que la cámara guardó junto al RAW de la misma toma.",
   export: "Misma toma y misma cámara, pero exportada o editada (otro programa, otro formato o menos píxeles).",
   resized: "Misma imagen con menos píxeles y sin datos de captura (WhatsApp, redes sociales).",
@@ -24,25 +25,40 @@ export function isCloneReason(r: ExclusionReason | null): r is CloneReason {
   return r !== null && (CLONE_REASONS as string[]).includes(r);
 }
 
-/** Familias que tienen al menos un clon de la clase pedida (null = todas). */
+/** Miembros que quedan como clon (no se conservan). */
+export function clonesOf(f: CloneFamily): FamilyMember[] {
+  return f.members.filter((m) => !m.kept);
+}
+
+export function masterOf(f: CloneFamily): FamilyMember | undefined {
+  return f.members.find((m) => m.master);
+}
+
+/** Familias con al menos un clon de la clase pedida (null = todas). */
 export function filterFamilies(families: CloneFamily[], reason: CloneReason | null): CloneFamily[] {
   if (reason === null) return families;
-  return families.filter((f) => f.clones.some((c) => c.reason === reason));
+  return families.filter((f) => f.members.some((m) => !m.kept && m.reason === reason));
 }
 
-/** Bytes que se liberarían con los clones que siguen marcados (no conservados). */
+/** Bytes que ocupan los clones de la familia. */
 export function familySavings(f: CloneFamily): number {
-  return f.clones.reduce((n, c) => n + (c.kept ? 0 : c.size), 0);
+  return clonesOf(f).reduce((n, m) => n + m.size, 0);
 }
 
-/** Cuántos clones de la familia siguen marcados como clones. */
-export function markedClones(f: CloneFamily): number {
-  return f.clones.filter((c) => !c.kept).length;
+export function keptCount(f: CloneFamily): number {
+  return f.members.filter((m) => m.kept).length;
 }
 
-/** Solo un clon de la familia puede pasar a ser maestro. */
+/** Desmarcar dejaría la familia sin ninguna versión conservada (el backend lo rechaza). */
+export function wouldEmpty(f: CloneFamily, index: number): boolean {
+  const m = f.members.find((x) => x.index === index);
+  return !!m && m.kept && keptCount(f) <= 1;
+}
+
+/** Puede pasar a maestro: miembro de la familia, no maestro y no copia idéntica. */
 export function canUseAsMaster(f: CloneFamily, index: number): boolean {
-  return f.master.index !== index && f.clones.some((c) => c.index === index);
+  const m = f.members.find((x) => x.index === index);
+  return !!m && !m.master && m.reason !== "duplicate";
 }
 
 /** "24 MP" o "1,9 MP"; null si no hay dimensiones. */

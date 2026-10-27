@@ -18,6 +18,7 @@ import {
   kindLabel,
 } from "../../lib/format.ts";
 import { TagEditor } from "../TagEditor.tsx";
+import { KIND_LABELS } from "../../lib/retention.ts";
 import { AdjustDateDialog } from "../AdjustDateDialog.tsx";
 
 interface Props {
@@ -49,7 +50,10 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
 
   useEffect(() => ensure(index), [index, ensure]);
 
-  const id = summary?.id ?? null;
+  // Versión elegida dentro de la misma toma (ADR-0016); null = la de la cuadrícula.
+  const [versionId, setVersionId] = useState<number | null>(null);
+  useEffect(() => setVersionId(null), [summary?.id]);
+  const id = versionId ?? summary?.id ?? null;
   const reloadDetail = async () => {
     if (id === null) return;
     const d = await call(() => backend.itemDetail(id));
@@ -63,7 +67,6 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
     setVideoError(false);
     setFaceOpen(null);
     if (id !== null) void reloadDetail();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   useEffect(() => {
@@ -167,9 +170,9 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
         ) : (
           <>
             <img
-              key={summary.id}
+              key={id ?? summary.id}
               className="viewer-img"
-              src={media.preview(summary.id)}
+              src={media.preview(id ?? summary.id)}
               alt={summary.name}
               draggable={false}
               onLoad={() => setLoaded(true)}
@@ -229,6 +232,28 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
                 </button>
               </div>
             </div>
+
+            {detail.versions.length > 1 && (
+              <div>
+                <div className="section-title">Versiones de esta toma</div>
+                <div className="stack" style={{ gap: 4 }} role="radiogroup" aria-label="Versiones">
+                  {detail.versions.map((v) => (
+                    <button
+                      key={v.id}
+                      className="btn btn-sm"
+                      role="radio"
+                      aria-checked={v.id === detail.id}
+                      style={{ justifyContent: "flex-start", borderColor: v.id === detail.id ? "var(--accent)" : undefined }}
+                      onClick={() => setVersionId(v.id)}
+                    >
+                      <span className="badge">{v.kind ? KIND_LABELS[v.kind] : "Versión"}</span>
+                      <span className="ellipsis">{v.name}</span>
+                      {v.master && <span className="badge badge-accent">maestro</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="meta-list">
               <Icon name="calendar" />

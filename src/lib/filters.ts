@@ -20,6 +20,8 @@ export interface Filters {
   minRating: number;
   favoriteOnly: boolean;
   gpsOnly: boolean;
+  /** Una tarjeta por familia de versiones (ADR-0016). */
+  groupVersions: boolean;
   sort: SortOrder;
 }
 
@@ -37,6 +39,7 @@ export const EMPTY_FILTERS: Filters = {
   minRating: 0,
   favoriteOnly: false,
   gpsOnly: false,
+  groupVersions: true,
   sort: "date_desc",
 };
 
@@ -67,6 +70,7 @@ export function toQuery(f: Filters, offset: number, limit: number): MediaQuery {
   if (f.minRating > 0) q.minRating = Math.min(5, Math.round(f.minRating));
   if (f.favoriteOnly) q.favorite = true;
   if (f.gpsOnly) q.hasGps = true;
+  if (f.groupVersions) q.groupVersions = true;
   return q;
 }
 

@@ -1,38 +1,58 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CloneFamily, FamilyMember } from "../api/types.ts";
-import { canUseAsMaster, familySavings, filterFamilies, isCloneReason, markedClones, megapixels } from "./clones.ts";
+import {
+  canUseAsMaster,
+  clonesOf,
+  familySavings,
+  filterFamilies,
+  isCloneReason,
+  keptCount,
+  masterOf,
+  megapixels,
+  wouldEmpty,
+} from "./clones.ts";
 
 const m = (index: number, over: Partial<FamilyMember> = {}): FamilyMember => ({
   index, source: `D:\\f${index}.jpg`, hash: String(index), size: 100 * index, width: 6000, height: 4000,
-  capture: null, camera: null, software: null, reason: null, kept: false, ...over,
+  capture: null, camera: null, software: null, kind: "camera_jpeg", master: false, kept: false, manual: false,
+  reason: null, ...over,
 });
 
-const fam = (id: number, clones: FamilyMember[]): CloneFamily => ({ id, master: m(id * 10), clones });
-
-const families = [
-  fam(1, [m(11, { reason: "duplicate" }), m(12, { reason: "raw_twin" })]),
-  fam(2, [m(21, { reason: "resized", kept: true }), m(22, { reason: "export" })]),
-  fam(3, [m(31, { reason: "duplicate" })]),
+const families: CloneFamily[] = [
+  { id: 1, members: [m(10, { kind: "raw", master: true, kept: true }), m(11, { reason: "duplicate" }), m(12, { reason: "raw_twin" })] },
+  { id: 2, members: [m(20, { master: true, kept: true }), m(21, { kind: "resized", kept: true, manual: true }), m(22, { kind: "export", reason: "export" })] },
+  { id: 3, members: [m(30, { master: true, kept: true }), m(31, { reason: "duplicate" })] },
 ];
 
-test("filtro por clase", () => {
+test("filtro por clase solo mira los clones", () => {
   assert.deepEqual(filterFamilies(families, null).map((f) => f.id), [1, 2, 3]);
   assert.deepEqual(filterFamilies(families, "duplicate").map((f) => f.id), [1, 3]);
-  assert.deepEqual(filterFamilies(families, "resized").map((f) => f.id), [2]);
   assert.deepEqual(filterFamilies(families, "export").map((f) => f.id), [2]);
+  // Un miembro conservado con razón no cuenta como clon.
+  const kept: CloneFamily = { id: 9, members: [m(90, { master: true, kept: true }), m(91, { kept: true, reason: "resized" })] };
+  assert.deepEqual(filterFamilies([kept], "resized"), []);
 });
 
-test("el ahorro excluye los clones conservados", () => {
+test("ahorro, clones y conservadas", () => {
   assert.equal(familySavings(families[0]), 1100 + 1200);
   assert.equal(familySavings(families[1]), 2200);
-  assert.equal(markedClones(families[1]), 1);
-  assert.equal(markedClones(families[0]), 2);
+  assert.deepEqual(clonesOf(families[1]).map((x) => x.index), [22]);
+  assert.equal(keptCount(families[1]), 2);
+  assert.equal(masterOf(families[1])?.index, 20);
 });
 
-test("solo un clon puede pasar a maestro", () => {
-  assert.equal(canUseAsMaster(families[0], 11), true);
+test("no se puede dejar la familia vacía", () => {
+  assert.equal(wouldEmpty(families[2], 30), true);
+  assert.equal(wouldEmpty(families[1], 20), false);
+  assert.equal(wouldEmpty(families[2], 31), false);
+  assert.equal(wouldEmpty(families[2], 99), false);
+});
+
+test("maestro elegible", () => {
+  assert.equal(canUseAsMaster(families[0], 12), true);
   assert.equal(canUseAsMaster(families[0], 10), false);
+  assert.equal(canUseAsMaster(families[0], 11), false);
   assert.equal(canUseAsMaster(families[0], 21), false);
 });
 

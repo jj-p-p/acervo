@@ -15,6 +15,7 @@ import type {
   Facets,
   FacesStatus,
   ImportMode,
+  CloneFamily,
   ImportReport,
   ItemDetail,
   ItemPatch,
@@ -26,6 +27,10 @@ import type {
   PlanRow,
   PlanSection,
   PlanView,
+  ReleaseCandidate,
+  ReleaseClass,
+  ReleaseOverview,
+  ReleaseReport,
   QueryResult,
   Settings,
   UndoReport,
@@ -83,6 +88,12 @@ export interface Backend {
   importNearGroups(): Promise<NearGroupView[]>;
   // import_set_near_decision { groupId, discard }  (índices a descartar dentro del grupo)
   importSetNearDecision(groupId: number, discard: number[]): Promise<PlanView>;
+  // import_clone_families { offset, limit }  (familias con al menos un clon, ADR-0015)
+  importCloneFamilies(offset: number, limit: number): Promise<{ total: number; families: CloneFamily[] }>;
+  // import_set_clone_kept { index, kept }  (kept = true: se importa como foto propia)
+  importSetCloneKept(index: number, kept: boolean): Promise<PlanView>;
+  // import_set_master { familyId, index }  (elige a mano el maestro de la familia)
+  importSetMaster(familyId: number, index: number): Promise<PlanView>;
   // import_set_excluded_dirs { dirs }
   importSetExcludedDirs(dirs: string[]): Promise<PlanView>;
   // import_execute {}  -> emite `job-progress` con job "execute"
@@ -96,6 +107,24 @@ export interface Backend {
   batchUndo(id: number): Promise<UndoReport>;
   // quarantine_open {}  (abre la carpeta de cuarentena en el Explorador)
   quarantineOpen(): Promise<void>;
+
+  // release_overview { importBatchId }  (ADR-0014)
+  releaseOverview(importBatchId: number): Promise<ReleaseOverview>;
+  // release_candidates { importBatchId, class, offset, limit }
+  releaseCandidates(
+    importBatchId: number,
+    cls: ReleaseClass,
+    offset: number,
+    limit: number,
+  ): Promise<{ total: number; candidates: ReleaseCandidate[] }>;
+  // release_stage { importBatchId, classes }  -> emite `job-progress` con job "release".
+  // Compara byte a byte y traslada a "<disco>\Acervo - para liberar\<lote>". Deshacible
+  // con batch_undo(releaseBatchId).
+  releaseStage(importBatchId: number, classes: ReleaseClass[]): Promise<ReleaseReport>;
+  // release_delete { releaseBatchId, confirmCount }  -> emite `job-progress` con job "release".
+  // Vuelve a comparar byte a byte y elimina definitivamente. confirmCount = cantidad que el
+  // usuario escribió; si no coincide con lo preparado, no elimina nada.
+  releaseDelete(releaseBatchId: number, confirmCount: number): Promise<ReleaseReport>;
 
   // people_list {}
   peopleList(): Promise<Person[]>;

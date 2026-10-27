@@ -1,0 +1,65 @@
+# ADR-0015: maestros y clones
+
+Estado: aceptada. Fecha: 2026-10-27. Reemplaza en parte a ADR-0007 y ADR-0014.
+
+## Contexto
+
+El usuario precisó el objetivo: el original de cada foto no se borra, **se mueve** a la
+biblioteca; lo que hay que encontrar y eliminar son sus **clones**: copias idénticas, el JPG
+gemelo de un RAW, exportaciones (por ejemplo desde Lightroom) y versiones reescaladas o
+recomprimidas (WhatsApp, redes sociales).
+
+## Decisión
+
+### Familia de una foto
+
+Cada foto forma una familia: un **maestro**, que entra a la biblioteca, y cero o más
+**clones**. Clases de clon, de más a menos segura:
+
+| Clase | Regla | Propuesta por defecto |
+|---|---|---|
+| `duplicate` | idéntico byte a byte (ADR-0004) | clon, marcado |
+| `raw_twin` | JPG/HEIC gemelo del RAW (6 condiciones de ADR-0005) | clon, marcado |
+| `export` | misma fecha EXIF de captura (y subsegundo si ambos lo tienen), misma cámara, dHash ≤ 12 y además es **derivado** | clon, marcado |
+| `resized` | sin fecha de captura en común (WhatsApp borra el EXIF), dHash ≤ 6, proporción dentro del 2 % y con **menos píxeles** que el maestro | clon, marcado |
+
+**Derivado** significa que no es un original de cámara del mismo nivel que el maestro: tiene
+menos píxeles, o su `Software` difiere del de la cámara del maestro, o le falta la cámara que
+el maestro sí declara, o su formato es distinto. **Dos originales de cámara de la misma
+resolución nunca son clones entre sí** salvo que sean idénticos byte a byte: así las
+ráfagas (fotos casi iguales del mismo segundo) jamás se proponen como clones. Las parecidas
+que no cumplen ninguna regla siguen en revisión manual como antes (ADR-0004).
+
+**Elección del maestro** dentro de la familia: RAW; si no hay, la imagen con datos de cámara y
+más píxeles; a igualdad, el archivo más grande; a igualdad, la ruta más corta.
+
+### Importación
+
+- El modo por defecto pasa a ser **mover**: el maestro se traslada a la biblioteca. En el
+  mismo disco es un renombre. Entre discos es copia, relectura y comparación byte a byte
+  contra el origen y, solo si coincide, eliminación del archivo de origen. Eso es mover, no
+  perder: el contenido queda verificado en la biblioteca antes de quitarlo de su lugar
+  anterior. Cada paso queda en el diario y se puede deshacer (al deshacer vuelve a su disco
+  con la misma verificación).
+- El modo copiar sigue disponible para quien quiera probar sin tocar nada.
+- Los clones **no entran** a la biblioteca y **no se tocan** durante la importación.
+
+### Revisión y eliminación de clones
+
+1. Tras analizar, la pantalla de revisión muestra cada familia lado a lado: maestro y clones
+   con su clase, resolución, tamaño, fecha y ruta. El usuario puede desmarcar cualquier clon
+   (entonces se importa como foto propia) o cambiar el maestro.
+2. Después de importar, **Eliminar clones** (la antigua "Liberar espacio") trabaja en dos
+   pasos: preparar (renombre en su mismo disco a `Acervo - clones por eliminar\<lote>\<clase>`,
+   deshacible) y eliminar definitivamente con confirmación escrita de la cantidad. Antes de
+   eliminar cada clon se comprueba otra vez que su maestro sigue en la biblioteca con su hash,
+   y para `duplicate` además la igualdad byte a byte.
+3. Los originales que quedaron en su lugar por haber importado en modo copiar se pueden
+   liberar con la misma función (clase `in_library`, comparación byte a byte).
+
+## Consecuencias
+
+- Cambia el contrato: `ExclusionReason` gana `Export` y `Resized`; `PlanDecisions` gana los
+  clones que el usuario desmarcó y los maestros elegidos a mano.
+- ADR-0007: mover entre discos vuelve a ser copia verificada + eliminación del origen.
+- ADR-0014: la eliminación se aplica a clones y, en modo copiar, a originales ya copiados.

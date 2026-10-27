@@ -174,6 +174,12 @@ pub enum ExclusionReason {
     RawTwin,
     /// Parecida descartada por el usuario.
     NearDuplicateDiscarded,
+    /// Exportación o edición derivada del maestro: misma captura y cámara, misma imagen
+    /// (ADR-0015).
+    Export,
+    /// Versión reescalada o recomprimida del maestro, sin fecha de captura en común
+    /// (WhatsApp, redes), con menos píxeles (ADR-0015).
+    Resized,
     /// Está en una carpeta que el usuario excluyó en la revisión.
     ExcludedFolder,
 }
@@ -238,6 +244,11 @@ pub struct PlanDecisions {
     pub discard_near: std::collections::BTreeSet<usize>,
     /// Carpetas excluidas (rutas absolutas): todo lo que esté debajo no se importa.
     pub excluded_dirs: Vec<PathBuf>,
+    /// Índices (en `Analyzed`) de clones propuestos (`Export`, `Resized`, `RawTwin`) que el
+    /// usuario desmarcó: se importan como fotos propias (ADR-0015).
+    pub keep_clones: std::collections::BTreeSet<usize>,
+    /// Maestro elegido a mano para una familia: índice del miembro que debe ser maestro.
+    pub forced_masters: std::collections::BTreeSet<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -250,6 +261,10 @@ pub struct PlanSummary {
     pub duplicates: u64,
     pub already_in_library: u64,
     pub raw_twins: u64,
+    pub exports: u64,
+    pub resized: u64,
+    /// Bytes de todos los clones (duplicados, gemelos, exportaciones, reescaladas).
+    pub clone_bytes: u64,
     pub near_groups: u64,
     pub near_discarded: u64,
     pub undated: u64,

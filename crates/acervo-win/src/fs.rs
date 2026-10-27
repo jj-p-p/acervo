@@ -8,8 +8,9 @@ use acervo_core::model::Hash32;
 use acervo_core::platform::FsOps;
 use windows::core::PCWSTR;
 use windows::Win32::Storage::FileSystem::{
-    CopyFileExW, DeleteFileW, GetDiskFreeSpaceExW, GetVolumeNameForVolumeMountPointW,
-    GetVolumePathNameW, MoveFileExW, COPY_FILE_FAIL_IF_EXISTS, MOVEFILE_WRITE_THROUGH,
+    CopyFileExW, DeleteFileW, GetDiskFreeSpaceExW, GetFileAttributesW, GetVolumeNameForVolumeMountPointW,
+    GetVolumePathNameW, MoveFileExW, SetFileAttributesW, COPY_FILE_FAIL_IF_EXISTS, FILE_ATTRIBUTE_HIDDEN,
+    FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES, MOVEFILE_WRITE_THROUGH,
 };
 
 use crate::util::{long_path, to_io, wide};
@@ -46,6 +47,41 @@ fn volume_id(path: &Path) -> io::Result<String> {
     }
     let end = root.iter().position(|&c| c == 0).unwrap_or(root.len());
     Ok(String::from_utf16_lossy(&root[..end]).to_lowercase())
+}
+
+/// Quita el prefijo verbatim de una ruta devuelta por Win32 (`\\?\C:\` pasa a `C:\` y
+/// `\\?\UNC\srv\rec\` pasa a `\\srv\rec\`).
+pub fn strip_verbatim(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Raíz del volumen que contiene `path` (`D:\`, o la carpeta de montaje si el volumen está
+/// montado en una carpeta), según `GetVolumePathNameW`. La ruta no necesita existir entera.
+pub fn volume_root(path: &Path) -> Option<PathBuf> {
+    let existing = nearest_existing(path).ok()?;
+    let w = long_path(&existing).ok()?;
+    let mut root = vec![0u16; 1024];
+    unsafe { GetVolumePathNameW(PCWSTR(w.as_ptr()), &mut root) }.ok()?;
+    let end = root.iter().position(|&c| c == 0).unwrap_or(root.len());
+    let s = strip_verbatim(&String::from_utf16_lossy(&root[..end]));
+    (!s.is_empty()).then(|| PathBuf::from(s))
+}
+
+/// Agrega el atributo oculto a un archivo o carpeta existente, conservando los demás.
+pub fn set_hidden(path: &Path) -> io::Result<()> {
+    let w = long_path(path)?;
+    let attrs = unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) };
+    if attrs == INVALID_FILE_ATTRIBUTES {
+        return Err(io::Error::last_os_error());
+    }
+    unsafe { SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attrs | FILE_ATTRIBUTE_HIDDEN.0)) }
+        .map_err(to_io)
 }
 
 impl FsOps for WinFs {

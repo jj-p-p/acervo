@@ -10,6 +10,9 @@ aparece hasta cuatro veces, a veces con otro nombre. Las fotos de la cámara (So
 vienen en pareja RAW (`.ARW`) + JPG, y los videos de la cámara se llaman `00001.MTS`,
 `00002.MTS`, así que el nombre no dice nada y choca entre tarjetas.
 
+El objetivo de fondo: dejar de tener ~500 GB de fotos repetidas en cada disco duro y
+consolidarlo todo, ordenado y buscable, en una sola biblioteca en un solo disco.
+
 ## Qué es Acervo
 
 Una aplicación de escritorio para Windows, local y sin conexión, que:
@@ -27,12 +30,14 @@ Una aplicación de escritorio para Windows, local y sin conexión, que:
    pareja de cada foto, legible por Lightroom, darktable o digiKam.
 5. **Reconoce caras** en local (Windows ML, GPU si existe): agrupa caras parecidas, el
    usuario nombra cada grupo y luego filtra por persona.
-6. **Filtra y busca**: por fecha, tipo (foto, RAW, video), cámara, persona, etiqueta,
+6. **Libera espacio** en los discos de origen cuando el usuario lo pide, en dos pasos con
+   doble verificación byte a byte y confirmación explícita (ADR-0014).
+7. **Filtra y busca**: por fecha, tipo (foto, RAW, video), cámara, persona, etiqueta,
    lugar, calificación y texto.
 
 ## Principios
 
-- **Nada se borra.** El modo por defecto copia: los originales quedan intactos. El modo mover
+- **Nada se borra sin pedirlo.** Solo Liberar espacio elimina, y con doble verificación. El modo por defecto copia: los originales quedan intactos. El modo mover
   lleva todo lo que no entra a la biblioteca a una cuarentena dentro de ella. Cada operación
   queda en un diario que permite deshacer la importación completa.
 - **Nunca se escribe dentro de un archivo de foto o video.** Los metadatos nuevos van a la

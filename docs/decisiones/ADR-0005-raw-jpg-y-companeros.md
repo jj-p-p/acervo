@@ -4,14 +4,20 @@ Estado: aceptada. Fecha: 2026-10-27.
 
 ## Decisión
 
-**Pareja RAW + JPG**: un JPG (o HEIC/HIF) es gemelo de un RAW si se cumplen todas:
+**Pareja RAW + JPG** (endurecida el 2026-10-27, ver ADR-0014): un JPG (o HEIC/HIF) es gemelo
+de un RAW solo si se cumplen todas. Puede haber varias fotos distintas llamadas `_DSC0003`.
 
-1. Misma raíz de nombre sin distinguir mayúsculas (`DSC01234.ARW` / `DSC01234.JPG`), en
-   cualquier carpeta.
-2. Misma fecha de captura EXIF al segundo, presente en ambos.
-3. Misma cámara (marca y modelo) si ambos la declaran.
-4. El `Software` del JPG falta o es igual al del RAW. Si difiere (por ejemplo, un JPG
-   exportado desde Lightroom con el mismo nombre), es una edición: no es gemelo y se importa.
+1. Misma raíz de nombre sin distinguir mayúsculas, en cualquier carpeta.
+2. Misma fecha de captura EXIF al segundo, presente en ambos; mismo subsegundo si ambos lo
+   tienen.
+3. Misma marca y modelo, presentes en ambos.
+4. Mismo número de serie del cuerpo si ambos lo tienen.
+5. `Software` del JPG ausente o igual al del RAW (si difiere, es una edición).
+6. Misma imagen: distancia de dHash ≤ 12 entre ambas miniaturas y misma proporción de
+   aspecto (2 %, o la inversa).
+
+Si un JPG cumple con dos RAW distintos, no se empareja con ninguno. Ante la duda, el JPG se
+importa como foto independiente.
 
 Se conserva el RAW. El JPG gemelo no entra a la biblioteca (modo copiar) o va a cuarentena
 (modo mover), con motivo `gemelo_raw` en el informe. Si el mismo RAW tiene varios JPG

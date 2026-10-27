@@ -558,11 +558,10 @@ pub fn build(input: &PlanInput) -> Plan {
             if kind(cands[ci].rep) == Some(MediaKind::Image) {
                 for &j in cands[ci].members.iter().filter(|&&j| is_jpeg_like(&an[j].file.ext)) {
                     let stem = lower_stem(&an[j].file.path);
+                    // El índice por raíz es el único filtro de la condición 1 de ADR-0005; las
+                    // copias de un RAW tienen los mismos metadatos, basta con cualquiera.
                     for &mi in masters_by_stem.get(&stem).into_iter().flatten() {
-                        let ok = cands[mi]
-                            .members
-                            .iter()
-                            .any(|&r| lower_stem(&an[r].file.path) == stem && is_raw_twin(&an[j], &an[r]));
+                        let ok = cands[mi].members.iter().any(|&r| is_raw_twin(&an[j], &an[r]));
                         if ok && !twins.contains(&mi) {
                             twins.push(mi);
                         }

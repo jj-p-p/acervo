@@ -76,12 +76,7 @@ run_mutation "phash: luminancia sin pesos" $PH \
 
 # --- plan: gemelos RAW (una por condición)
 run_mutation "gemelo: sin exigir la misma raíz" $P \
-  'raws_by_stem
-                    .get(&lower_stem(&an[j].file.path))
-                    .into_iter()
-                    .flatten()' 'raws_by_stem
-                    .values()
-                    .flatten()' "$CORE"
+  'for &mi in masters_by_stem.get(&stem).into_iter().flatten() {' 'for &mi in masters_by_stem.values().flatten() {' "$CORE"
 run_mutation "gemelo: sin exigir la misma fecha" $P \
   'if tj != tr {
         return false;
@@ -111,8 +106,73 @@ run_mutation "gemelo: sin dHash aceptado" $P \
     };' "$CORE"
 run_mutation "gemelo: proporción invertida no vale" $P 'ratio_close(rj, rr) || ratio_close(rj, 1.0 / rr)' 'ratio_close(rj, rr)' "$CORE"
 run_mutation "gemelo: proporción tolerante" $P 'pub const TWIN_ASPECT_TOLERANCE: f64 = 0.02;' 'pub const TWIN_ASPECT_TOLERANCE: f64 = 0.2;' "$CORE"
-run_mutation "gemelo: JPG ambiguo se empareja" $P \
-  'let twin_raw = if distinct.len() == 1 { matched.first().copied() } else { None };' 'let twin_raw = matched.first().copied();' "$CORE"
+run_mutation "familia: coincidencia ambigua se empareja" $P \
+  '_ => Some(None),' '_ => Some(Some((matches[0], reason))),' "$CORE"
+
+# --- familias y política (ADR-0015, ADR-0016)
+run_mutation "familia: export con dHash 13" $P 'pub const EXPORT_MAX_DISTANCE: u32 = 12;' 'pub const EXPORT_MAX_DISTANCE: u32 = 13;' "$CORE"
+run_mutation "familia: reducida con dHash 7" $P 'pub const RESIZED_MAX_DISTANCE: u32 = 6;' 'pub const RESIZED_MAX_DISTANCE: u32 = 7;' "$CORE"
+run_mutation "familia: igual resolución cuenta como derivado" $P 'if pc < pm {
+            return true;' 'if pc <= pm {
+            return true;' "$CORE"
+run_mutation "familia: software distinto sin exigir maestro de cámara" $P \
+  'if sw_c.is_some() && sw_c != sw_m && camera_like_software(m) {' 'if sw_c.is_some() && sw_c != sw_m {' "$CORE"
+run_mutation "familia: falta de cámara no deriva" $P 'if has_camera(m) && !has_camera(c) {' 'if false {' "$CORE"
+run_mutation "familia: cualquier cambio de formato deriva" $P \
+  'if fc != fm && (m.media_kind() == Some(MediaKind::Raw) || fc == acervo_meta::Format::Jpeg) {' 'if fc != fm {' "$CORE"
+run_mutation "familia: formato nunca deriva" $P \
+  'if fc != fm && (m.media_kind() == Some(MediaKind::Raw) || fc == acervo_meta::Format::Jpeg) {' 'if false {' "$CORE"
+run_mutation "familia: reducida con captura distinta" $P \
+  'if exif_capture(c).is_some() && exif_capture(m).is_some() {
+        return false;
+    }
+    let (Some(pc), Some(pm)) = (pixels(c), pixels(m)) else {' 'let (Some(pc), Some(pm)) = (pixels(c), pixels(m)) else {' "$CORE"
+run_mutation "familia: reducida de igual resolución" $P 'if pc >= pm {' 'if pc > pm {' "$CORE"
+run_mutation "familia: proporción invertida siempre vale" $P \
+  'ratio_close(rc, rm) || (allow_inverse && ratio_close(rc, 1.0 / rm))' 'ratio_close(rc, rm) || ratio_close(rc, 1.0 / rm)' "$CORE"
+run_mutation "familia: el RAW no ancla" $P 'a.media_kind() != Some(MediaKind::Raw),
+        !has_camera(a),' 'false,
+        !has_camera(a),' "$CORE"
+run_mutation "familia: sin nivel de gemelo" $P 'verdict = decide(&twins, ExclusionReason::RawTwin);' 'verdict = decide(&[], ExclusionReason::RawTwin);' "$CORE"
+run_mutation "familia: índice de reducidas de un bloque" $P \
+  'for &mi in masters_by_block.get(&(b, (h >> (b * 8)) as u8)).into_iter().flatten() {' \
+  'for &mi in masters_by_block.get(&(0, h as u8)).into_iter().flatten() {' "$CORE"
+run_mutation "política: always ignorado" $P \
+  'if ci != master && policy.rule(k) == KeepRule::Always {' 'if ci != master && false {' "$CORE"
+run_mutation "política: max_extras excedido" $P \
+  '.is_none_or(|max| (extras as u64) < max as u64)' '.is_none_or(|max| (extras as u64) <= max as u64)' "$CORE"
+run_mutation "política: force_clone vacía la familia" $P \
+  'if force_clone.contains(&content(ci)) && kept.len() > 1 && !lib_anchor {' 'if force_clone.contains(&content(ci)) && !lib_anchor {' "$CORE"
+run_mutation "política: maestro descartado no se reemplaza" $P \
+  'if !kept.contains(&master) {
+            master =' 'if false {
+            master =' "$CORE"
+run_mutation "política: force_keep ignorado" $P \
+  'if force_keep.contains(&content(ci)) && !kept.contains(&ci) {' 'if false {' "$CORE"
+run_mutation "política: maestro elegido ignorado" $P \
+  '.find(|&&(ci, _)| forced.contains(&content(ci)))' '.find(|_| false)' "$CORE"
+run_mutation "política: prioridad ignorada" $P '            priority_of(k),
+            std::cmp::Reverse(pixels(a).unwrap_or(0)),
+            std::cmp::Reverse(a.file.size),
+            p.chars().count(),
+            p.to_lowercase(),
+        )
+    };' '            0usize,
+            std::cmp::Reverse(pixels(a).unwrap_or(0)),
+            std::cmp::Reverse(a.file.size),
+            p.chars().count(),
+            p.to_lowercase(),
+        )
+    };' "$CORE"
+run_mutation "política: RAW descartado como export" $P 'VersionKind::Raw => ExclusionReason::RawTwin,' 'VersionKind::Raw => ExclusionReason::Export,' "$CORE"
+run_mutation "política: inválida se usa igual" $P 'let policy = if input.decisions.policy.is_valid() {' 'let policy = if true {' "$CORE"
+run_mutation "nombres: sin número en la segunda versión" $P \
+  'let base = if *count == 1 {' 'let base = if true {' "$CORE"
+run_mutation "nombres: etiqueta de jpg" $P 'VersionKind::CameraJpeg => "jpg",' 'VersionKind::CameraJpeg => "jpeg",' "$CORE"
+run_mutation "familia: parecidas conservan clones" $P \
+  '.filter(|&m| m < n && !family_clone(m))' '.filter(|&m| m < n)' "$CORE"
+run_mutation "familia: copia del maestro marcada como maestro" $P \
+  'master: is_master && matches!(action, PlanAction::Import { .. }),' 'master: is_master,' "$CORE"
 
 # --- plan: resto
 run_mutation "plan: guardián no es la ruta preferida" $P \

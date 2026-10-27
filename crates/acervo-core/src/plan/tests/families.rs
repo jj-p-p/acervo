@@ -308,3 +308,79 @@ fn families_are_independent_of_input_order() {
         assert_eq!(fams(&a), fams(&b));
     }
 }
+
+fn cam_jpg(path: &str, c: u32, h: u64, w: u32, hh: u32) -> Analyzed {
+    sw(px(visual(exif(file(path, c), d0(), Some("SONY"), Some("ILCE-6000")), h, w, hh), w, hh), CAM)
+}
+
+#[test]
+fn export_and_resized_distance_bounds() {
+    let m = || cam_jpg("C:/cam/A.JPG", 1, H, 6000, 4000);
+    let exp = |h: u64| sw(px(visual(exif(file("C:/e/x.jpg", 2), d0(), Some("SONY"), Some("ILCE-6000")), h, 3000, 2000), 3000, 2000), "GIMP 2.10");
+    assert_eq!(outcome(&plan(&[m(), exp(H ^ 0xFFF)]), "C:/e/x.jpg"), "Export -> C:/cam/A.JPG");
+    assert!(matches!(entry(&plan(&[m(), exp(H ^ 0x1FFF)]), "C:/e/x.jpg").action, PlanAction::Import { .. }));
+    let wa = |h: u64| px(visual(file("C:/wa/y.jpg", 3), h, 1600, 1067), 1600, 1067);
+    assert_eq!(outcome(&plan(&[m(), wa(H ^ 0x3F)]), "C:/wa/y.jpg"), "Resized -> C:/cam/A.JPG");
+    assert!(matches!(entry(&plan(&[m(), wa(H ^ 0x7F)]), "C:/wa/y.jpg").action, PlanAction::Import { .. }));
+}
+
+#[test]
+fn two_edits_without_a_camera_original_are_not_clones_of_each_other() {
+    let ed = |path: &str, c: u32, s: &str| sw(px(visual(exif(file(path, c), d0(), Some("SONY"), Some("ILCE-6000")), H, 6000, 4000), 6000, 4000), s);
+    let p = plan(&[ed("C:/a/x.jpg", 1, "Adobe Lightroom"), ed("C:/b/y.jpg", 2, "Snapseed 2.0")]);
+    assert!(matches!(entry(&p, "C:/a/x.jpg").action, PlanAction::Import { .. }));
+    assert!(matches!(entry(&p, "C:/b/y.jpg").action, PlanAction::Import { .. }));
+}
+
+#[test]
+fn missing_camera_alone_makes_a_copy_derived() {
+    let m = cam_jpg("C:/cam/A.JPG", 1, H, 6000, 4000);
+    let mut c = cam_jpg("C:/x/B.JPG", 2, H ^ 1, 6000, 4000);
+    let meta = c.meta.as_mut().unwrap();
+    meta.make = None;
+    meta.model = None;
+    meta.software = None;
+    assert_eq!(outcome(&plan(&[m, c]), "C:/x/B.JPG"), "Export -> C:/cam/A.JPG");
+}
+
+#[test]
+fn heic_original_is_not_derived_from_a_jpg_of_the_same_camera() {
+    let j = cam_jpg("C:/cam/A.JPG", 1, H, 6000, 4000);
+    let mut h = cam_jpg("C:/cam/A2.HEIC", 2, H ^ 1, 6000, 4000);
+    h.meta.as_mut().unwrap().format = Format::Heif;
+    h.file.size = 10;
+    let p = plan(&[j, h]);
+    assert!(matches!(entry(&p, "C:/cam/A2.HEIC").action, PlanAction::Import { .. }));
+}
+
+#[test]
+fn smaller_copy_with_another_capture_time_is_not_resized() {
+    let m = cam_jpg("C:/cam/A.JPG", 1, H, 6000, 4000);
+    let other = px(visual(exif(file("C:/x/B.jpg", 2), dt(2020, 1, 1, 0, 0, 0), None, None), H ^ 1, 1600, 1067), 1600, 1067);
+    assert!(matches!(entry(&plan(&[m, other]), "C:/x/B.jpg").action, PlanAction::Import { .. }));
+}
+
+#[test]
+fn rotated_copy_of_a_jpg_master_is_not_resized() {
+    let m = cam_jpg("C:/cam/A.JPG", 1, H, 6000, 4000);
+    let rot = px(visual(file("C:/x/B.jpg", 2), H ^ 1, 1067, 1600), 1067, 1600);
+    assert!(matches!(entry(&plan(&[m, rot]), "C:/x/B.jpg").action, PlanAction::Import { .. }));
+}
+
+#[test]
+fn raw_anchors_the_family_even_without_known_pixels() {
+    let r = sw(raw(RAW, 1, d0()), CAM);
+    let j = sw(px(jpg(JPG, 2, d0()), 6000, 4000), CAM);
+    let p = plan(&[r, j]);
+    assert_eq!(outcome(&p, JPG), format!("RawTwin -> {RAW}"));
+}
+
+#[test]
+fn only_the_family_master_entry_is_flagged_master() {
+    let mut an = family();
+    an.push(sw(px(raw("D:/respaldo/DSC01234.ARW", 1, d0()), 6024, 4024), CAM));
+    let p = plan(&an);
+    assert!(entry(&p, RAW).family.unwrap().master);
+    assert!(!entry(&p, "D:/respaldo/DSC01234.ARW").family.unwrap().master);
+    assert_eq!(entry(&p, "D:/respaldo/DSC01234.ARW").family.unwrap().kind, Raw);
+}

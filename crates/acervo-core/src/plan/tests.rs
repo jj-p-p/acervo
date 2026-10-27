@@ -632,3 +632,5 @@ fn folders_lists_media_dirs_with_exclusion_flag() {
     assert!(f.iter().any(|(p, c, ex)| p == Path::new("C:/v") && *c == 1 && !ex));
     assert!(!f.iter().any(|(p, _, _)| p == Path::new("C:/nada")));
 }
+
+mod families;

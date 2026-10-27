@@ -10,7 +10,8 @@ use crate::dates::resolve;
 use crate::dedupe::preferred_copy;
 use crate::model::{
     Analyzed, Category, CompanionKind, DateResolution, DateTime, ExclusionReason, FileClass, LibraryIndex,
-    MediaKind, NearGroup, Plan, PlanAction, PlanDecisions, PlanEntry, PlanSummary,
+    FamilyRef, KeepRule, MediaKind, NearGroup, Plan, PlanAction, PlanDecisions, PlanEntry, PlanSummary,
+    RetentionPolicy, VersionKind,
 };
 use crate::naming::{
     base_stem, category_dir, is_screenshot, join_rel, normalize_ext, sanitize_stem, NameAllocator,
@@ -305,14 +306,29 @@ fn decide(matches: &[usize], reason: ExclusionReason) -> Verdict {
     }
 }
 
-/// Familia de una foto para la interfaz (ADR-0015). Índices en `Analyzed`.
+/// Miembro de una familia para la interfaz (ADR-0016).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FamilyMember {
+    /// Índice en `Analyzed`.
+    pub index: usize,
+    pub kind: VersionKind,
+    /// Entra a la biblioteca (maestro o versión extra).
+    pub kept: bool,
+    pub master: bool,
+    /// El usuario lo decidió a mano (maestro elegido, conservar o clon).
+    pub manual: bool,
+    /// Clase de clon si no se conserva (`Duplicate` para las copias idénticas).
+    pub reason: Option<ExclusionReason>,
+}
+
+/// Familia de una foto para la interfaz (ADR-0015/0016).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Family {
     pub id: u32,
-    /// Copia que entra a la biblioteca.
-    pub master: usize,
-    /// Clones con su clase, en orden de ruta. Incluye las copias idénticas.
-    pub clones: Vec<(usize, ExclusionReason)>,
+    /// Item de la biblioteca que hace de maestro, si la familia gira en torno a uno.
+    pub library_item: Option<i64>,
+    /// Maestro primero (si está en el plan), luego el resto en orden de ruta.
+    pub members: Vec<FamilyMember>,
 }
 
 pub fn is_clone_reason(r: ExclusionReason) -> bool {
@@ -322,25 +338,45 @@ pub fn is_clone_reason(r: ExclusionReason) -> bool {
     )
 }
 
-/// Familias del plan con al menos un clon, ordenadas por la ruta del maestro (ids desde 1).
-/// Los clones cuyo maestro ya está en la biblioteca no aparecen (su maestro no es una entrada
-/// del plan; quedan con `library_item`).
-pub fn families(plan: &Plan, analyzed: &[Analyzed]) -> Vec<Family> {
-    let mut by_master: BTreeMap<usize, Vec<(usize, ExclusionReason)>> = BTreeMap::new();
+/// Familias del plan (las de más de un miembro), por id. Cada una lista todos sus miembros:
+/// el maestro primero y luego el resto en orden de ruta, incluidas las copias idénticas.
+pub fn families(plan: &Plan, analyzed: &[Analyzed], decisions: &PlanDecisions) -> Vec<Family> {
+    let manual: HashSet<u32> = decisions
+        .forced_masters
+        .iter()
+        .chain(&decisions.force_keep)
+        .chain(&decisions.force_clone)
+        .filter(|&&i| i < analyzed.len())
+        .map(|&i| analyzed[i].content_id)
+        .collect();
+    let mut by_id: BTreeMap<u32, Family> = BTreeMap::new();
     for e in &plan.entries {
-        if let PlanAction::Exclude { reason, keeper: Some(k), .. } = e.action {
-            if is_clone_reason(reason) && matches!(plan.entries[k].action, PlanAction::Import { .. }) {
-                by_master.entry(k).or_default().push((e.source_index, reason));
+        let Some(f) = e.family else { continue };
+        let fam = by_id.entry(f.id).or_insert_with(|| Family { id: f.id, library_item: None, members: Vec::new() });
+        let (kept, reason) = match e.action {
+            PlanAction::Exclude { reason, library_item, .. } => {
+                if library_item.is_some() {
+                    fam.library_item = library_item;
+                }
+                (false, Some(reason))
             }
-        }
+            _ => (true, None),
+        };
+        fam.members.push(FamilyMember {
+            index: e.source_index,
+            kind: f.kind,
+            kept,
+            master: f.master,
+            manual: manual.contains(&analyzed[e.source_index].content_id),
+            reason,
+        });
     }
-    // Las entradas van en orden de ruta: el índice de entrada ya da el orden de los maestros.
-    by_master
-        .into_iter()
-        .enumerate()
-        .map(|(n, (k, mut clones))| {
-            clones.sort_by(|a, b| path_order(&analyzed[a.0].file.path, &analyzed[b.0].file.path));
-            Family { id: n as u32 + 1, master: plan.entries[k].source_index, clones }
+    // Las entradas ya van en orden de ruta: basta con poner al maestro primero.
+    by_id
+        .into_values()
+        .map(|mut f| {
+            f.members.sort_by_key(|m| !m.master);
+            f
         })
         .collect()
 }
@@ -585,44 +621,137 @@ pub fn build(input: &PlanInput) -> Plan {
         }
     }
 
-    // Maestro elegido a mano: toma el lugar del maestro de su familia, que pasa a ser clon
-    // con la clase que tenía el elegido.
+    // 5b. Política de conservación (ADR-0016). La detección anterior arma cada familia alrededor
+    //     de su ancla (el mejor candidato a maestro); aquí se clasifica cada miembro por tipo de
+    //     versión y la política decide el maestro y qué se conserva. Las decisiones a mano
+    //     (maestro elegido, conservar, clon) mandan sobre la política, pero ninguna familia se
+    //     queda sin versiones.
+    let policy = if input.decisions.policy.is_valid() {
+        input.decisions.policy.clone()
+    } else {
+        RetentionPolicy::default()
+    };
     let contents_of = |set: &std::collections::BTreeSet<usize>| -> HashSet<u32> {
         set.iter().filter(|&&i| i < n).map(|&i| an[i].content_id).collect()
     };
     let forced = contents_of(&input.decisions.forced_masters);
-    for mi in 0..cands.len() {
-        if clone_of[mi].is_some() || cands[mi].library.is_some() {
-            continue;
+    let force_keep = contents_of(&input.decisions.force_keep);
+    let force_clone = contents_of(&input.decisions.force_clone);
+    let mut fam_members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for ci in 0..cands.len() {
+        if let Some((mi, _)) = clone_of[ci] {
+            fam_members.entry(mi).or_default().push(ci);
         }
-        let chosen = (0..cands.len())
-            .find(|&ci| clone_of[ci].is_some_and(|(m, _)| m == mi) && forced.contains(&an[cands[ci].rep].content_id));
-        if let Some(nm) = chosen {
-            let (_, reason) = clone_of[nm].unwrap();
-            for slot in clone_of.iter_mut() {
-                if let Some((m, r)) = *slot {
-                    if m == mi {
-                        *slot = Some((nm, r));
-                    }
-                }
+    }
+    let priority_of = |k: VersionKind| policy.priority.iter().position(|&p| p == k).unwrap_or(usize::MAX);
+    // Orden de preferencia dentro de la política: tipo según `priority`, luego calidad.
+    let order_key = |ci: usize, k: VersionKind| {
+        let a = &an[cands[ci].rep];
+        let p = a.file.path.to_string_lossy();
+        (
+            priority_of(k),
+            std::cmp::Reverse(pixels(a).unwrap_or(0)),
+            std::cmp::Reverse(a.file.size),
+            p.chars().count(),
+            p.to_lowercase(),
+        )
+    };
+    // Familia por contenido: (ancla, tipo, es maestro).
+    let mut family_of_content: HashMap<u32, (usize, VersionKind, bool)> = HashMap::new();
+    // Versiones extra conservadas: rep → (rep del maestro, tipo).
+    let mut extra_of: HashMap<usize, (usize, VersionKind)> = HashMap::new();
+    // Ancla → rep del maestro (el ancla misma si está en la biblioteca).
+    let mut family_master: HashMap<usize, usize> = HashMap::new();
+    for (&anchor, clones) in &fam_members {
+        let has_raw = an[cands[anchor].rep].media_kind() == Some(MediaKind::Raw);
+        let anchor_kind = if has_raw {
+            VersionKind::Raw
+        } else if camera_like_software(&an[cands[anchor].rep]) {
+            VersionKind::CameraJpeg
+        } else {
+            VersionKind::Export
+        };
+        let mut members: Vec<(usize, VersionKind)> = vec![(anchor, anchor_kind)];
+        for &ci in clones {
+            let k = match clone_of[ci].unwrap().1 {
+                ExclusionReason::RawTwin => VersionKind::CameraJpeg,
+                ExclusionReason::Resized => VersionKind::Resized,
+                _ => VersionKind::Export,
+            };
+            members.push((ci, k));
+        }
+        // Clase de exclusión de un clon según su tipo (un RAW descartado frente a su JPG queda
+        // como `RawTwin` del JPG; un JPG de cámara, como `RawTwin` si hay RAW o `Export`).
+        let reason_for = |k: VersionKind| match k {
+            VersionKind::Raw => ExclusionReason::RawTwin,
+            VersionKind::CameraJpeg if has_raw => ExclusionReason::RawTwin,
+            VersionKind::CameraJpeg | VersionKind::Export => ExclusionReason::Export,
+            VersionKind::Resized => ExclusionReason::Resized,
+        };
+        let content = |ci: usize| an[cands[ci].rep].content_id;
+        let library_master = cands[anchor].library;
+
+        // Maestro: el elegido a mano o el primero según la política. Con el ancla en la
+        // biblioteca, el maestro es ella y no se puede cambiar.
+        let mut ordered = members.clone();
+        ordered.sort_by_key(|&(ci, k)| order_key(ci, k));
+        let mut master = if library_master.is_some() {
+            anchor
+        } else {
+            ordered.iter().find(|&&(ci, _)| forced.contains(&content(ci))).unwrap_or(&ordered[0]).0
+        };
+        let mut kept: Vec<usize> = vec![master];
+        for &(ci, k) in &ordered {
+            if ci != master && policy.rule(k) == KeepRule::Always {
+                kept.push(ci);
             }
-            clone_of[nm] = None;
-            clone_of[mi] = Some((nm, reason));
         }
-    }
-    // Clones desmarcados: se importan como fotos propias.
-    let keep = contents_of(&input.decisions.keep_clones);
-    for ci in 0..cands.len() {
-        if keep.contains(&an[cands[ci].rep].content_id) {
-            clone_of[ci] = None;
+        let mut extras = kept.len() - 1;
+        for &(ci, k) in &ordered {
+            if ci != master
+                && !kept.contains(&ci)
+                && policy.rule(k) == KeepRule::AsExtra
+                && policy.max_extras.is_none_or(|max| (extras as u64) < max as u64)
+            {
+                kept.push(ci);
+                extras += 1;
+            }
         }
-    }
-    for ci in 0..cands.len() {
-        if let Some((mi, reason)) = clone_of[ci] {
-            fate[cands[ci].rep] = Some(match cands[mi].library {
-                Some(item) => Fate::Exclude { reason, keeper: None, library_item: Some(item) },
-                None => Fate::Exclude { reason, keeper: Some(cands[mi].rep), library_item: None },
-            });
+        for &(ci, _) in &ordered {
+            if force_keep.contains(&content(ci)) && !kept.contains(&ci) {
+                kept.push(ci);
+            }
+        }
+        for &(ci, _) in &ordered {
+            let lib_anchor = library_master.is_some() && ci == anchor;
+            if force_clone.contains(&content(ci)) && kept.len() > 1 && !lib_anchor {
+                kept.retain(|&x| x != ci);
+            }
+        }
+        if !kept.contains(&master) {
+            master = ordered.iter().find(|&&(ci, _)| kept.contains(&ci)).unwrap().0;
+        }
+        family_master.insert(anchor, cands[master].rep);
+
+        for &(ci, k) in &members {
+            let rep = cands[ci].rep;
+            family_of_content.insert(content(ci), (anchor, k, ci == master && library_master.is_none()));
+            if library_master.is_some() && ci == anchor {
+                continue;
+            }
+            if ci == master {
+                fate[rep] = None;
+            } else if kept.contains(&ci) {
+                fate[rep] = None;
+                if library_master.is_none() {
+                    extra_of.insert(rep, (cands[master].rep, k));
+                }
+            } else {
+                fate[rep] = Some(match library_master {
+                    Some(item) => Fate::Exclude { reason: reason_for(k), keeper: None, library_item: Some(item) },
+                    None => Fate::Exclude { reason: reason_for(k), keeper: Some(cands[master].rep), library_item: None },
+                });
+            }
         }
     }
 
@@ -636,7 +765,7 @@ pub fn build(input: &PlanInput) -> Plan {
     }
     let mut pending: Vec<Pending> = Vec::new();
     for &k in &keepers {
-        if fate[k].is_some() {
+        if fate[k].is_some() || extra_of.contains_key(&k) {
             continue;
         }
         let res = dates.get(&an[k].content_id).copied().unwrap_or(DateResolution { date: None, suggestion: None });
@@ -674,10 +803,43 @@ pub fn build(input: &PlanInput) -> Plan {
     };
     pending.sort_by_cached_key(sort_key);
     let mut alloc = NameAllocator::new(&input.library.taken_stems);
+    let mut named: HashMap<usize, (String, String, Category, Option<crate::model::ResolvedDate>)> = HashMap::new();
     for p in pending {
         let stem = alloc.allocate(&p.dir, &p.base);
         let dest_rel = join_rel(&p.dir, &stem, &normalize_ext(&an[p.i].file.ext));
         fate[p.i] = Some(Fate::Import { dest_rel, category: p.category, date: p.date });
+        named.insert(p.i, (p.dir, stem, p.category, p.date));
+    }
+    // Versiones extra: raíz del maestro con etiqueta (`(jpg)`, `(export)`, `(export 2)`,
+    // `(reducida)`, `(raw)`), en orden de maestro, prioridad y calidad.
+    let mut extras: Vec<(usize, usize, VersionKind)> = extra_of.iter().map(|(&r, &(m, k))| (r, m, k)).collect();
+    extras.sort_by_cached_key(|&(r, m, k)| {
+        let a = &an[r];
+        let p = a.file.path.to_string_lossy();
+        (
+            an[m].file.path.to_string_lossy().to_lowercase(),
+            priority_of(k),
+            std::cmp::Reverse(pixels(a).unwrap_or(0)),
+            std::cmp::Reverse(a.file.size),
+            p.chars().count(),
+            p.to_lowercase(),
+        )
+    });
+    let mut label_count: HashMap<(usize, VersionKind), u32> = HashMap::new();
+    for (r, m, k) in extras {
+        let Some((dir, stem, category, date)) = named.get(&m).cloned() else { continue };
+        let count = label_count.entry((m, k)).or_insert(0);
+        *count += 1;
+        let label = match k {
+            VersionKind::Raw => "raw",
+            VersionKind::CameraJpeg => "jpg",
+            VersionKind::Export => "export",
+            VersionKind::Resized => "reducida",
+        };
+        let base = if *count == 1 { format!("{stem} ({label})") } else { format!("{stem} ({label} {count})") };
+        let extra_stem = alloc.allocate(&dir, &base);
+        let dest_rel = join_rel(&dir, &extra_stem, &normalize_ext(&an[r].file.ext));
+        fate[r] = Some(Fate::Import { dest_rel, category, date });
     }
 
     // 7. Compañeros.
@@ -782,6 +944,11 @@ pub fn build(input: &PlanInput) -> Plan {
         near_groups: input.near_groups.len() as u64,
         ..PlanSummary::default()
     };
+    // Ids de familia en orden de ruta del maestro (o del ancla en la biblioteca).
+    let mut fam_keys: Vec<(usize, usize)> = family_master.iter().map(|(&a, &m)| (a, m)).collect();
+    fam_keys.sort_by(|x, y| path_order(&an[x.1].file.path, &an[y.1].file.path));
+    let family_ids: HashMap<usize, u32> = fam_keys.iter().enumerate().map(|(n, &(a, _))| (a, n as u32 + 1)).collect();
+
     let mut entries = Vec::with_capacity(kept.len());
     for &i in &kept {
         let a = &an[i];
@@ -827,7 +994,29 @@ pub fn build(input: &PlanInput) -> Plan {
             }
             Final::Orphan => unreachable!(),
         };
-        entries.push(PlanEntry { source_index: i, source: a.file.path.clone(), size: a.file.size, hash: a.hash, action });
+        // Familia: todos los miembros que entran o son clones (también sus copias idénticas).
+        let in_family = match &action {
+            PlanAction::Import { .. } => true,
+            PlanAction::Exclude { reason, .. } => is_clone_reason(*reason),
+            PlanAction::Companion { .. } => false,
+        };
+        let family = if media && in_family {
+            family_of_content.get(&a.content_id).map(|&(anchor, kind, is_master)| FamilyRef {
+                id: family_ids[&anchor],
+                kind,
+                master: is_master && matches!(action, PlanAction::Import { .. }),
+            })
+        } else {
+            None
+        };
+        entries.push(PlanEntry {
+            source_index: i,
+            source: a.file.path.clone(),
+            size: a.file.size,
+            hash: a.hash,
+            action,
+            family,
+        });
     }
     summary.other_files += (n - kept.len()) as u64;
 

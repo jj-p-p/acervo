@@ -50,6 +50,17 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/**
+ * Bytes acumulados de los primeros `done` de `total` archivos: fotos de ~9 MB y unos pocos
+ * videos de ~600 MB repartidos, para que el avance por bytes difiera del avance por cantidad.
+ */
+function mockBytes(done: number, total: number): number {
+  if (total <= 0) return 0;
+  const n = Math.round(done);
+  const videos = Math.floor((n * n) / total / 25);
+  return (n - videos) * 9_000_000 + videos * 600_000_000;
+}
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const pick = <T>(rng: () => number, list: readonly T[]): T => list[Math.floor(rng() * list.length)];
 const hexOf = (rng: () => number) =>
@@ -753,7 +764,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     },
     itemsAdjustDate: async (ids, adj: DateAdjustment) => {
       for (let i = 0; i < ids.length; i++) {
-        emit({ job: "adjust", stage: "adjust", done: i, total: ids.length, detail: null });
+        emit({ job: "adjust", stage: "adjust", done: i, total: ids.length, detail: null, bytesDone: 0, bytesTotal: 0 });
         await sleep(5);
       }
       let renamed = 0;
@@ -803,6 +814,9 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
             done: total === 0 ? k * 37 : Math.round((total * k) / steps),
             total,
             detail: `${sources[0]}\\DCIM\\100MSDCF\\DSC0${1200 + k}.ARW`,
+            // Solo el análisis lee archivos completos: mide bytes, con videos repartidos.
+            bytesDone: stages[s] === "analyze" ? mockBytes((total * k) / steps, total) : 0,
+            bytesTotal: stages[s] === "analyze" ? mockBytes(total, total) : 0,
           });
           await sleep(70);
         }
@@ -895,7 +909,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       while (done < total) {
         if (cancel) break;
         done = Math.min(total, done + Math.max(1, Math.floor(total / 40)));
-        emit({ job: "execute", stage: "execute", done, total, detail: `2019/03/2019-03-12 18.42.${String(done % 60).padStart(2, "0")}.arw` });
+        emit({ job: "execute", stage: "execute", done, total, detail: `2019/03/2019-03-12 18.42.${String(done % 60).padStart(2, "0")}.arw`, bytesDone: mockBytes(done, total), bytesTotal: mockBytes(total, total) });
         await sleep(60);
       }
       const batchId = db.batches.length + 1;
@@ -933,7 +947,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       if (!b) throw new Error("Lote desconocido.");
       if (b.state === "undone") throw new Error("Ese lote ya se deshizo.");
       for (let k = 0; k <= 10; k++) {
-        emit({ job: "undo", stage: "undo", done: k * 10, total: 100, detail: null });
+        emit({ job: "undo", stage: "undo", done: k * 10, total: 100, detail: null, bytesDone: 0, bytesTotal: 0 });
         await sleep(50);
       }
       db.items = db.items.filter((i) => !b.itemIds.includes(i.id));
@@ -959,7 +973,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       const chosen = o.classes.filter((c) => classes.includes(c.class));
       const total = chosen.reduce((n, c) => n + c.count, 0);
       for (let k = 0; k <= 20; k++) {
-        emit({ job: "release", stage: "stage", done: Math.round((total * k) / 20), total, detail: "D:\\Fotos\\DSC01234.ARW" });
+        emit({ job: "release", stage: "stage", done: Math.round((total * k) / 20), total, detail: "D:\\Fotos\\DSC01234.ARW", bytesDone: 0, bytesTotal: 0 });
         await sleep(60);
       }
       const skipped = [{ path: "D:\\Fotos\\viejo\\IMG_0007.JPG", error: "Cambió desde la importación: ya no es idéntico a la copia de la biblioteca." }];
@@ -978,7 +992,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       if (staged === undefined) throw new Error("No hay archivos preparados en ese lote.");
       if (confirmCount !== staged) throw new Error("La cantidad escrita no coincide con lo preparado. No se eliminó nada.");
       for (let k = 0; k <= 20; k++) {
-        emit({ job: "release", stage: "delete", done: Math.round((staged * k) / 20), total: staged, detail: null });
+        emit({ job: "release", stage: "delete", done: Math.round((staged * k) / 20), total: staged, detail: null, bytesDone: 0, bytesTotal: 0 });
         await sleep(60);
       }
       releaseStaged.delete(releaseBatchId);

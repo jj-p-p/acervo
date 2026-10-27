@@ -51,6 +51,13 @@ export function createTauriBackend(): Backend {
     batchUndo: (id) => invoke("batch_undo", { id }),
     quarantineOpen: () => invoke("quarantine_open"),
 
+    releaseOverview: (importBatchId) => invoke("release_overview", { importBatchId }),
+    // El contrato nombra el argumento `class` (palabra reservada en TS, por eso `cls` aquí).
+    releaseCandidates: (importBatchId, cls, offset, limit) =>
+      invoke("release_candidates", { importBatchId, class: cls, offset, limit }),
+    releaseStage: (importBatchId, classes) => invoke("release_stage", { importBatchId, classes }),
+    releaseDelete: (releaseBatchId, confirmCount) => invoke("release_delete", { releaseBatchId, confirmCount }),
+
     peopleList: () => invoke("people_list"),
     faceClusters: (offset, limit) => invoke("face_clusters", { offset, limit }),
     clusterAssign: (clusterId, personId, newName) => invoke("cluster_assign", { clusterId, personId, newName }),

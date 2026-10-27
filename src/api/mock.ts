@@ -24,6 +24,9 @@ import type {
   PlanRow,
   PlanSection,
   PlanView,
+  ReleaseCandidate,
+  ReleaseClass,
+  ReleaseOverview,
   Settings,
 } from "./types.ts";
 import { formatCivil, fromSeconds, parseCivil, shiftText, toSeconds } from "../lib/datetime.ts";
@@ -445,6 +448,36 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
   let facesPaused = false;
   let facesPending = 412;
   const listeners = new Set<(p: JobProgress) => void>();
+  const releaseStaged = new Map<number, number>();
+  const releaseOverview = (importBatchId: number): ReleaseOverview => ({
+    importBatchId,
+    classes: [
+      { class: "in_library", count: 2412, bytes: 2412 * 8_700_000 },
+      { class: "raw_twins", count: 6, bytes: 6 * 6_100_000 },
+      { class: "near_discarded", count: 3, bytes: 3 * 2_300_000 },
+    ],
+    perVolume: [
+      { volume: "D:\\", bytes: 1800 * 8_700_000 },
+      { volume: "E:\\", bytes: 612 * 8_700_000 },
+    ],
+  });
+  const releaseCandidates = (importBatchId: number, cls: ReleaseClass): ReleaseCandidate[] => {
+    const count = releaseOverview(importBatchId).classes.find((c) => c.class === cls)?.count ?? 0;
+    const pool = db.items.filter((i) => (cls === "raw_twins" ? i.kind === "raw" : i.kind === "image"));
+    return Array.from({ length: count }, (_, i) => {
+      const keeper = pool[(i * 37) % pool.length];
+      const disk = i % 3 === 0 ? "E" : "D";
+      const name = cls === "raw_twins" ? `DSC0${3000 + i}.JPG` : cls === "near_discarded" ? `IMG-2019031${i}-WA0001.jpg` : `DSC0${1000 + i}.ARW`;
+      return {
+        original: `${disk}:\\Fotos\\${cls === "near_discarded" ? "WhatsApp" : "DCIM"}\\${name}`,
+        size: cls === "raw_twins" ? 6_100_000 : cls === "near_discarded" ? 2_300_000 : 8_700_000,
+        class: cls,
+        hash: cls === "in_library" ? keeper.hash : keeper.hash.split("").reverse().join(""),
+        keeperItemId: keeper.id,
+        keeperHash: keeper.hash,
+      };
+    });
+  };
   const emit = (p: JobProgress) => listeners.forEach((l) => l(p));
   const byId = new Map<number, ItemDetail>();
   const reindex = () => {
@@ -712,6 +745,48 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       return { restored: b.mode === "move" ? b.items : 0, removed: b.mode === "copy" ? b.items : 0, problems: [] };
     },
     quarantineOpen: async () => {},
+
+    releaseOverview: async (importBatchId) => {
+      await sleep(120);
+      const b = db.batches.find((x) => x.id === importBatchId && x.kind === "import");
+      if (!b) throw new Error("Lote de importación desconocido.");
+      return releaseOverview(importBatchId);
+    },
+    releaseCandidates: async (importBatchId, cls, offset, limit) => {
+      await sleep(80);
+      const all = releaseCandidates(importBatchId, cls);
+      return { total: all.length, candidates: all.slice(offset, offset + limit) };
+    },
+    releaseStage: async (importBatchId, classes) => {
+      const o = releaseOverview(importBatchId);
+      const chosen = o.classes.filter((c) => classes.includes(c.class));
+      const total = chosen.reduce((n, c) => n + c.count, 0);
+      for (let k = 0; k <= 20; k++) {
+        emit({ job: "release", stage: "stage", done: Math.round((total * k) / 20), total, detail: "D:\\Fotos\\DSC01234.ARW" });
+        await sleep(60);
+      }
+      const skipped = [{ path: "D:\\Fotos\\viejo\\IMG_0007.JPG", error: "Cambió desde la importación: ya no es idéntico a la copia de la biblioteca." }];
+      const releaseBatchId = db.batches.length + 1;
+      const staged = total - skipped.length;
+      db.batches.unshift({
+        id: releaseBatchId, kind: "release", mode: null, startedAt: "2026-10-27 13:00:00", finishedAt: "2026-10-27 13:00:04",
+        state: "done", items: staged, sources: [], itemIds: [],
+      });
+      releaseStaged.set(releaseBatchId, staged);
+      const bytes = chosen.reduce((n, c) => n + c.bytes, 0);
+      return { releaseBatchId, staged, deleted: 0, bytes, skipped, cancelled: false };
+    },
+    releaseDelete: async (releaseBatchId, confirmCount) => {
+      const staged = releaseStaged.get(releaseBatchId);
+      if (staged === undefined) throw new Error("No hay archivos preparados en ese lote.");
+      if (confirmCount !== staged) throw new Error("La cantidad escrita no coincide con lo preparado. No se eliminó nada.");
+      for (let k = 0; k <= 20; k++) {
+        emit({ job: "release", stage: "delete", done: Math.round((staged * k) / 20), total: staged, detail: null });
+        await sleep(60);
+      }
+      releaseStaged.delete(releaseBatchId);
+      return { releaseBatchId, staged, deleted: staged, bytes: staged * 8_700_000, skipped: [], cancelled: false };
+    },
 
     peopleList: async () =>
       db.people.map((p) => {

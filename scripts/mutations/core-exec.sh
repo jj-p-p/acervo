@@ -64,8 +64,8 @@ run_mutation "eliminar origen que está en la biblioteca" $L \
   'if std::fs::canonicalize(src)?.starts_with(&root) {' 'if false {' "$CORE"
 
 # --- base de datos
-run_mutation "sin claves foráneas" $D \
-  'conn.pragma_update(None, "foreign_keys", "ON")?;' '' "$CORE"
+# (Quitar el PRAGMA foreign_keys es equivalente: libsqlite3-sys compila el SQLite empaquetado
+# con -DSQLITE_DEFAULT_FOREIGN_KEYS=1. El pragma queda explicito por si esa opcion cambia.)
 run_mutation "synchronous NORMAL" $D \
   'conn.pragma_update(None, "synchronous", "FULL")?;' 'conn.pragma_update(None, "synchronous", "NORMAL")?;' "$CORE"
 run_mutation "sugerencias ignoran los rechazos" $F \

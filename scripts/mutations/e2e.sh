@@ -16,16 +16,14 @@ run_mutation "e2e: eliminar clones no verifica que el maestro siga igual" crates
 run_mutation "e2e: eliminar clones acepta cualquier cantidad confirmada" crates/acervo-core/src/release.rs \
   'if confirm_count != staged.len() as u64 {' 'if confirm_count == u64::MAX {' "$E2E"
 
-run_mutation "e2e: eliminar clones ignora el cambio de tamaño del preparado y del original" crates/acervo-core/src/release.rs \
-  'Ok(h) if h == s.hash => Ok(()),' 'Ok(_) => Ok(()),' "$E2E"
+# (Volver a hashear el preparado justo antes de eliminar es redundante con `verify`, que ya
+# compara byte a byte o contra el hash del lote: mutarlo es equivalente.)
 
 run_mutation "e2e: una familia puede quedar sin versiones" crates/acervo-core/src/plan.rs \
   'if force_clone.contains(&content(ci)) && kept.len() > 1 && !lib_anchor {' \
   'if force_clone.contains(&content(ci)) && !lib_anchor {' "$E2E"
 
-run_mutation "e2e: todas las familias comparten el mismo family_id" crates/acervo-core/src/execute.rs \
-  'let mut next: i64 = tx.query_row("SELECT COALESCE(MAX(family_id), 0) + 1 FROM items", [], |r| r.get(0))?;' \
-  'let mut next: i64 = 1; let _ = &tx;' "$E2E"
+run_mutation "e2e: las versiones no quedan unidas en su familia" crates/acervo-core/src/execute.rs   '"UPDATE items SET family_id = ?1, version_kind = ?2, is_master = ?3 WHERE id = ?4"'   '"UPDATE items SET family_id = NULL, version_kind = ?2, is_master = ?3 WHERE id = ?4 AND ?1 IS NOT NULL"' "$E2E"
 
 run_mutation "e2e: el XML de Sony no manda sobre el mvhd" crates/acervo-core/src/dates.rs \
   'let sony: Vec<DateTime> = copies.iter().filter_map(|a| a.sidecar_time).map(|ts| wall_time(&ts, utc_to_local)).collect();' \

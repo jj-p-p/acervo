@@ -105,11 +105,23 @@ pub struct FaultFs {
     pub panic: bool,
     pub ops: AtomicUsize,
     pub removed: Mutex<Vec<PathBuf>>,
+    /// Número (desde 1) de la copia cuyo destino queda corrupto (un byte invertido), como un
+    /// disco que escribe mal.
+    pub corrupt_copy_at: Option<usize>,
+    pub copies: AtomicUsize,
 }
 
 impl FaultFs {
     pub fn new(volumes: Vec<PathBuf>) -> FaultFs {
-        FaultFs { volumes, fail_at: None, panic: false, ops: AtomicUsize::new(0), removed: Mutex::new(Vec::new()) }
+        FaultFs {
+            volumes,
+            fail_at: None,
+            panic: false,
+            ops: AtomicUsize::new(0),
+            removed: Mutex::new(Vec::new()),
+            corrupt_copy_at: None,
+            copies: AtomicUsize::new(0),
+        }
     }
 
     fn volume(&self, p: &Path) -> usize {
@@ -131,7 +143,15 @@ impl FaultFs {
 impl FsOps for FaultFs {
     fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
         self.tick("copia")?;
-        StdFs.copy_no_replace(src, dst)
+        StdFs.copy_no_replace(src, dst)?;
+        let n = self.copies.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.corrupt_copy_at == Some(n) {
+            let mut b = std::fs::read(dst)?;
+            let last = b.len() - 1;
+            b[last] ^= 0x01;
+            std::fs::write(dst, b)?;
+        }
+        Ok(())
     }
 
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {

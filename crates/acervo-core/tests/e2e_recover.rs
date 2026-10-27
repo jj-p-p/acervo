@@ -159,3 +159,34 @@ fn reopening_twice_is_harmless() {
     assert_eq!(sources_snapshot(&w), src1);
     assert_no_content_lost(&w, &before);
 }
+
+#[test]
+fn a_corrupted_copy_is_rejected_and_its_source_is_kept() {
+    // Un disco que escribe mal la N-ésima copia: esa importación falla, el original queda en
+    // su lugar (también al mover entre volúmenes) y nada corrupto entra a la biblioteca.
+    for (mode, cross) in [(ImportMode::Copy, false), (ImportMode::Move, true)] {
+        for n in 1..=4 {
+            let w = World::new();
+            let roots = small_world(&w);
+            let before = sources_snapshot(&w);
+            let mut fs = FaultFs::new(if cross { roots.clone() } else { Vec::new() });
+            let flow = analyze_and_plan(&w.lib, &w.thumbs, &roots, PlanDecisions::default(), &fs, &TestPlatform, None);
+            fs.corrupt_copy_at = Some(n);
+            let report = run(&w.lib, &flow, mode, &fs);
+            let ctx = format!("{mode:?} entre volúmenes={cross} copia {n}");
+            // Falla ese archivo (y su compañero, si lo tiene); el resto sigue.
+            assert!(!report.failed.is_empty() && report.failed.len() <= 2, "{ctx}: {:?}", report.failed);
+            let src_hashes: std::collections::HashSet<_> = before.values().map(|v| v.0).collect();
+            for (rel, h) in library_files(&w) {
+                assert!(src_hashes.contains(&h), "{ctx}: entró una copia corrupta: {rel}");
+            }
+            assert_no_content_lost(&w, &before);
+            assert_db_matches_disk(&w);
+            let now = sources_snapshot(&w);
+            for f in &report.failed {
+                let rel = rel_of(&w, std::path::Path::new(&f.path));
+                assert_eq!(now.get(&rel), before.get(&rel), "{ctx}: el original de {rel} no quedó intacto");
+            }
+        }
+    }
+}

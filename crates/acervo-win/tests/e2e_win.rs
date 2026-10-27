@@ -19,11 +19,30 @@ use e2e_support::*;
 /// JPEG real (WIC) de la imagen de `seed` a `w`x`h`, con un píxel alterado según `variant`
 /// para que dos fotos idénticas a la vista tengan bytes distintos.
 fn real_jpeg(seed: u64, w: u32, h: u32, variant: u8) -> Vec<u8> {
+    edited_jpeg(seed, w, h, variant, 0, 0, 92)
+}
+
+/// Como `real_jpeg`, con una rampa de brillo, ruido determinista de amplitud `noise` y la
+/// calidad indicada: así se parecen a una edición o a una recompresión de WhatsApp reales.
+fn edited_jpeg(seed: u64, w: u32, h: u32, variant: u8, ramp: i16, noise: u8, quality: u8) -> Vec<u8> {
     let mut img = render(seed, w, h);
     img.data[0] = img.data[0].wrapping_add(variant.wrapping_mul(40));
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let width = w as usize;
+    for (i, v) in img.data.iter_mut().enumerate() {
+        // Rampa de brillo de izquierda a derecha (`ramp` en el borde derecho), como un ajuste
+        // de exposición graduado o una viñeta.
+        let col = (i / 3) % width;
+        let brightness = (ramp as i32 * col as i32 / width as i32) as i16;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let n = if noise > 0 { (x % (2 * noise as u64 + 1)) as i16 - noise as i16 } else { 0 };
+        *v = (*v as i16 + brightness + n).clamp(0, 255) as u8;
+    }
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("x.jpg");
-    WinPlatform.encode_jpeg(&img, &out, 92).unwrap();
+    WinPlatform.encode_jpeg(&img, &out, quality).unwrap();
     std::fs::read(out).unwrap()
 }
 
@@ -43,14 +62,14 @@ fn build_real_world(w: &World) -> Vec<std::path::PathBuf> {
 
     let b = shot(d_b(), 202, 1500, 1000);
     let b_jpg = with_exif(&real_jpeg(202, 1500, 1000, 0), &b);
-    w.put("D1/DCIM/_DSC0003.ARW", &arw_with_preview(&b, &real_jpeg(202, 960, 640, 0)));
+    w.put("D1/DCIM/_DSC0003.ARW", &arw_with_preview(&b, &edited_jpeg(202, 960, 640, 0, 30, 8, 75)));
     w.put("D1/DCIM/_DSC0003.JPG", &b_jpg);
     let mut e = b.clone();
     e.software = Some("Adobe Photoshop Lightroom Classic 12.0 (Windows)");
     e.width = 750;
     e.height = 500;
-    w.put("D2/lightroom/_DSC0003-Edit.jpg", &with_exif(&real_jpeg(202, 750, 500, 0), &e));
-    w.put("D2/WhatsApp/IMG-20200501-WA0007.jpg", &real_jpeg(202, 600, 400, 0));
+    w.put("D2/lightroom/_DSC0003-Edit.jpg", &with_exif(&edited_jpeg(202, 750, 500, 0, 60, 6, 85), &e));
+    w.put("D2/WhatsApp/IMG-20200501-WA0007.jpg", &edited_jpeg(202, 600, 400, 0, -45, 14, 35));
 
     for i in 0..3u8 {
         let mut s = shot(d_burst(), 300, 1500, 1000);
@@ -74,6 +93,15 @@ fn real_windows_pipeline_detects_clones_moves_and_undoes() {
     for a in &flow.analysis.analyzed {
         assert!(a.dhash.is_some(), "sin dHash real: {}", a.file.path.display());
     }
+    let dh = |rel: &str| {
+        flow.analysis.analyzed.iter().find(|a| rel_of(&w, &a.file.path) == rel).unwrap().dhash.unwrap()
+    };
+    let master = dh("D1/DCIM/_DSC0003.ARW");
+    // Las versiones no son píxel a píxel iguales al maestro: el dHash real difiere un poco
+    // (vista previa del RAW frente al JPG, recompresión de WhatsApp) y aun así se detectan.
+    let dist = |rel: &str| (master ^ dh(rel)).count_ones();
+    assert!((1..=acervo_core::plan::TWIN_MAX_DISTANCE).contains(&dist("D1/DCIM/_DSC0003.JPG")));
+    assert!((1..=3).contains(&dist("D2/WhatsApp/IMG-20200501-WA0007.jpg")));
 
     let ex = exclusions(&w, &flow.plan);
     let expect: BTreeMap<String, ExclusionReason> = [

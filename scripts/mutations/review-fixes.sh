@@ -85,3 +85,31 @@ run_mutation "el escaneo recorre la preparación de clones" crates/acervo-core/s
 # Hallazgo 11: ajuste de fecha.
 run_mutation "el ajuste no actualiza la base si no puede revertir" crates/acervo-core/src/adjust.rs \
   'if stuck.contains(&k) {' 'if false {' "$CORE"
+
+# Error A de punta a punta: clones de un maestro que ya está en la biblioteca.
+run_mutation "los ítems de la biblioteca no entran como candidatos" crates/acervo-core/src/plan.rs \
+  'cands.push(Cand { rep: n + v, members: vec![n + v], library: Some(*item) });' '' "$CORE"
+run_mutation "el índice no lleva la captura EXIF" crates/acervo-core/src/library.rs \
+  '.map(|dt| (dt, r.get::<_, Option<i64>>(12).ok().flatten().map(|v| v as u16))),' \
+  '.map(|dt| (dt, r.get::<_, Option<i64>>(12).ok().flatten().map(|v| v as u16))).filter(|_| false),' "$CORE"
+run_mutation "la importación no guarda la captura EXIF" crates/acervo-core/src/execute.rs \
+  'exif.map(|(dt, _)| fmt_capture(&dt)),' 'None::<String>,' "$CORE"
+run_mutation "el gemelo se busca por el nombre de la biblioteca y no el de origen" crates/acervo-core/src/plan.rs \
+  '    let name = if f.original_name.is_empty() {' '    let name = if true {' "$CORE"
+run_mutation "una versión extra de la biblioteca ancla familias" crates/acervo-core/src/plan.rs \
+  '|f| f.family_id.is_none() || f.is_master' '|_| true' "$CORE"
+run_mutation "las versiones de la biblioteca no ocupan cupo" crates/acervo-core/src/plan.rs \
+  'let mut extras = kept.len() - 1 + library_master.map_or(0, lib_extras_of);' 'let mut extras = kept.len() - 1;' "$CORE"
+
+# Error B: la versión nueva se une a su familia con la etiqueta siguiente.
+run_mutation "la versión nueva no se nombra con la raíz del maestro de la biblioteca" crates/acervo-core/src/plan.rs \
+  'match named.get(&m).or_else(|| lib_name.get(&m)) {' 'match named.get(&m) {' "$CORE"
+run_mutation "la versión nueva no lleva el enlace a la familia de la biblioteca" crates/acervo-core/src/plan.rs \
+  'library_item: cands[anchor].library,' 'library_item: None,' "$CORE"
+run_mutation "execute no une por el enlace de familia" crates/acervo-core/src/execute.rs \
+  '            _ => match f.library_item {
+                Some(item) => item,
+                None => continue,
+            },' '            _ => continue,' "$CORE"
+run_mutation "la migración v2 no completa la captura EXIF" crates/acervo-core/src/db.rs \
+  "UPDATE items SET exif_capture = capture WHERE date_source IN ('exif', 'exif_digitized');" '' "$CORE"

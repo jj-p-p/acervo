@@ -150,7 +150,6 @@ fn an_import_cannot_be_undone_while_its_clones_are_staged() {
 }
 
 #[test]
-#[ignore = "bug: 10"]
 fn rescanning_after_staging_ignores_the_staging_folder() {
     let (w, batch, _) = imported_world();
     let vol = w.volume_root();

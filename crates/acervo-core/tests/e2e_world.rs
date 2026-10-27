@@ -170,7 +170,6 @@ fn plan_is_identical_whatever_the_scan_order() {
 }
 
 #[test]
-#[ignore = "bug: 4"]
 fn a_burst_jpeg_of_another_shot_is_not_an_export_of_the_neighbouring_raw() {
     // Dos tomas de una ráfaga en el mismo segundo y con la misma imagen a la vista: la
     // primera en RAW + JPG, la segunda solo en JPG. La segunda es otra foto y debe entrar.

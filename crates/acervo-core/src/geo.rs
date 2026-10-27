@@ -57,8 +57,9 @@ fn wrap_lon_cell(c: i32) -> i32 {
     (c + 180).rem_euclid(360) - 180
 }
 
+/// Los rangos cerrados también rechazan NaN e infinitos.
 fn valid_coords(lat: f64, lon: f64) -> bool {
-    lat.is_finite() && lon.is_finite() && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
+    (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
 }
 
 /// Distancia de círculo máximo entre dos puntos, en km.
@@ -238,6 +239,12 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
         assert_eq!(p.region, None);
         assert_eq!(p.country, "España");
         assert!(p.distance_km > CITY_RADIUS_KM && p.distance_km < COUNTRY_RADIUS_KM);
+    }
+
+    #[test]
+    fn city_in_search_window_but_beyond_country_radius() {
+        // ~480 km al sur de Madrid: dentro de la ventana de celdas, fuera de los 300 km.
+        assert_eq!(idx().nearest(36.1, -3.70), None);
     }
 
     #[test]

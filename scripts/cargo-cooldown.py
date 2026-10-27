@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Release-age cooldown for Cargo, the equivalent of pnpm's minimumReleaseAge.
 
-Cargo has no built-in cooldown, so this script reads src-tauri/Cargo.lock,
+Cargo has no built-in cooldown, so this script reads the workspace Cargo.lock,
 asks crates.io when each locked version was published, and reports every
 crate younger than MIN_AGE_DAYS. With --apply it downgrades each offender to
 its newest semver-compatible version that is old enough, using
@@ -14,7 +14,7 @@ Usage, from the repo root:
 
 Only the crates.io API is contacted (read-only, one request per crate,
 throttled to about one per second as its usage policy asks). Responses are
-cached in src-tauri/target/cargo-cooldown-cache.json so reruns are fast.
+cached in target/cargo-cooldown-cache.json so reruns are fast.
 Path dependencies (the workspace's own crates) are skipped.
 """
 
@@ -29,12 +29,13 @@ from datetime import datetime, timedelta, timezone
 
 MIN_AGE_DAYS = 7
 MAX_ROUNDS = 6
-USER_AGENT = "rayao-cargo-cooldown (juanpbarrigaq@gmail.com)"
+USER_AGENT = "acervo-cargo-cooldown (juanpbarrigaq@gmail.com)"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CRATE_DIR = os.path.join(ROOT, "src-tauri")
+# Raíz del workspace de Acervo: un solo Cargo.lock para todos los crates.
+CRATE_DIR = ROOT
 LOCK = os.path.join(CRATE_DIR, "Cargo.lock")
-CACHE = os.path.join(CRATE_DIR, "target", "cargo-cooldown-cache.json")
+CACHE = os.path.join(ROOT, "target", "cargo-cooldown-cache.json")
 
 
 def parse_lock(path):

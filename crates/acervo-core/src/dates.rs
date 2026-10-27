@@ -316,6 +316,8 @@ pub(crate) mod tests {
             ("2019-02-29.jpg", None),
             ("20191332_120000.jpg", None),
             ("123456789012.jpg", None),
+            // Un número de 12 dígitos es ambiguo aunque empiece con una fecha válida.
+            ("IMG_201903121234.jpg", None),
             ("foto 19990101.jpg", nd(1999, 1, 1, None)),
             ("IMG_20190312_256199.jpg", nd(2019, 3, 12, None)),
         ];

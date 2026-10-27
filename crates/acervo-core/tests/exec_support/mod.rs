@@ -188,6 +188,8 @@ pub struct TestFs {
     pub tamper_source_after_copy: Option<usize>,
     /// El N-ésimo renombre (desde 1) falla.
     pub fail_rename: Option<usize>,
+    /// Los renombres con estos números (desde 1) fallan.
+    pub fail_renames: Vec<usize>,
     pub free: u64,
     /// La lectura sin caché ve otro contenido que la lectura normal (simula datos que el
     /// sistema todavía no escribió en el disco).
@@ -207,6 +209,7 @@ impl Default for TestFs {
             corrupt_copy: None,
             tamper_source_after_copy: None,
             fail_rename: None,
+            fail_renames: Vec::new(),
             free: u64::MAX / 2,
             stale_cache: false,
             fail_flush_dir: false,
@@ -249,7 +252,7 @@ impl FsOps for TestFs {
 
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
         let n = self.renames.fetch_add(1, Ordering::SeqCst) + 1;
-        if self.fail_rename == Some(n) {
+        if self.fail_rename == Some(n) || self.fail_renames.contains(&n) {
             return Err(io::Error::other("falla inyectada en el renombre"));
         }
         if self.volume(src) != self.volume(dst) {

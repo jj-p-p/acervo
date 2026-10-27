@@ -399,13 +399,13 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
     }
 
     // Disco, con reversión de lo hecho si algo falla.
-    let mut done: Vec<&FileMove> = Vec::new();
+    let mut done: Vec<usize> = Vec::new();
     let mut failure = None;
-    for f in &p.files {
+    for (k, f) in p.files.iter().enumerate() {
         let to = lib.abs(&f.to);
         let r = to.parent().map(|d| fs.create_dir_all(d)).unwrap_or(Ok(())).and_then(|()| fs.rename_no_replace(&lib.abs(&f.from), &to));
         match r {
-            Ok(()) => done.push(f),
+            Ok(()) => done.push(k),
             Err(e) => {
                 failure = Some(Error::Io(e));
                 break;
@@ -413,13 +413,33 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
         }
     }
     if let Some(err) = failure {
-        for f in done.iter().rev() {
-            let _ = fs.rename_no_replace(&lib.abs(&f.to), &lib.abs(&f.from));
+        // Lo que no se pudo devolver a su nombre anterior queda con el nombre nuevo: la base
+        // pasa a apuntar ahí y su operación queda hecha (deshacible), para que el archivo
+        // nunca quede sin registro (revisión independiente, hallazgo 11).
+        let mut stuck: Vec<usize> = Vec::new();
+        for &k in done.iter().rev() {
+            let f = &p.files[k];
+            if fs.rename_no_replace(&lib.abs(&f.to), &lib.abs(&f.from)).is_err() {
+                stuck.push(k);
+            }
         }
         let mut conn = lib.db().conn();
         let tx = conn.transaction()?;
-        for id in &op_ids {
-            tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![err.to_string(), id])?;
+        for (k, id) in op_ids.iter().enumerate() {
+            if stuck.contains(&k) {
+                let f = &p.files[k];
+                if let Some(c) = f.companion {
+                    tx.execute("UPDATE companions SET rel_path = ?1 WHERE id = ?2", params![f.to, c])?;
+                } else if let Some(i) = f.item {
+                    tx.execute("UPDATE items SET rel_path = ?1 WHERE id = ?2", params![f.to, i])?;
+                }
+                tx.execute(
+                    "UPDATE ops SET state = 'done', error = ?1 WHERE id = ?2",
+                    params![format!("no se pudo revertir tras: {err}; quedó con el nombre nuevo"), id],
+                )?;
+            } else {
+                tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![err.to_string(), id])?;
+            }
         }
         tx.commit()?;
         return Err(err);

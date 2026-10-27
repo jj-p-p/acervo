@@ -546,6 +546,8 @@ pub fn reason_str(r: ExclusionReason) -> &'static str {
         ExclusionReason::NearDuplicateDiscarded => "near_duplicate_discarded",
         ExclusionReason::Export => "export",
         ExclusionReason::Resized => "resized",
+        ExclusionReason::RawDiscarded => "raw_discarded",
+        ExclusionReason::CompanionOfExcluded => "companion_of_excluded",
         ExclusionReason::ExcludedFolder => "excluded_folder",
     }
 }
@@ -670,6 +672,8 @@ mod tests {
             ExclusionReason::NearDuplicateDiscarded,
             ExclusionReason::Export,
             ExclusionReason::Resized,
+            ExclusionReason::RawDiscarded,
+            ExclusionReason::CompanionOfExcluded,
             ExclusionReason::ExcludedFolder,
         ] {
             assert_eq!(serde_json::to_string(&r).unwrap(), format!("\"{}\"", reason_str(r)));

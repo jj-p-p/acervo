@@ -334,7 +334,11 @@ pub struct Family {
 pub fn is_clone_reason(r: ExclusionReason) -> bool {
     matches!(
         r,
-        ExclusionReason::Duplicate | ExclusionReason::RawTwin | ExclusionReason::Export | ExclusionReason::Resized
+        ExclusionReason::Duplicate
+            | ExclusionReason::RawTwin
+            | ExclusionReason::RawDiscarded
+            | ExclusionReason::Export
+            | ExclusionReason::Resized
     )
 }
 
@@ -442,9 +446,11 @@ pub fn build(input: &PlanInput) -> Plan {
         let Some(cands) = media_by_dir_stem.get(&key) else { continue };
         let photo = cands.iter().copied().find(|&j| {
             j != i && kind(j) == Some(MediaKind::Image) && fate[j].is_none() && {
+                // Sin fecha en alguno de los dos no hay forma de saber que son la misma toma:
+                // el video es independiente (revisión, hallazgo 3).
                 match (date_of(i), date_of(j)) {
                     (Some(a), Some(b)) => (a.dt.to_unix() - b.dt.to_unix()).abs() <= LIVE_PHOTO_MAX_SECONDS,
-                    _ => true,
+                    _ => false,
                 }
             }
         });
@@ -680,9 +686,10 @@ pub fn build(input: &PlanInput) -> Plan {
             members.push((ci, k));
         }
         // Clase de exclusión de un clon según su tipo (un RAW descartado frente a su JPG queda
-        // como `RawTwin` del JPG; un JPG de cámara, como `RawTwin` si hay RAW o `Export`).
+        // como `RawDiscarded` del JPG, con su propia clase y revisión; un JPG de cámara, como
+        // `RawTwin` si hay RAW o `Export`).
         let reason_for = |k: VersionKind| match k {
-            VersionKind::Raw => ExclusionReason::RawTwin,
+            VersionKind::Raw => ExclusionReason::RawDiscarded,
             VersionKind::CameraJpeg if has_raw => ExclusionReason::RawTwin,
             VersionKind::CameraJpeg | VersionKind::Export => ExclusionReason::Export,
             VersionKind::Resized => ExclusionReason::Resized,
@@ -899,7 +906,13 @@ pub fn build(input: &PlanInput) -> Plan {
                 },
                 Fate::CompanionOf { primary, kind } => match resolve_final(primary, fate, finals, depth + 1) {
                     Final::Import { dest_rel, .. } => Final::Companion { primary, kind, dest_rel },
-                    Final::Exclude { reason, keeper, library_item } => Final::Exclude { reason, keeper, library_item },
+                    // El compañero de algo que queda fuera no hereda su clase de clon: queda en
+                    // su lugar y nunca se propone para eliminar (revisión, hallazgo 3).
+                    Final::Exclude { .. } => Final::Exclude {
+                        reason: ExclusionReason::CompanionOfExcluded,
+                        keeper: Some(primary),
+                        library_item: None,
+                    },
                     Final::Companion { .. } | Final::Orphan => Final::Orphan,
                 },
             }
@@ -983,6 +996,8 @@ pub fn build(input: &PlanInput) -> Plan {
                         ExclusionReason::Duplicate => summary.duplicates += 1,
                         ExclusionReason::AlreadyInLibrary => summary.already_in_library += 1,
                         ExclusionReason::RawTwin => summary.raw_twins += 1,
+                        ExclusionReason::RawDiscarded => summary.raw_discarded += 1,
+                        ExclusionReason::CompanionOfExcluded => {}
                         ExclusionReason::Export => summary.exports += 1,
                         ExclusionReason::Resized => summary.resized += 1,
                         ExclusionReason::NearDuplicateDiscarded => summary.near_discarded += 1,
@@ -1025,7 +1040,10 @@ pub fn build(input: &PlanInput) -> Plan {
         matches!(
             finals.get(m),
             Some(Some(Final::Exclude {
-                reason: ExclusionReason::RawTwin | ExclusionReason::Export | ExclusionReason::Resized,
+                reason: ExclusionReason::RawTwin
+                    | ExclusionReason::RawDiscarded
+                    | ExclusionReason::Export
+                    | ExclusionReason::Resized,
                 ..
             }))
         )

@@ -105,6 +105,8 @@ const REASON_LABELS: Record<string, string> = {
   near_duplicate_discarded: "Parecida descartada",
   export: "Exportación del maestro",
   resized: "Versión reescalada del maestro",
+  raw_discarded: "RAW descartado (quedó el JPG)",
+  companion_of_excluded: "Acompaña a un archivo que quedó fuera (no se toca)",
   excluded_folder: "Carpeta excluida",
 };
 

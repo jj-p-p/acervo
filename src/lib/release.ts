@@ -4,15 +4,36 @@
 
 import type { ImportMode, ReleaseCandidate, ReleaseClass, ReleaseOverview } from "../api/types.ts";
 
-/** Clases que exigen revisión lado a lado antes de poder prepararse (ADR-0015). */
-export const NEEDS_REVIEW: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>(["exports", "resized", "near_discarded"]);
+/**
+ * Clases que exigen revisión lado a lado antes de poder prepararse (ADR-0015). Todo lo que no
+ * es idéntico byte a byte a algo de la biblioteca (revisión independiente, hallazgos 3 y 5).
+ */
+export const NEEDS_REVIEW: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>([
+  "raw_twins",
+  "raw_discarded",
+  "exports",
+  "resized",
+  "near_discarded",
+]);
+
+/** Clases que vienen desmarcadas: el usuario debe elegirlas a conciencia. */
+export const OFF_BY_DEFAULT: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>(["raw_twins", "raw_discarded"]);
 
 /** Orden de presentación: de más a menos segura. */
-export const CLASS_ORDER: ReleaseClass[] = ["duplicates", "raw_twins", "exports", "resized", "near_discarded", "in_library"];
+export const CLASS_ORDER: ReleaseClass[] = [
+  "duplicates",
+  "raw_twins",
+  "raw_discarded",
+  "exports",
+  "resized",
+  "near_discarded",
+  "in_library",
+];
 
 export const CLASS_LABELS: Record<ReleaseClass, string> = {
   duplicates: "Copias idénticas",
   raw_twins: "JPG gemelos de un RAW",
+  raw_discarded: "RAW descartados (en la biblioteca quedó el JPG)",
   exports: "Exportaciones",
   resized: "Reescaladas o recomprimidas",
   near_discarded: "Parecidas descartadas",
@@ -29,10 +50,16 @@ export function available(cls: ReleaseClass, mode: ImportMode | null): boolean {
   return cls !== "in_library" || mode === "copy";
 }
 
-/** Selección inicial: todas las clases disponibles con archivos (las que exigen revisión, también). */
+/**
+ * Selección inicial: las clases disponibles con archivos, salvo las que vienen desmarcadas
+ * (gemelos JPG y RAW descartados). Las que exigen revisión quedan marcadas pero bloqueadas
+ * hasta revisarlas.
+ */
 export function initialSelection(o: ReleaseOverview, mode: ImportMode | null): ReleaseSelection {
   const selected = new Set<ReleaseClass>();
-  for (const c of o.classes) if (c.count > 0 && available(c.class, mode)) selected.add(c.class);
+  for (const c of o.classes) {
+    if (c.count > 0 && available(c.class, mode) && !OFF_BY_DEFAULT.has(c.class)) selected.add(c.class);
+  }
   return { selected, reviewed: new Set() };
 }
 

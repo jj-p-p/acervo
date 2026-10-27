@@ -39,6 +39,8 @@ pub enum ReleaseClass {
     Duplicates,
     /// JPG gemelos de un RAW conservado.
     RawTwins,
+    /// RAW descartados porque se conservó su JPG (ajuste "Solo el JPG", ADR-0016).
+    RawDiscarded,
     /// Exportaciones o ediciones derivadas del maestro.
     Exports,
     /// Versiones reescaladas o recomprimidas del maestro.
@@ -47,10 +49,11 @@ pub enum ReleaseClass {
     NearDiscarded,
 }
 
-pub const ALL_CLASSES: [ReleaseClass; 6] = [
+pub const ALL_CLASSES: [ReleaseClass; 7] = [
     ReleaseClass::InLibrary,
     ReleaseClass::Duplicates,
     ReleaseClass::RawTwins,
+    ReleaseClass::RawDiscarded,
     ReleaseClass::Exports,
     ReleaseClass::Resized,
     ReleaseClass::NearDiscarded,
@@ -62,6 +65,7 @@ impl ReleaseClass {
             ReleaseClass::InLibrary => "in_library",
             ReleaseClass::Duplicates => "duplicates",
             ReleaseClass::RawTwins => "raw_twins",
+            ReleaseClass::RawDiscarded => "raw_discarded",
             ReleaseClass::Exports => "exports",
             ReleaseClass::Resized => "resized",
             ReleaseClass::NearDiscarded => "near_discarded",
@@ -78,6 +82,7 @@ impl ReleaseClass {
             ReleaseClass::InLibrary => "originales ya copiados",
             ReleaseClass::Duplicates => "duplicados",
             ReleaseClass::RawTwins => "gemelos JPG",
+            ReleaseClass::RawDiscarded => "RAW descartados",
             ReleaseClass::Exports => "exportaciones",
             ReleaseClass::Resized => "reescaladas",
             ReleaseClass::NearDiscarded => "parecidas descartadas",
@@ -96,6 +101,7 @@ impl ReleaseClass {
             ReleaseClass::InLibrary => &[],
             ReleaseClass::Duplicates => &["duplicate", "already_in_library"],
             ReleaseClass::RawTwins => &["raw_twin"],
+            ReleaseClass::RawDiscarded => &["raw_discarded"],
             ReleaseClass::Exports => &["export"],
             ReleaseClass::Resized => &["resized"],
             ReleaseClass::NearDiscarded => &["near_duplicate_discarded"],
@@ -201,6 +207,12 @@ fn import_batch_done(lib: &Library, batch: i64) -> Result<()> {
     }
 }
 
+/// `true` si la extensión de la ruta es de un medio (imagen, RAW o video).
+fn is_media_path(p: &str) -> bool {
+    let ext = Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    matches!(crate::scan::classify(&ext), crate::model::FileClass::Media(_))
+}
+
 /// Candidatos de las clases pedidas de un lote de importación terminado. Excluye lo que ya
 /// está en una preparación activa o se eliminó.
 pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseClass]) -> Result<Vec<ReleaseCandidate>> {
@@ -217,7 +229,7 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
              JOIN items i ON i.id = o.item_id AND i.pending = 0
              LEFT JOIN companions c ON c.id = o.companion_id AND c.pending = 0
              WHERE o.batch_id = ?1 AND o.kind = 'copy' AND o.state = 'done'
-               AND (o.companion_id IS NULL OR c.id IS NOT NULL)
+               AND o.companion_id IS NULL AND c.id IS NULL
                AND NOT EXISTS (SELECT 1 FROM ops r WHERE r.batch_id = o.batch_id AND r.kind = 'remove_source'
                                AND r.state = 'done' AND r.src = o.src)
              ORDER BY o.seq",
@@ -273,7 +285,13 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
         }
     }
 
-    for class in [ReleaseClass::RawTwins, ReleaseClass::Exports, ReleaseClass::Resized, ReleaseClass::NearDiscarded] {
+    for class in [
+        ReleaseClass::RawTwins,
+        ReleaseClass::RawDiscarded,
+        ReleaseClass::Exports,
+        ReleaseClass::Resized,
+        ReleaseClass::NearDiscarded,
+    ] {
         if !classes.contains(&class) {
             continue;
         }
@@ -313,6 +331,11 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
     )?;
     let mut filtered = Vec::with_capacity(out.len());
     for c in out {
+        // Solo medios: un compañero (.xmp, .aae, XML, .thm, .srt) nunca se propone para
+        // eliminar, aunque algún registro lo trajera (revisión, hallazgo 3).
+        if !is_media_path(&c.original) {
+            continue;
+        }
         if busy.query_row([&c.original], |_| Ok(())).optional()?.is_none() {
             filtered.push(c);
         }

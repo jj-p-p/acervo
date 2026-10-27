@@ -180,6 +180,12 @@ pub enum ExclusionReason {
     /// Versión reescalada o recomprimida del maestro, sin fecha de captura en común
     /// (WhatsApp, redes), con menos píxeles (ADR-0015).
     Resized,
+    /// RAW descartado porque la política conserva su JPG (ajuste "Solo el JPG", ADR-0016).
+    /// `keeper` es el JPG que quedó en la biblioteca.
+    RawDiscarded,
+    /// Compañero (`.xmp`, `.aae`, XML, video de Live Photo…) de un archivo que quedó fuera.
+    /// Nunca se propone para eliminar: queda en su lugar. `keeper` es su principal.
+    CompanionOfExcluded,
     /// Está en una carpeta que el usuario excluyó en la revisión.
     ExcludedFolder,
 }
@@ -345,6 +351,8 @@ pub struct PlanSummary {
     pub duplicates: u64,
     pub already_in_library: u64,
     pub raw_twins: u64,
+    /// RAW descartados frente a su JPG (ajuste "Solo el JPG").
+    pub raw_discarded: u64,
     pub exports: u64,
     pub resized: u64,
     /// Bytes de todos los clones (duplicados, gemelos, exportaciones, reescaladas).

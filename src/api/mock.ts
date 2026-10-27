@@ -450,7 +450,7 @@ function makePlan(sources: string[], mode: ImportMode, retention: RetentionPolic
       sources,
       summary: {
         scanned: 0, toImport: 0, toImportBytes: 0, companions: 0, duplicates: 0, alreadyInLibrary: 0,
-        rawTwins: 0, exports: 0, resized: 0, cloneBytes: 0, nearGroups: near.length, nearDiscarded: 0, undated: 0, screenshots: 0, excludedFolder: 0,
+        rawTwins: 0, rawDiscarded: 0, exports: 0, resized: 0, cloneBytes: 0, nearGroups: near.length, nearDiscarded: 0, undated: 0, screenshots: 0, excludedFolder: 0,
         otherFiles: 0, images: 0, raws: 0, videos: 0,
       },
       folders: [],
@@ -495,6 +495,7 @@ function recompute(p: MockPlan): void {
     duplicates: Math.floor(duplicates * 0.8),
     alreadyInLibrary: duplicates - Math.floor(duplicates * 0.8),
     rawTwins,
+    rawDiscarded: 0,
     exports,
     resized,
     cloneBytes: duplicates * 7_800_000 + rawTwins * 7_600_000 + exports * 3_100_000 + resized * 210_000,

@@ -16,7 +16,7 @@ import {
 
 const summary = (over: Partial<PlanSummary> = {}): PlanSummary => ({
   scanned: 10, toImport: 5, toImportBytes: 100, companions: 1, duplicates: 2, alreadyInLibrary: 1,
-  rawTwins: 1, exports: 2, resized: 3, cloneBytes: 500, nearGroups: 1, nearDiscarded: 0, undated: 1, screenshots: 0, excludedFolder: 0,
+  rawTwins: 1, rawDiscarded: 0, exports: 2, resized: 3, cloneBytes: 500, nearGroups: 1, nearDiscarded: 0, undated: 1, screenshots: 0, excludedFolder: 0,
   otherFiles: 3, images: 3, raws: 1, videos: 1, ...over,
 });
 const plan = (over: Partial<PlanView> = {}, sum: Partial<PlanSummary> = {}): PlanView => ({

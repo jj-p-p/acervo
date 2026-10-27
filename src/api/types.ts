@@ -35,7 +35,24 @@ export interface AppState {
   version: string;
 }
 
+export type VersionKind = "raw" | "camera_jpeg" | "export" | "resized";
+export type KeepRule = "never" | "as_extra" | "always";
+
+/** Política de conservación de versiones (ADR-0016). */
+export interface RetentionPolicy {
+  /** Los cuatro tipos sin repetir, de más a menos preferido. */
+  priority: VersionKind[];
+  raw: KeepRule;
+  cameraJpeg: KeepRule;
+  export: KeepRule;
+  resized: KeepRule;
+  /** null = sin límite. */
+  maxExtras: number | null;
+}
+
 export interface Settings {
+  /** Política por defecto para nuevas importaciones. */
+  retention: RetentionPolicy;
   theme: "system" | "light" | "dark";
   /** "auto" usa la GPU si existe. */
   faceDevice: "auto" | "cpu";
@@ -65,6 +82,8 @@ export interface MediaQuery {
   /** Busca en nombre, ruta original, descripción, etiquetas, personas y lugar. */
   text?: string;
   sort?: "date_desc" | "date_asc" | "added_desc";
+  /** Mostrar una sola tarjeta por familia de versiones (la del maestro). */
+  groupVersions?: boolean;
   offset: number;
   limit: number;
 }
@@ -83,6 +102,10 @@ export interface ItemSummary {
   favorite: boolean;
   durationMs: number | null;
   name: string;
+  /** Familia de versiones (ADR-0016) y cuántas versiones tiene en la biblioteca. */
+  familyId: number | null;
+  versionCount: number;
+  versionKind: VersionKind | null;
 }
 
 export interface QueryResult {
@@ -155,6 +178,8 @@ export interface ItemDetail extends ItemSummary {
   importedAt: string;
   /** El visor puede reproducirlo con <video>. */
   playable: boolean;
+  /** Versiones de la misma toma en la biblioteca (incluida esta). */
+  versions: { id: number; kind: VersionKind | null; name: string; master: boolean }[];
 }
 
 export interface ItemPatch {
@@ -213,6 +238,7 @@ export interface SourceFolder {
 
 export interface PlanView {
   mode: ImportMode;
+  retention: RetentionPolicy;
   sources: string[];
   summary: PlanSummary;
   folders: SourceFolder[];
@@ -269,11 +295,10 @@ export interface NearGroupView {
   members: NearMember[];
 }
 
-/** Familia de una foto: maestro que entra a la biblioteca y sus clones (ADR-0015). */
+/** Familia de una foto: todas sus versiones, el maestro primero (ADR-0015/0016). */
 export interface CloneFamily {
   id: number;
-  master: FamilyMember;
-  clones: FamilyMember[];
+  members: FamilyMember[];
 }
 
 export interface FamilyMember {
@@ -286,10 +311,15 @@ export interface FamilyMember {
   capture: string | null;
   camera: string | null;
   software: string | null;
-  /** Clase de clon (null para el maestro). */
-  reason: ExclusionReason | null;
-  /** El usuario lo desmarcó: se importa como foto propia. */
+  kind: VersionKind;
+  /** Es el maestro de la familia. */
+  master: boolean;
+  /** Se conserva (maestro o versión extra) según la política y las decisiones manuales. */
   kept: boolean;
+  /** El estado viene de una decisión manual y no de la política. */
+  manual: boolean;
+  /** Si no se conserva: clase de clon. */
+  reason: ExclusionReason | null;
 }
 
 export interface ImportReport {

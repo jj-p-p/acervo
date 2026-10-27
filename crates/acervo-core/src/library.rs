@@ -413,9 +413,12 @@ mod tests {
     fn remove_own_file_refuses_the_meta_dir() {
         let dir = tempfile::tempdir().unwrap();
         let lib = Library::create(&dir.path().join("b")).unwrap();
-        insert_copy_op(&lib, 1, ".acervo/acervo.db");
-        assert!(remove_own_file(&lib, &StdFs, 1, ".acervo/acervo.db", OwnFile::Partial).is_err());
-        assert!(lib.abs(".acervo/acervo.db").exists());
+        // Un archivo existente dentro de `.acervo`, en el diario y con el hash correcto.
+        std::fs::write(lib.abs(".acervo/nota.txt"), b"interno").unwrap();
+        insert_copy_op(&lib, 1, ".acervo/nota.txt");
+        let h = crate::hash::hash_bytes(b"interno");
+        assert!(remove_own_file(&lib, &StdFs, 1, ".acervo/nota.txt", OwnFile::VerifiedCopy(h)).is_err());
+        assert!(lib.abs(".acervo/nota.txt").exists());
     }
 
     #[test]

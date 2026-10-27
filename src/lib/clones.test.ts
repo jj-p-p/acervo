@@ -64,3 +64,9 @@ test("megapíxeles y razones", () => {
   assert.equal(isCloneReason("excluded_folder"), false);
   assert.equal(isCloneReason(null), false);
 });
+
+test("los RAW descartados son clones; los compañeros de algo excluido no", () => {
+  assert.equal(isCloneReason("raw_discarded"), true);
+  assert.equal(isCloneReason("companion_of_excluded"), false);
+  assert.equal(isCloneReason("excluded_folder"), false);
+});

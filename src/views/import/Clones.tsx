@@ -26,7 +26,15 @@ import { basename, formatBytes, formatCapture, formatCount } from "../../lib/for
 const PAGE = 40;
 
 const countFor = (s: PlanSummary, r: CloneReason) =>
-  r === "duplicate" ? s.duplicates : r === "raw_twin" ? s.rawTwins : r === "export" ? s.exports : s.resized;
+  r === "duplicate"
+    ? s.duplicates
+    : r === "raw_twin"
+      ? s.rawTwins
+      : r === "raw_discarded"
+        ? s.rawDiscarded
+        : r === "export"
+          ? s.exports
+          : s.resized;
 
 export function Clones({ summary, onPlan }: { summary: PlanSummary; onPlan: (p: PlanView) => void }) {
   const { backend } = useApp();

@@ -160,6 +160,8 @@ const STAGES: Record<JobStage, string> = {
   thumbs: "Generando miniaturas",
   adjust: "Ajustando fechas",
   recover: "Recuperando operaciones pendientes",
+  stage: "Comparando byte a byte y preparando",
+  delete: "Verificando y eliminando",
 };
 
 export function stageLabel(stage: JobStage, mode: ImportMode | null = null): string {

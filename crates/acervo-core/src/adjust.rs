@@ -203,6 +203,7 @@ fn new_date(item: &ItemState, adj: &DateAdjustment) -> std::result::Result<DateT
 /// Ajusta la fecha de los ítems indicados. Un ítem con familia de versiones (ADR-0016) arrastra
 /// a toda su familia: las versiones se renombran juntas con la raíz del maestro y su etiqueta.
 pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn FsOps) -> Result<AdjustReport> {
+    let _job = lib.begin_job("ajustar fechas")?;
     if let DateAdjustment::Set { date } = adj {
         if parse_capture(date).is_none() {
             return Err(Error::Invalid(format!("fecha inválida: {date} (se espera AAAA-MM-DD hh:mm:ss)")));

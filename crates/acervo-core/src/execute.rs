@@ -276,6 +276,7 @@ pub fn execute(
     progress: &dyn Fn(Progress),
     cancel: &Cancel,
 ) -> Result<ImportReport> {
+    let _job = lib.begin_job("importar")?;
     let root = lib.root().to_path_buf();
     let mut report = ImportReport::default();
 
@@ -774,6 +775,7 @@ fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
 
 /// Deshace un lote (importación o ajuste de fecha) recorriendo el diario al revés.
 pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(Progress)) -> Result<UndoReport> {
+    let _job = lib.begin_job("deshacer")?;
     let state: Option<String> = lib
         .db()
         .conn()
@@ -785,17 +787,9 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
         Some("running") => return Err(Error::Invalid(format!("el lote {batch} todavía está en curso"))),
         _ => {}
     }
-    // Un lote posterior que tocó los mismos ítems debe deshacerse antes.
-    let later: Option<i64> = lib
-        .db()
-        .conn()
-        .query_row(
-            "SELECT MIN(o2.batch_id) FROM ops o1 JOIN ops o2 ON o2.item_id = o1.item_id
-             WHERE o1.batch_id = ?1 AND o1.state = 'done' AND o2.batch_id > ?1 AND o2.state = 'done'",
-            [batch],
-            |r| r.get(0),
-        )?;
-    if let Some(l) = later {
+    // Un lote posterior que tocó los mismos ítems (un ajuste, una preparación de clones)
+    // debe deshacerse antes.
+    if let Some(l) = later_batch(lib, batch)? {
         return Err(Error::Invalid(format!(
             "el lote {l} cambió archivos de este lote; deshaz primero el lote {l}"
         )));
@@ -811,6 +805,15 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     let mut unrestored: HashSet<i64> = HashSet::new();
     for (n, op) in ops.iter().enumerate() {
         progress(Progress { stage: "undo", done: n as u64, total, detail: Some(op.dst.clone()) });
+        // Se vuelve a comprobar antes de cada operación: si mientras tanto otro lote empezó a
+        // usar estos archivos, se detiene sin tocar nada más (revisión, hallazgo 7).
+        if let Some(l) = later_batch(lib, batch)? {
+            report.problems.push(Problem {
+                path: op_dst(lib, op).display().to_string(),
+                error: format!("el lote {l} empezó a usar archivos de este lote; se detuvo el deshacer"),
+            });
+            break;
+        }
         if op.kind == "copy" && unrestored.contains(&op.seq) {
             report.problems.push(Problem {
                 path: op_dst(lib, op).display().to_string(),
@@ -869,6 +872,16 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
         )?;
     }
     Ok(report)
+}
+
+/// Primer lote posterior a `batch` con operaciones hechas sobre sus mismos ítems.
+fn later_batch(lib: &Library, batch: i64) -> Result<Option<i64>> {
+    Ok(lib.db().conn().query_row(
+        "SELECT MIN(o2.batch_id) FROM ops o1 JOIN ops o2 ON o2.item_id = o1.item_id
+         WHERE o1.batch_id = ?1 AND o1.state = 'done' AND o2.batch_id > ?1 AND o2.state = 'done'",
+        [batch],
+        |r| r.get(0),
+    )?)
 }
 
 // ---------------------------------------------------------------- recuperación

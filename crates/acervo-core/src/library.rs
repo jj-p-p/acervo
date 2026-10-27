@@ -19,6 +19,21 @@ pub const PARTIAL_SUFFIX: &str = ".acervo-parcial";
 pub struct Library {
     root: PathBuf,
     db: Db,
+    /// Trabajo que modifica archivos en curso (importar, deshacer, preparar o eliminar clones,
+    /// ajustar fechas). Solo uno a la vez (revisión independiente, hallazgo 7).
+    job: std::sync::Mutex<Option<&'static str>>,
+}
+
+/// Mientras vive, ningún otro trabajo que modifique archivos puede empezar en la biblioteca.
+pub struct JobGuard<'a> {
+    slot: &'a std::sync::Mutex<Option<&'static str>>,
+}
+
+impl Drop for JobGuard<'_> {
+    fn drop(&mut self) {
+        let mut g = self.slot.lock().unwrap_or_else(|p| p.into_inner());
+        *g = None;
+    }
 }
 
 impl Library {
@@ -38,7 +53,7 @@ impl Library {
         std::fs::create_dir_all(root.join(META_DIR))?;
         let root = std::path::absolute(root)?;
         let db = Db::open(&root.join(META_DIR).join(DB_FILE))?;
-        Ok(Self { root, db })
+        Ok(Self { root, db, job: std::sync::Mutex::new(None) })
     }
 
     /// Abre una biblioteca existente y reconcilia las operaciones que quedaron a medias
@@ -49,7 +64,7 @@ impl Library {
             return Err(Error::Invalid(format!("{} no es una biblioteca de Acervo", root.display())));
         }
         let root = std::path::absolute(root)?;
-        let lib = Self { db: Db::open(&db_path)?, root };
+        let lib = Self { db: Db::open(&db_path)?, root, job: std::sync::Mutex::new(None) };
         let report = crate::execute::recover(&lib, fs)?;
         Ok((lib, report))
     }
@@ -60,6 +75,19 @@ impl Library {
 
     pub fn db(&self) -> &Db {
         &self.db
+    }
+
+    /// Reserva la biblioteca para un trabajo que modifica archivos. Falla con un error claro
+    /// si ya hay otro en curso; la reserva se libera al soltar el guardián.
+    pub fn begin_job(&self, name: &'static str) -> Result<JobGuard<'_>> {
+        let mut g = self.job.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(current) = *g {
+            return Err(Error::Invalid(format!(
+                "hay otro trabajo en curso en la biblioteca ({current}); espera a que termine antes de {name}"
+            )));
+        }
+        *g = Some(name);
+        Ok(JobGuard { slot: &self.job })
     }
 
     pub fn name(&self) -> String {

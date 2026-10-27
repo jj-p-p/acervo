@@ -400,6 +400,7 @@ pub fn release_stage(
     progress: &dyn Fn(Progress),
     cancel: &Cancel,
 ) -> Result<ReleaseReport> {
+    let _job = lib.begin_job("preparar clones")?;
     import_batch_done(lib, import_batch)?;
     let batch = {
         let conn = lib.db().conn();
@@ -608,6 +609,7 @@ pub fn release_delete(
     progress: &dyn Fn(Progress),
     cancel: &Cancel,
 ) -> Result<ReleaseReport> {
+    let _job = lib.begin_job("eliminar clones")?;
     let state: Option<(String, String)> = lib
         .db()
         .conn()

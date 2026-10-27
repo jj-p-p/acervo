@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Acervo: una foto tipo Polaroid sobre otra, con montaña y sol. Formas gruesas para que
+       se lea en 16 px. Fondo azul pizarra, acento ámbar. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#26374a"/>
+      <stop offset="1" stop-color="#111a24"/>
+    </linearGradient>
+    <clipPath id="pic">
+      <rect x="282" y="362" width="460" height="300" rx="28"/>
+    </clipPath>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <rect x="232" y="252" width="560" height="470" rx="56" fill="#4b6884" transform="rotate(-9 512 487)"/>
+  <rect x="232" y="312" width="560" height="470" rx="56" fill="#f1f4f7"/>
+  <g clip-path="url(#pic)">
+    <rect x="282" y="362" width="460" height="300" fill="#2d4d69"/>
+    <circle cx="640" cy="440" r="46" fill="#f2a93b"/>
+    <path d="M262 680 L438 488 L548 606 L610 546 L762 680 Z" fill="#8cbcdc"/>
+  </g>
+</svg>

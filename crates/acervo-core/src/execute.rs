@@ -874,6 +874,15 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     Ok(report)
 }
 
+/// `true` si la raíz del volumen de `p` (una letra de unidad o un recurso de red) existe.
+/// Una ruta relativa se considera presente.
+fn volume_present(p: &Path) -> bool {
+    match p.ancestors().last() {
+        Some(root) if p.is_absolute() => root.exists(),
+        _ => true,
+    }
+}
+
 /// Primer lote posterior a `batch` con operaciones hechas sobre sus mismos ítems.
 fn later_batch(lib: &Library, batch: i64) -> Result<Option<i64>> {
     Ok(lib.db().conn().query_row(
@@ -890,6 +899,16 @@ fn later_batch(lib: &Library, batch: i64) -> Result<Option<i64>> {
 pub fn recover(lib: &Library, fs: &dyn FsOps) -> Result<RecoveryReport> {
     let mut report = RecoveryReport::default();
     for op in load_ops(lib, "state IN ('pending', 'undoing') ORDER BY batch_id DESC, seq DESC, id DESC", [])? {
+        // Con el disco de origen o de destino desconectado no se puede saber qué pasó: la
+        // operación queda pendiente hasta la próxima apertura (revisión, hallazgo 8).
+        if let Some(missing) = [op_src(lib, &op), op_dst(lib, &op)].iter().find(|p| !volume_present(p)) {
+            report.postponed += 1;
+            report.problems.push(Problem {
+                path: missing.display().to_string(),
+                error: "disco no conectado; se revisará al volver a abrir la biblioteca con el disco conectado".into(),
+            });
+            continue;
+        }
         let r = if op.state == "pending" { recover_pending(lib, fs, &op, &mut report) } else { recover_undoing(lib, fs, &op, &mut report) };
         if let Err(err) = r {
             report.problems.push(Problem { path: op.dst.clone(), error: describe(&err) });

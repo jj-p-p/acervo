@@ -85,3 +85,48 @@ fn recovery_accepts_the_removal_when_the_copy_is_intact() {
     assert!(rec.alerts.is_empty(), "{rec:?}");
     assert_eq!(rec.completed, 1);
 }
+
+// ------------------------------------------------------------------ hallazgo 8
+
+/// Una letra de unidad que no existe en esta máquina.
+fn absent_drive() -> String {
+    for c in ('F'..='Z').rev() {
+        let root = format!("{c}:\\");
+        if !std::path::Path::new(&root).exists() {
+            return format!("{c}:");
+        }
+    }
+    panic!("no hay ninguna letra de unidad libre para la prueba");
+}
+
+#[test]
+fn recovery_postpones_operations_on_disconnected_disks() {
+    let mut env = Env::new();
+    let q = absent_drive();
+    {
+        let conn = env.lib.db().conn();
+        conn.execute("INSERT INTO batches (kind, state, started_at) VALUES ('release', 'running', 'x')", []).unwrap();
+        let b = conn.last_insert_rowid();
+        for (seq, kind, src, dst) in [
+            (0, "stage", format!(r"{q}\Fotos\a.jpg"), format!(r"{q}\Acervo - clones por eliminar\1\a.jpg")),
+            (1, "delete", format!(r"{q}\Fotos\b.jpg"), format!(r"{q}\Acervo - clones por eliminar\1\b.jpg")),
+            (2, "remove_source", format!(r"{q}\Fotos\c.jpg"), "2019/03/c.jpg".to_string()),
+        ] {
+            conn.execute(
+                "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 'pending')",
+                rusqlite_params(b, seq, kind, &src, &dst),
+            )
+            .unwrap();
+        }
+    }
+    let rec = env.reopen(&TestFs::default());
+    assert_eq!(rec.postponed, 3, "{rec:?}");
+    assert_eq!(rec.completed + rec.failed + rec.reverted, 0);
+    assert!(rec.alerts.is_empty());
+    let pending: i64 = env.lib.db().conn().query_row("SELECT COUNT(*) FROM ops WHERE state = 'pending'", [], |r| r.get(0)).unwrap();
+    assert_eq!(pending, 3, "quedan pendientes para cuando el disco vuelva");
+}
+
+fn rusqlite_params<'a>(b: i64, seq: i64, kind: &'a str, src: &'a str, dst: &'a str) -> impl rusqlite::Params + 'a {
+    (b, seq, kind, src, dst, vec![0u8; 32])
+}

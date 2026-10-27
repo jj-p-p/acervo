@@ -28,6 +28,7 @@ import type {
   PlanSection,
   PlanView,
   ReleaseCandidate,
+  RetentionPolicy,
   ReleaseClass,
   ReleaseOverview,
   ReleaseReport,
@@ -90,8 +91,11 @@ export interface Backend {
   importSetNearDecision(groupId: number, discard: number[]): Promise<PlanView>;
   // import_clone_families { offset, limit }  (familias con al menos un clon, ADR-0015)
   importCloneFamilies(offset: number, limit: number): Promise<{ total: number; families: CloneFamily[] }>;
-  // import_set_clone_kept { index, kept }  (kept = true: se importa como foto propia)
-  importSetCloneKept(index: number, kept: boolean): Promise<PlanView>;
+  // import_set_retention { policy }  (política de conservación de esta importación)
+  importSetRetention(policy: RetentionPolicy): Promise<PlanView>;
+  // import_set_member_kept { index, kept }  (decisión manual por versión; null = volver a la
+  // política). El backend nunca deja una familia sin versiones conservadas.
+  importSetMemberKept(index: number, kept: boolean | null): Promise<PlanView>;
   // import_set_master { familyId, index }  (elige a mano el maestro de la familia)
   importSetMaster(familyId: number, index: number): Promise<PlanView>;
   // import_set_excluded_dirs { dirs }

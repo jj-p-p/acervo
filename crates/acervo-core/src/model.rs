@@ -219,6 +219,83 @@ pub enum PlanAction {
     Exclude { reason: ExclusionReason, keeper: Option<usize>, library_item: Option<i64> },
 }
 
+/// Tipo de versión dentro de una familia (ADR-0016).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionKind {
+    Raw,
+    CameraJpeg,
+    Export,
+    Resized,
+}
+
+/// Regla de conservación de un tipo de versión (ADR-0016).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepRule {
+    /// Es clon salvo que sea el maestro.
+    Never,
+    /// Se conserva como versión extra mientras haya cupo (`max_extras`).
+    AsExtra,
+    /// Se conservan todos los de este tipo.
+    Always,
+}
+
+/// Política de conservación de versiones (ADR-0016). Por defecto: solo la mejor versión.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionPolicy {
+    /// Orden de preferencia; debe contener los cuatro tipos sin repetir.
+    pub priority: Vec<VersionKind>,
+    pub raw: KeepRule,
+    pub camera_jpeg: KeepRule,
+    pub export: KeepRule,
+    pub resized: KeepRule,
+    /// Máximo de versiones extra además del maestro; `None` = sin límite.
+    pub max_extras: Option<u32>,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self {
+            priority: vec![VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized],
+            raw: KeepRule::Never,
+            camera_jpeg: KeepRule::Never,
+            export: KeepRule::Never,
+            resized: KeepRule::Never,
+            max_extras: Some(0),
+        }
+    }
+}
+
+impl RetentionPolicy {
+    pub fn rule(&self, kind: VersionKind) -> KeepRule {
+        match kind {
+            VersionKind::Raw => self.raw,
+            VersionKind::CameraJpeg => self.camera_jpeg,
+            VersionKind::Export => self.export,
+            VersionKind::Resized => self.resized,
+        }
+    }
+
+    /// `true` si `priority` contiene los cuatro tipos exactamente una vez.
+    pub fn is_valid(&self) -> bool {
+        let mut seen = self.priority.clone();
+        seen.sort();
+        seen.dedup();
+        seen.len() == 4 && self.priority.len() == 4
+    }
+}
+
+/// Pertenencia de una entrada del plan a una familia (ADR-0015/0016).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FamilyRef {
+    pub id: u32,
+    pub kind: VersionKind,
+    /// Es el maestro de la familia (los demás conservados son versiones extra).
+    pub master: bool,
+}
+
 /// Una entrada del plan: un archivo de origen y qué se hará con él.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanEntry {
@@ -228,6 +305,8 @@ pub struct PlanEntry {
     pub size: u64,
     pub hash: Hash32,
     pub action: PlanAction,
+    /// Familia a la que pertenece, si tiene otras versiones (también para los clones).
+    pub family: Option<FamilyRef>,
 }
 
 /// Grupo de parecidas para revisión (índices en `Analyzed`).
@@ -244,11 +323,16 @@ pub struct PlanDecisions {
     pub discard_near: std::collections::BTreeSet<usize>,
     /// Carpetas excluidas (rutas absolutas): todo lo que esté debajo no se importa.
     pub excluded_dirs: Vec<PathBuf>,
-    /// Índices (en `Analyzed`) de clones propuestos (`Export`, `Resized`, `RawTwin`) que el
-    /// usuario desmarcó: se importan como fotos propias (ADR-0015).
-    pub keep_clones: std::collections::BTreeSet<usize>,
+    /// Índices (en `Analyzed`) que el usuario marcó a mano para conservar como versión extra
+    /// aunque la política los deje como clon (ADR-0016).
+    pub force_keep: std::collections::BTreeSet<usize>,
+    /// Índices que el usuario marcó a mano como clon aunque la política los conserve. Nunca
+    /// puede dejar una familia sin versiones conservadas: el plan lo ignora en ese caso.
+    pub force_clone: std::collections::BTreeSet<usize>,
     /// Maestro elegido a mano para una familia: índice del miembro que debe ser maestro.
     pub forced_masters: std::collections::BTreeSet<usize>,
+    /// Política de conservación de versiones de esta importación (ADR-0016).
+    pub policy: RetentionPolicy,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

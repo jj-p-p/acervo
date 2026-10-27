@@ -49,7 +49,7 @@ PY
 META="cargo test -q -p acervo-meta"
 CORE="cargo test -q -p acervo-core"
 WIN="cargo test -q -p acervo-win"
-TS="node --test src/"
+TS="node --test \"src/**/*.test.ts\""
 
 for f in scripts/mutations/${MUTATION_FILES:-*.sh}; do
   [ -f "$f" ] || continue

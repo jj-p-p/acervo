@@ -185,7 +185,7 @@ fn exif_entries(s: &Shot) -> Vec<(u16, Val)> {
 
 /// TIFF little endian con IFD0 → ExifIFD y, opcionalmente, IFD1 con una vista previa JPEG.
 /// Si `preview` es `Some`, sus bytes se ponen al final y se apuntan con 0x201/0x202.
-fn tiff(s: &Shot, with_dims: bool, preview: Option<&[u8]>) -> Vec<u8> {
+pub fn tiff(s: &Shot, with_dims: bool, preview: Option<&[u8]>) -> Vec<u8> {
     let mut ifd0 = ifd0_entries(s, with_dims);
     ifd0.push((0x8769, Val::Long(0)));
     let exif = exif_entries(s);
@@ -235,6 +235,30 @@ pub fn jpeg(s: &Shot) -> Vec<u8> {
     out.extend_from_slice(&(s.width as u16).to_be_bytes());
     out.extend_from_slice(&[0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
     out.extend_from_slice(&[0xff, 0xd9]);
+    out.extend(s.marker());
+    out
+}
+
+/// Inserta un APP1 Exif (de la toma) justo después del SOI y del APP0 de un JPEG real.
+pub fn with_exif(real_jpeg: &[u8], s: &Shot) -> Vec<u8> {
+    assert_eq!(&real_jpeg[..2], &[0xff, 0xd8]);
+    let mut at = 2;
+    if real_jpeg[2..4] == [0xff, 0xe0] {
+        at = 4 + u16::from_be_bytes([real_jpeg[4], real_jpeg[5]]) as usize;
+    }
+    let mut payload = b"Exif\0\0".to_vec();
+    payload.extend(tiff(s, false, None));
+    let mut out = real_jpeg[..at].to_vec();
+    out.extend_from_slice(&[0xff, 0xe1]);
+    out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    out.extend(payload);
+    out.extend_from_slice(&real_jpeg[at..]);
+    out
+}
+
+/// RAW basado en TIFF cuya vista previa incrustada es un JPEG real (`preview`).
+pub fn arw_with_preview(s: &Shot, preview: &[u8]) -> Vec<u8> {
+    let mut out = tiff(s, true, Some(preview));
     out.extend(s.marker());
     out
 }

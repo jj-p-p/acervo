@@ -149,7 +149,7 @@ pub fn not_cancelled() -> AtomicBool {
 }
 
 pub fn run(env: &Env, b: &PlanBuilder, mode: ImportMode, fs: &dyn FsOps) -> acervo_core::execute::ImportReport {
-    acervo_core::execute::execute(&env.lib, &b.plan, &b.analyzed, mode, &[env.src.clone()], fs, &no_progress, &not_cancelled())
+    acervo_core::execute::execute(&env.lib, &b.plan, &b.analyzed, mode, std::slice::from_ref(&env.src), fs, &no_progress, &not_cancelled())
         .unwrap()
 }
 

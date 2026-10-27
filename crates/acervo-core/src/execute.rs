@@ -252,7 +252,7 @@ fn verified_move(lib: &Library, fs: &dyn FsOps, src: &Path, dst_rel: &str, hash:
     Ok(())
 }
 
-//// Ejecuta el plan. Ver las garantías del módulo.
+/// Ejecuta el plan. Ver las garantías del módulo.
 #[allow(clippy::too_many_arguments)]
 pub fn execute(
     lib: &Library,

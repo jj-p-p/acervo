@@ -203,3 +203,92 @@ fn interrupted_adjust_rename_is_reverted() {
     assert!(env.lib.abs(DST).exists());
     assert!(!env.lib.abs(NEW).exists());
 }
+
+fn cross_volume(env: &Env) -> (PlanBuilder, TestFs) {
+    let b = one(env);
+    let fs = TestFs { other_volumes: vec![env.src.clone()], ..Default::default() };
+    run(env, &b, ImportMode::Move, &fs);
+    (b, fs)
+}
+
+/// Corte con el origen ya eliminado y el diario sin cerrar.
+#[test]
+fn remove_source_that_happened_is_completed() {
+    let mut env = Env::new();
+    let (b, fs) = cross_volume(&env);
+    assert!(!b.analyzed[0].file.path.exists());
+    sql(&env, "UPDATE ops SET state = 'pending' WHERE kind = 'remove_source';");
+    let r = env.reopen(&fs);
+    assert_eq!(r.completed, 1);
+    assert_eq!(items(&env), (1, 0));
+}
+
+/// Corte antes de eliminar el origen: queda en su lugar y la copia sigue siendo buena.
+#[test]
+fn remove_source_not_done_keeps_both_copies() {
+    let mut env = Env::new();
+    let (b, fs) = cross_volume(&env);
+    std::fs::write(&b.analyzed[0].file.path, b"contenido de la foto").unwrap();
+    sql(&env, "UPDATE ops SET state = 'pending' WHERE kind = 'remove_source';");
+    let r = env.reopen(&fs);
+    assert_eq!(r.failed, 1);
+    assert_eq!(items(&env), (1, 0), "el ítem copiado sigue en la biblioteca");
+    assert!(b.analyzed[0].file.path.exists());
+    assert!(env.lib.abs(DST).exists());
+}
+
+/// Corte durante el deshacer de un origen eliminado: con el parcial a medias se descarta el
+/// parcial y la operación vuelve a `done`; con el origen completo, se da por deshecha.
+#[test]
+fn undoing_remove_source_is_reconciled() {
+    let mut env = Env::new();
+    let (b, fs) = cross_volume(&env);
+    let src = &b.analyzed[0].file.path;
+    let mut partial = src.clone().into_os_string();
+    partial.push(".acervo-parcial");
+    std::fs::write(&partial, b"conten").unwrap();
+    sql(&env, "UPDATE ops SET state = 'undoing' WHERE kind = 'remove_source';");
+    let r = env.reopen(&fs);
+    assert_eq!(r.failed, 1);
+    assert!(!std::path::Path::new(&partial).exists());
+    assert!(!src.exists());
+
+    std::fs::write(src, b"contenido de la foto").unwrap();
+    sql(&env, "UPDATE ops SET state = 'undoing' WHERE kind = 'remove_source';");
+    let r = env.reopen(&fs);
+    assert_eq!(r.completed, 1);
+    let st: String = env.lib.db().conn().query_row("SELECT state FROM ops WHERE kind = 'remove_source'", [], |r| r.get(0)).unwrap();
+    assert_eq!(st, "undone");
+}
+
+/// Una eliminación de clon interrumpida: si el archivo ya no está, quedó hecha; si está,
+/// falló y el archivo sigue en la preparación.
+#[test]
+fn interrupted_clone_deletion_is_reconciled() {
+    use acervo_core::release::*;
+    let mut env = Env::new();
+    let mut b = PlanBuilder::default();
+    let master = env.file("m.jpg", b"igual");
+    let dup = env.file("copia/m.jpg", b"igual");
+    let m = b.import(analyzed(&master, MediaKind::Image, None), DST, Category::Dated, Some(dt(2019, 3, 12, 18, 42, 7)));
+    b.exclude(analyzed(&dup, MediaKind::Image, None), ExclusionReason::Duplicate, Some(m));
+    let imp = run(&env, &b, ImportMode::Copy, &StdFs).batch_id;
+    let root = env.dir.path().to_path_buf();
+    let vr = move |_: &std::path::Path| Some(root.clone());
+    let c = release_candidates(&env.lib, imp, &[ReleaseClass::Duplicates]).unwrap();
+    let st = release_stage(&env.lib, imp, &c, &vr, &StdFs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(st.staged, 1);
+    let staged: String = env.lib.db().conn().query_row("SELECT dst FROM ops WHERE kind = 'stage'", [], |r| r.get(0)).unwrap();
+    sql(
+        &env,
+        "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state)
+         SELECT batch_id, seq, 'delete', dst, dst, size, hash, 'pending' FROM ops WHERE kind = 'stage';",
+    );
+    let r = env.reopen(&StdFs);
+    assert_eq!(r.failed, 1, "el archivo sigue ahí: no se eliminó");
+    assert!(std::path::Path::new(&staged).exists());
+    std::fs::remove_file(&staged).unwrap();
+    sql(&env, "UPDATE ops SET state = 'pending' WHERE kind = 'delete';");
+    let r = env.reopen(&StdFs);
+    assert_eq!(r.completed, 1);
+}

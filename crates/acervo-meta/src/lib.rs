@@ -338,6 +338,18 @@ pub fn read_sony_xml(path: &Path) -> Option<Timestamp> {
     sony_xml::parse(&bytes)
 }
 
+mod avi;
+mod bmff;
+mod dates;
 mod detect;
 mod dispatch;
+mod jpeg;
+mod mts;
+mod raf;
+mod reader;
+mod simple;
 mod sony_xml;
+mod tiff;
+
+#[cfg(test)]
+mod fuzz;

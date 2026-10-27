@@ -18,8 +18,8 @@ fn volume_root_of_a_temp_path_is_its_drive_even_if_the_leaf_is_missing() {
 
 #[test]
 fn strip_verbatim_handles_drive_and_unc() {
-    assert_eq!(strip_verbatim(r"\?\C:\"), r"C:\");
-    assert_eq!(strip_verbatim(r"\?\UNC\srv\rec\"), r"\srv\rec\");
+    assert_eq!(strip_verbatim(r"\\?\C:\"), r"C:\");
+    assert_eq!(strip_verbatim(r"\\?\UNC\srv\rec\"), r"\\srv\rec\");
     assert_eq!(strip_verbatim(r"D:\"), r"D:\");
 }
 

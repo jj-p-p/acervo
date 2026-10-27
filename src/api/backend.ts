@@ -15,6 +15,7 @@ import type {
   Facets,
   FacesStatus,
   ImportMode,
+  CloneFamily,
   ImportReport,
   ItemDetail,
   ItemPatch,
@@ -87,6 +88,12 @@ export interface Backend {
   importNearGroups(): Promise<NearGroupView[]>;
   // import_set_near_decision { groupId, discard }  (índices a descartar dentro del grupo)
   importSetNearDecision(groupId: number, discard: number[]): Promise<PlanView>;
+  // import_clone_families { offset, limit }  (familias con al menos un clon, ADR-0015)
+  importCloneFamilies(offset: number, limit: number): Promise<{ total: number; families: CloneFamily[] }>;
+  // import_set_clone_kept { index, kept }  (kept = true: se importa como foto propia)
+  importSetCloneKept(index: number, kept: boolean): Promise<PlanView>;
+  // import_set_master { familyId, index }  (elige a mano el maestro de la familia)
+  importSetMaster(familyId: number, index: number): Promise<PlanView>;
   // import_set_excluded_dirs { dirs }
   importSetExcludedDirs(dirs: string[]): Promise<PlanView>;
   // import_execute {}  -> emite `job-progress` con job "execute"

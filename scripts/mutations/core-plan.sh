@@ -164,10 +164,10 @@ run_mutation "política: prioridad ignorada" $P '            priority_of(k),
             p.to_lowercase(),
         )
     };' "$CORE"
-run_mutation "política: RAW descartado como export" $P 'VersionKind::Raw => ExclusionReason::RawTwin,' 'VersionKind::Raw => ExclusionReason::Export,' "$CORE"
+run_mutation "política: RAW descartado como export" $P 'VersionKind::Raw => ExclusionReason::RawDiscarded,' 'VersionKind::Raw => ExclusionReason::Export,' "$CORE"
 run_mutation "política: inválida se usa igual" $P 'let policy = if input.decisions.policy.is_valid() {' 'let policy = if true {' "$CORE"
 run_mutation "nombres: sin número en la segunda versión" $P \
-  'let base = if *count == 1 {' 'let base = if true {' "$CORE"
+  'let b = if count == 1 {' 'let b = if true {' "$CORE"
 run_mutation "nombres: etiqueta de jpg" $P 'VersionKind::CameraJpeg => "jpg",' 'VersionKind::CameraJpeg => "jpeg",' "$CORE"
 run_mutation "familia: parecidas conservan clones" $P \
   '.filter(|&m| m < n && !family_clone(m))' '.filter(|&m| m < n)' "$CORE"
@@ -179,10 +179,13 @@ run_mutation "plan: guardián no es la ruta preferida" $P \
   'let k = open[0];' 'let k = *open.last().unwrap();' "$CORE"
 run_mutation "plan: ya en biblioteca se importa" $P \
   'if let Some(&item) = input.library_items_by_content.get(content) {' 'if let Some(&item) = None::<&i64> {' "$CORE"
-run_mutation "plan: compañero no hereda la exclusión" $P \
-  'Final::Exclude { reason, keeper, library_item } => Final::Exclude { reason, keeper, library_item },
-                    Final::Companion { .. } | Final::Orphan => Final::Orphan,' \
-  'Final::Exclude { .. } | Final::Companion { .. } | Final::Orphan => Final::Orphan,' "$CORE"
+run_mutation "plan: compañero de un excluido queda huérfano en vez de excluido" $P \
+  'Final::Exclude { .. } => Final::Exclude {
+                        reason: ExclusionReason::CompanionOfExcluded,' \
+  'Final::Exclude { .. } => Final::Orphan,
+                    #[allow(unreachable_patterns)]
+                    Final::Exclude { .. } => Final::Exclude {
+                        reason: ExclusionReason::CompanionOfExcluded,' "$CORE"
 run_mutation "plan: XML de Sony sin sufijo M01" $P '.strip_suffix("m01")' '.strip_suffix("")' "$CORE"
 run_mutation "plan: Live Photo sin límite de tiempo" $P 'pub const LIVE_PHOTO_MAX_SECONDS: i64 = 3;' 'pub const LIVE_PHOTO_MAX_SECONDS: i64 = 100;' "$CORE"
 run_mutation "plan: carpetas excluidas ignoradas" $P \

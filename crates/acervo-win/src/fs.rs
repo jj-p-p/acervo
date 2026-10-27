@@ -64,7 +64,10 @@ impl FsOps for WinFs {
                 COPY_FILE_FAIL_IF_EXISTS,
             )
         }
-        .map_err(to_io)
+        .map_err(to_io)?;
+        // CopyFileExW deja los datos en la caché del sistema: se llevan al disco físico antes
+        // de que alguien pueda verificar la copia y eliminar el origen (revisión, hallazgo 2).
+        acervo_core::hash::flush_file(dst)
     }
 
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {

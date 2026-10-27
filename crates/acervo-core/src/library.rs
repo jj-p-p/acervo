@@ -179,9 +179,14 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
                 abs.display()
             )));
         }
+        // El original se verifica en el disco físico (un origen recién devuelto a su disco
+        // debe estar escrito de verdad antes de quitar la última copia).
         let original_intact = sources.iter().any(|src| {
             let src = Path::new(src);
-            fs.exists(src) && fs.files_equal(src, &abs).unwrap_or(false)
+            fs.exists(src)
+                && src.parent().map_or(Ok(()), |d| fs.flush_dir(d)).is_ok()
+                && fs.hash_file_uncached(src).map(|h| h == expected).unwrap_or(false)
+                && fs.files_equal(src, &abs).unwrap_or(false)
         });
         if !original_intact {
             return Err(Error::Invalid(format!(
@@ -229,7 +234,13 @@ pub fn remove_source_after_copy(
         return Err(Error::Invalid(format!("salvaguarda: {src_text} está dentro de la biblioteca; no se elimina")));
     }
     let copy = lib.abs(dst_rel);
-    if fs.hash_file(&copy)? != hash {
+    // Durabilidad (revisión, hallazgo 2): los datos y el nombre final de la copia deben estar
+    // en el disco físico, y la verificación se hace leyendo del disco, no de la caché, antes
+    // de quitar el origen. Si algo de esto falla, el origen se conserva.
+    fs.flush_file(&copy)
+        .and_then(|()| copy.parent().map_or(Ok(()), |d| fs.flush_dir(d)))
+        .map_err(|e| Error::Invalid(format!("no se pudo asegurar la copia en el disco ({e}); el origen se conserva")))?;
+    if fs.hash_file_uncached(&copy)? != hash {
         return Err(Error::Invalid("la copia en la biblioteca no coincide con el diario; el origen se conserva".into()));
     }
     if !fs.files_equal(src, &copy)? {

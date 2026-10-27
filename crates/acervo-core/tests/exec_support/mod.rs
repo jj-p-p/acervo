@@ -189,6 +189,11 @@ pub struct TestFs {
     /// El N-ésimo renombre (desde 1) falla.
     pub fail_rename: Option<usize>,
     pub free: u64,
+    /// La lectura sin caché ve otro contenido que la lectura normal (simula datos que el
+    /// sistema todavía no escribió en el disco).
+    pub stale_cache: bool,
+    /// Vaciar una carpeta al disco falla.
+    pub fail_flush_dir: bool,
     pub copies: AtomicUsize,
     pub renames: AtomicUsize,
     pub removed: Mutex<Vec<PathBuf>>,
@@ -203,6 +208,8 @@ impl Default for TestFs {
             tamper_source_after_copy: None,
             fail_rename: None,
             free: u64::MAX / 2,
+            stale_cache: false,
+            fail_flush_dir: false,
             copies: AtomicUsize::new(0),
             renames: AtomicUsize::new(0),
             removed: Mutex::new(Vec::new()),
@@ -278,6 +285,20 @@ impl FsOps for TestFs {
 
     fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool> {
         acervo_core::hash::files_equal(a, b)
+    }
+
+    fn flush_dir(&self, dir: &Path) -> io::Result<()> {
+        if self.fail_flush_dir {
+            return Err(io::Error::other("falla inyectada al vaciar la carpeta"));
+        }
+        StdFs.flush_dir(dir)
+    }
+
+    fn hash_file_uncached(&self, path: &Path) -> io::Result<Hash32> {
+        if self.stale_cache {
+            return Ok(Hash32([0; 32]));
+        }
+        StdFs.hash_file_uncached(path)
     }
 }
 

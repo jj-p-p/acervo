@@ -79,7 +79,12 @@ pub struct RecoveryReport {
     pub failed: u64,
     /// Operaciones que se revirtieron para dejar todo consistente.
     pub reverted: u64,
+    /// Operaciones pospuestas porque su disco no está conectado (quedan pendientes).
+    pub postponed: u64,
     pub problems: Vec<Problem>,
+    /// Problemas GRAVES que el usuario debe ver: por ejemplo, un origen eliminado cuya copia
+    /// en la biblioteca no está o no coincide. Acervo no toca nada en esos casos.
+    pub alerts: Vec<Problem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -225,6 +230,11 @@ fn verified_copy(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Path, dst_rel:
             ));
         }
         fs.rename_no_replace(&tmp, &dst)?;
+        // El nombre final al disco. Si falla no se pierde nada (el origen sigue en su lugar);
+        // antes de eliminar un origen se vuelve a exigir, y ahí sí es obligatorio.
+        if let Some(parent) = dst.parent() {
+            let _ = fs.flush_dir(parent);
+        }
         Ok(())
     })();
     if result.is_err() && fs.exists(&tmp) {
@@ -746,10 +756,14 @@ fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
     let partial = PathBuf::from(partial);
     fs.copy_no_replace(&from, &partial)?;
     let result = (|| -> Result<()> {
-        if fs.hash_file(&partial)? != op.hash {
+        fs.flush_file(&partial)?;
+        if fs.hash_file_uncached(&partial)? != op.hash {
             return Err(Error::Invalid("la copia de vuelta no coincide con el original".into()));
         }
         fs.rename_no_replace(&partial, &to)?;
+        if let Some(parent) = to.parent() {
+            fs.flush_dir(parent)?;
+        }
         Ok(())
     })();
     if result.is_err() && fs.exists(&partial) {
@@ -925,14 +939,27 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
             }
         }
         "remove_source" => {
-            // La copia ya está verificada y registrada; si el origen ya no existe, la
-            // eliminación llegó a hacerse. Si existe, queda en su lugar (nada se pierde).
+            // Si el origen sigue existiendo, queda en su lugar (nada se pierde). Si ya no
+            // existe, la eliminación llegó a hacerse: solo se da por buena si la copia de la
+            // biblioteca está en el disco con el hash del diario; si no, es una alerta grave y
+            // no se toca nada (revisión, hallazgo 2).
             if fs.exists(&src) {
                 mark_pending_failed(lib, op, "interrumpida; el origen quedó en su lugar")?;
                 report.failed += 1;
-            } else {
+            } else if fs.exists(&dst) && fs.hash_file_uncached(&dst).map(|h| h == op.hash).unwrap_or(false) {
                 mark_pending_done(lib, op)?;
                 report.completed += 1;
+            } else {
+                let msg = format!(
+                    "ALERTA: el origen {} ya no existe y su copia en la biblioteca ({}) falta o no coincide; no se tocó nada",
+                    op.src,
+                    dst.display()
+                );
+                lib.db().conn().execute(
+                    "UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2",
+                    params![msg, op.id],
+                )?;
+                report.alerts.push(Problem { path: op.src.clone(), error: msg });
             }
         }
         "move" => {

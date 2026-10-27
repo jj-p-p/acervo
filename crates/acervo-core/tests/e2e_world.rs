@@ -168,3 +168,23 @@ fn plan_is_identical_whatever_the_scan_order() {
         }
     }
 }
+
+#[test]
+#[ignore = "bug: 4"]
+fn a_burst_jpeg_of_another_shot_is_not_an_export_of_the_neighbouring_raw() {
+    // Dos tomas de una ráfaga en el mismo segundo y con la misma imagen a la vista: la
+    // primera en RAW + JPG, la segunda solo en JPG. La segunda es otra foto y debe entrar.
+    let w = World::new();
+    let mut s1 = Shot::camera(d_burst(), 300);
+    s1.variant = 1;
+    w.put("D1/DCIM/_DSC0200.ARW", &arw(&s1));
+    w.put("D1/DCIM/_DSC0200.JPG", &jpeg(&s1));
+    let mut s2 = Shot::camera(d_burst(), 300);
+    s2.variant = 2;
+    w.put("D1/DCIM/_DSC0201.JPG", &jpeg(&s2));
+    for p in PRESETS {
+        let flow = analyze_and_plan(&w.lib, &w.thumbs, &[w.disk("D1")], decisions(p), &StdFs, &TestPlatform, None);
+        let e = flow.plan.entries.iter().find(|e| rel_of(&w, &e.source) == "D1/DCIM/_DSC0201.JPG").unwrap();
+        assert!(matches!(e.action, PlanAction::Import { .. }), "{p}: {:?}", e.action);
+    }
+}

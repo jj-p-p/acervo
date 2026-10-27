@@ -148,3 +148,19 @@ fn an_import_cannot_be_undone_while_its_clones_are_staged() {
     assert!(undo_batch(&w.lib, batch, &StdFs, &no_progress).is_err());
     assert_eq!(library_files(&w), lib);
 }
+
+#[test]
+#[ignore = "bug: 10"]
+fn rescanning_after_staging_ignores_the_staging_folder() {
+    let (w, batch, _) = imported_world();
+    let vol = w.volume_root();
+    let cands = release_candidates(&w.lib, batch, &CLONE_CLASSES).unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    release_stage(&w.lib, batch, &cands, &vol, &StdFs, &no_progress, &cancel).unwrap();
+    let roots = vec![w.disk("D1"), w.disk("D2"), w.disk("D3")];
+    let opts = acervo_core::scan::ScanOptions { exclude_dirs: Vec::new(), library_root: Some(w.lib.root().to_path_buf()) };
+    let scanned = acervo_core::scan::scan(&roots, &opts, &no_progress, &cancel);
+    for f in &scanned.files {
+        assert!(!f.path.to_string_lossy().contains(STAGING_DIR), "se escaneó {}", f.path.display());
+    }
+}

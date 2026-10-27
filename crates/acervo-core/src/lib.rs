@@ -25,6 +25,7 @@ pub mod query;
 pub mod execute;
 pub mod adjust;
 pub mod xmp;
+pub mod release;
 
 pub mod faces;
 pub mod geo;

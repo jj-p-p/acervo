@@ -74,6 +74,10 @@ const EXCLUDED_NAMES: &[&str] = &[
     ".git",
     "windows",
     "programdata",
+    // Preparación de "Eliminar clones" (y su nombre anterior): lo que hay ahí ya se decidió
+    // eliminar y no debe volver a entrar a la biblioteca (revisión, hallazgo 10).
+    "acervo - clones por eliminar",
+    "acervo - para liberar",
 ];
 
 fn excluded_by_name(name: &str) -> bool {
@@ -189,6 +193,15 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
                 }
             };
             if meta.file_type().is_symlink() {
+                continue;
+            }
+            // Un nombre que no es Unicode válido no se puede guardar en el diario ni en la base
+            // sin perder información: se informa y no se importa (revisión, hallazgo 9).
+            if path.to_str().is_none() {
+                result.errors.push((
+                    path,
+                    "el nombre tiene caracteres no válidos; renómbralo para poder importarlo".into(),
+                ));
                 continue;
             }
             let attrs = attributes(&meta);
@@ -373,5 +386,41 @@ mod tests {
         assert!(is_under(Path::new("C:\\Fotos\\a\\b.jpg"), Path::new("c:\\fotos")));
         assert!(is_under(Path::new("C:\\Fotos"), Path::new("C:\\Fotos\\")));
         assert!(!is_under(Path::new("C:\\Fotos2\\b.jpg"), Path::new("C:\\Fotos")));
+    }
+
+    #[test]
+    fn skips_the_clone_staging_folders() {
+        // Revisión, hallazgo 10: lo preparado para eliminar no vuelve a entrar.
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        touch(&r.join("Acervo - clones por eliminar/7/duplicados/Fotos/a.jpg"));
+        touch(&r.join("ACERVO - PARA LIBERAR/1/b.jpg"));
+        touch(&r.join("Fotos/c.jpg"));
+        let res = run(&[r.to_path_buf()], &ScanOptions::default());
+        assert_eq!(names(&res, r), vec!["Fotos/c.jpg"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn names_that_are_not_valid_unicode_are_reported_and_not_imported() {
+        // Revisión, hallazgo 9: un surrogate suelto en el nombre (NTFS lo permite).
+        use std::os::windows::ffi::OsStringExt;
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        let mut units: Vec<u16> = "foto".encode_utf16().collect();
+        units.push(0xD800);
+        units.extend(".jpg".encode_utf16());
+        let bad = r.join(std::ffi::OsString::from_wide(&units));
+        fs::write(&bad, b"x").unwrap();
+        let mut dunits: Vec<u16> = "carpeta".encode_utf16().collect();
+        dunits.push(0xDC00);
+        let bad_dir = r.join(std::ffi::OsString::from_wide(&dunits));
+        touch(&bad_dir.join("dentro.jpg"));
+        touch(&r.join("buena.jpg"));
+        let res = run(&[r.to_path_buf()], &ScanOptions::default());
+        assert_eq!(names(&res, r), vec!["buena.jpg"]);
+        assert_eq!(res.errors.len(), 2, "{:?}", res.errors);
+        assert!(res.errors.iter().all(|(_, e)| e.contains("caracteres no válidos")));
+        assert!(bad.exists(), "el escaneo no toca nada");
     }
 }

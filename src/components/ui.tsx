@@ -115,6 +115,7 @@ export function useEta(progress: JobProgress | null): EtaView | null {
 /** Avance de un trabajo: porcentaje, tiempo restante, velocidad, etapa y archivo actual. */
 export function JobProgressView({ progress, fallback, mode }: { progress: JobProgress | null; fallback: string; mode?: "copy" | "move" | null }) {
   const eta = useEta(progress);
+  const paused = progress?.paused ?? false;
   const label = progress ? stageLabel(progress.stage, mode ?? null) : fallback;
   const speed = [
     formatRate(eta?.filesPerSec ?? null, "archivos/s"),
@@ -126,7 +127,7 @@ export function JobProgressView({ progress, fallback, mode }: { progress: JobPro
         <span className="job-percent">{eta ? `${eta.percent} %` : "…"}</span>
         <div className="stack" style={{ gap: 2, minWidth: 0 }}>
           <strong className="row" style={{ gap: 6 }}>
-            <Icon name="spinner" size={14} /> {label}
+            <Icon name={paused ? "pause" : "spinner"} size={14} /> {paused ? `En pausa · ${label}` : label}
           </strong>
           <span className="muted">{eta ? eta.remainingText : "Calculando…"}</span>
         </div>

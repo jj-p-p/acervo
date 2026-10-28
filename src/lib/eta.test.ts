@@ -298,3 +298,51 @@ test("un cambio de tramo pequeño no cambia el texto mostrado", () => {
   s.rate = 0.5 / (55 * 60_000);
   assert.equal(shownRemaining(s, 120_000), 55 * 60);
 });
+
+// ---------------------------------------------------------------- pausa explícita (ADR-0017)
+
+test("en pausa explícita no hay tiempo restante y el texto lo dice", () => {
+  const s = steady(10, 20);
+  assert.ok(remainingSeconds(s) !== null);
+  observe(s, ev({ done: 200, total: 1000, paused: true }), 20_500);
+  assert.equal(remainingSeconds(s), null);
+  const v = etaView(s, 25_000);
+  assert.equal(v.remainingText, "En pausa");
+  assert.equal(v.filesPerSec, null);
+  assert.equal(v.percent, 20, "el avance se conserva");
+});
+
+test("el tiempo en pausa no cuenta como trabajo ni como transcurrido", () => {
+  const s = steady(10, 20);
+  const worked = s.workedMs;
+  observe(s, ev({ done: 200, total: 1000, paused: true }), 20_000);
+  // Una pausa corta (menos que el hueco que ya se trata como pausa) tampoco cuenta.
+  observe(s, ev({ done: 200, total: 1000, paused: true }), 25_000);
+  assert.equal(etaView(s, 29_000).elapsedText, "20 s", "el transcurrido se congela en pausa");
+  observe(s, ev({ done: 200, total: 1000 }), 29_000);
+  assert.equal(s.workedMs, worked);
+  assert.equal(s.paused, false);
+  assert.equal(etaView(s, 30_000).elapsedText, "21 s");
+});
+
+test("al reanudar, la velocidad no se hunde por el hueco", () => {
+  const s = steady(10, 20);
+  const before = s.rate!;
+  observe(s, ev({ done: 200, total: 1000, paused: true }), 20_000);
+  observe(s, ev({ done: 200, total: 1000 }), 26_000);
+  for (let i = 1; i <= 5; i++) observe(s, ev({ done: 200 + i * 10, total: 1000 }), 26_000 + i * 1000);
+  assert.ok(Math.abs(s.rate! - before) / before < 0.05, `${s.rate} frente a ${before}`);
+  const sec = remainingSeconds(s)!;
+  assert.ok(sec > 70 && sec < 80, `quedan ${sec} s`);
+});
+
+test("pausado desde el primer evento", () => {
+  const s = newEta();
+  observe(s, ev({ done: 0, total: 1000, paused: true }), 0);
+  assert.equal(etaView(s, 60_000).remainingText, "En pausa");
+  assert.equal(etaView(s, 60_000).elapsedText, "0 s");
+  observe(s, ev({ done: 0, total: 1000 }), 60_000);
+  for (let i = 1; i <= 10; i++) observe(s, ev({ done: i * 10, total: 1000 }), 60_000 + i * 1000);
+  assert.equal(etaView(s, 70_000).elapsedText, "10 s");
+  assert.ok(remainingSeconds(s) !== null);
+});

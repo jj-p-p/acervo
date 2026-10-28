@@ -6,6 +6,7 @@ import type { ImportMode } from "../../api/types.ts";
 import { errorText, useApp, useCall } from "../../context.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { Dialog, JobProgressView, Notice } from "../../components/ui.tsx";
+import { ActivityLog, JobControls, useActivityLog } from "../../components/JobPanel.tsx";
 import { INITIAL_IMPORT, importReducer, type Step } from "../../lib/importFlow.ts";
 import { formatBytes, formatCount, plural } from "../../lib/format.ts";
 import { PlanReview } from "./PlanReview.tsx";
@@ -30,6 +31,7 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
   const [s, dispatch] = useReducer(importReducer, INITIAL_IMPORT);
   const [undoing, setUndoing] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState(false);
+  const activity = useActivityLog(["analyze", "execute"]);
 
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -54,6 +56,7 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
   };
 
   const analyze = async () => {
+    activity.clear();
     dispatch({ type: "start" });
     try {
       const plan = await backend.importAnalyze(s.sources, s.mode);
@@ -69,6 +72,7 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
   };
 
   const execute = async () => {
+    activity.clear();
     dispatch({ type: "execute" });
     try {
       const report = await backend.importExecute();
@@ -196,14 +200,13 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
             <h2>Analizando sin modificar nada</h2>
             <p className="muted">
               Se lee cada archivo completo para calcular su huella, se leen sus fechas y se comparan los posibles
-              duplicados byte a byte. Con muchos archivos puede tardar; puedes cancelar cuando quieras.
+              duplicados byte a byte. Con muchos archivos puede tardar; puedes pausar o cancelar cuando quieras. Lo ya
+              analizado queda guardado: si cancelas o cierras la app, al volver a analizar las mismas carpetas se
+              continúa desde ahí.
             </p>
             <JobProgressView progress={s.progress} fallback="Preparando" />
-            <div>
-              <button className="btn" onClick={() => void cancelAnalyze()}>
-                Cancelar
-              </button>
-            </div>
+            <JobControls progress={s.progress} onCancel={() => void cancelAnalyze()} />
+            <ActivityLog lines={activity.lines} />
           </div>
         )}
 
@@ -222,14 +225,12 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
             <h2>{s.mode === "move" ? "Moviendo y verificando" : "Copiando y verificando"}</h2>
             <p className="muted">
               Cada archivo se escribe con un nombre temporal, se verifica byte a byte y recién entonces toma su nombre
-              final. Si cancelas, lo ya hecho queda hecho y nada queda a medias.
+              final. Si pausas o cancelas, el archivo en curso termina primero: lo ya hecho queda hecho y nada queda a
+              medias.
             </p>
             <JobProgressView progress={s.progress} fallback="Preparando" mode={s.mode} />
-            <div>
-              <button className="btn" onClick={() => void call(() => backend.importCancel())}>
-                Cancelar
-              </button>
-            </div>
+            <JobControls progress={s.progress} onCancel={() => void call(() => backend.importCancel())} />
+            <ActivityLog lines={activity.lines} />
           </div>
         )}
 

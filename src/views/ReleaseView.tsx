@@ -7,6 +7,7 @@ import { media } from "../api/media.ts";
 import { errorText, useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { Dialog, JobProgressView, Loading, Notice } from "../components/ui.tsx";
+import { ActivityLog, JobControls, useActivityLog } from "../components/JobPanel.tsx";
 import {
   CLASS_LABELS,
   CLASS_ORDER,
@@ -59,6 +60,7 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [undoing, setUndoing] = useState(false);
+  const activity = useActivityLog(["release"]);
 
   useEffect(() => {
     let alive = true;
@@ -110,6 +112,7 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
   );
 
   const stage = async () => {
+    activity.clear();
     setPhase("staging");
     setProgress(null);
     setError(null);
@@ -142,6 +145,7 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
     if (!staged) return;
     const n = parseConfirmCount(typed);
     if (n === null || !deleteEnabled(typed, staged.staged)) return;
+    activity.clear();
     setPhase("deleting");
     setProgress(null);
     setError(null);
@@ -278,6 +282,8 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
                 : "Cada archivo se vuelve a comprobar contra la biblioteca justo antes de eliminarlo."}
             </p>
             <JobProgressView progress={progress} fallback="Comenzando" />
+            <JobControls progress={progress} onCancel={() => void call(() => backend.importCancel())} />
+            <ActivityLog lines={activity.lines} />
           </div>
         )}
 

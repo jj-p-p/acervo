@@ -2,11 +2,27 @@
 //!
 //! Solo lectura sobre los orígenes: hash, metadatos y miniatura. Lo único que se escribe son
 //! las miniaturas en la caché (`thumbs_dir`), direccionadas por hash de contenido.
+//!
+//! Organización para que el disco sea el único límite:
+//! - **Lectores por disco físico.** Los archivos se agrupan por disco (`FsOps::device_key`) y
+//!   cada disco tiene sus propios lectores, todos en paralelo: uno solo en un disco mecánico
+//!   (dos lectores a la vez obligan al cabezal a saltar y rinden menos que uno) y varios en un
+//!   SSD. Cada lector recorre sus archivos en orden de ruta, que aproxima el orden físico.
+//! - **Lectura única.** Los archivos de hasta [`READ_ONCE_MAX`] se leen enteros una sola vez;
+//!   de ese búfer salen el hash, los metadatos y la miniatura. Los mayores (videos) los
+//!   hashea el lector en streaming y el resto va por ruta.
+//! - **Hilos de CPU aparte.** Los lectores solo leen; hash, metadatos, decodificación y dHash
+//!   los hace un grupo de hilos de CPU. La memoria en vuelo está acotada
+//!   ([`DEFAULT_IN_FLIGHT`]): un lector espera si los hilos de CPU no dan abasto.
+//! - **Determinismo.** Cada resultado se guarda en la posición de su archivo de entrada: el
+//!   orden de llegada no influye en nada.
 
 use std::collections::HashMap;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Condvar, Mutex};
+use std::time::Duration;
 
 use crate::model::{Analyzed, Cancel, FileClass, Hash32, LibraryIndex, MediaKind, NearGroup, Progress, SourceFile};
 use crate::platform::{FsOps, Platform};
@@ -15,6 +31,14 @@ use crate::platform::{FsOps, Platform};
 pub const THUMB_PX: u32 = 320;
 /// Lado mayor al releer una miniatura existente solo para el dHash.
 const REREAD_PX: u32 = 64;
+/// Archivos hasta este tamaño se leen enteros a memoria una sola vez.
+pub const READ_ONCE_MAX: u64 = 256 * 1024 * 1024;
+/// Tope por defecto de bytes leídos y todavía no procesados.
+pub const DEFAULT_IN_FLIGHT: u64 = 512 * 1024 * 1024;
+/// Lectores por disco sin penalización por búsqueda (SSD).
+pub const SSD_READERS: usize = 4;
+/// Lectores por disco mecánico o desconocido.
+pub const HDD_READERS: usize = 1;
 
 pub struct AnalyzeContext<'a> {
     pub platform: &'a dyn Platform,
@@ -22,8 +46,11 @@ pub struct AnalyzeContext<'a> {
     pub library: &'a LibraryIndex,
     pub library_root: &'a Path,
     pub thumbs_dir: &'a Path,
-    /// Hilos de trabajo (mínimo 1).
+    /// Hilos de CPU (hash, metadatos, miniaturas). 0 = automático: núcleos lógicos menos
+    /// dos, mínimo dos.
     pub threads: usize,
+    /// Tope de bytes leídos a memoria y todavía no procesados. 0 = [`DEFAULT_IN_FLIGHT`].
+    pub max_in_flight: u64,
 }
 
 #[derive(Debug, Default)]
@@ -53,8 +80,135 @@ fn sony_xml_for(path: &Path) -> Option<PathBuf> {
     xml.is_file().then_some(xml)
 }
 
-fn analyze_one(file: SourceFile, ctx: &AnalyzeContext) -> Result<Analyzed, (PathBuf, String)> {
-    let hash = ctx.fs.hash_file(&file.path).map_err(|e| (file.path.clone(), e.to_string()))?;
+/// Hilos de CPU efectivos.
+pub fn cpu_threads(requested: usize) -> usize {
+    if requested > 0 {
+        return requested;
+    }
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(2).max(2)
+}
+
+/// Lo que el lector entrega a los hilos de CPU.
+enum Payload {
+    /// Contenido completo en memoria.
+    Bytes(Vec<u8>),
+    /// Archivo grande: el lector ya calculó el hash en streaming; lo demás va por ruta.
+    Streamed(Hash32),
+}
+
+struct Item {
+    index: usize,
+    payload: Result<Payload, String>,
+    /// Bytes reservados en el presupuesto, a devolver al terminar.
+    reserved: u64,
+}
+
+/// Presupuesto de memoria en vuelo. Una reserva mayor que el tope pasa si no hay nada más
+/// reservado, para que un archivo grande nunca quede esperando para siempre.
+struct Budget {
+    cap: u64,
+    used: Mutex<u64>,
+    freed: Condvar,
+}
+
+impl Budget {
+    fn new(cap: u64) -> Self {
+        Self { cap, used: Mutex::new(0), freed: Condvar::new() }
+    }
+
+    /// Reserva `n` bytes; devuelve `false` si se canceló mientras esperaba.
+    fn acquire(&self, n: u64, cancel: &Cancel) -> bool {
+        let mut used = self.used.lock().unwrap();
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            if *used == 0 || *used + n <= self.cap {
+                *used += n;
+                return true;
+            }
+            used = self.freed.wait_timeout(used, Duration::from_millis(50)).unwrap().0;
+        }
+    }
+
+    fn release(&self, n: u64) {
+        if n == 0 {
+            return;
+        }
+        *self.used.lock().unwrap() -= n;
+        self.freed.notify_all();
+    }
+
+    #[cfg(test)]
+    fn used(&self) -> u64 {
+        *self.used.lock().unwrap()
+    }
+}
+
+/// Un grupo de lectura: los archivos de un disco, en orden de ruta, y cuántos lectores.
+#[derive(Debug, PartialEq, Eq)]
+struct DiskGroup {
+    key: String,
+    readers: usize,
+    /// Índices en el vector de trabajo.
+    files: Vec<usize>,
+}
+
+/// Agrupa por disco físico. La identidad del disco se consulta una vez por carpeta.
+fn disk_groups(work: &[SourceFile], fs: &dyn FsOps) -> Vec<DiskGroup> {
+    let mut by_dir: HashMap<PathBuf, (String, bool)> = HashMap::new();
+    let mut groups: Vec<DiskGroup> = Vec::new();
+    let mut pos: HashMap<String, usize> = HashMap::new();
+    for (i, f) in work.iter().enumerate() {
+        let dir = f.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let (key, rotational) = by_dir
+            .entry(dir)
+            .or_insert_with_key(|d| {
+                let key = fs.device_key(d).unwrap_or_else(|| drive_of(d));
+                // Desconocido cuenta como mecánico: un lector nunca rinde peor que varios.
+                (key, fs.is_rotational(d).unwrap_or(true))
+            })
+            .clone();
+        let g = *pos.entry(key.clone()).or_insert_with(|| {
+            groups.push(DiskGroup {
+                key: key.clone(),
+                readers: if rotational { HDD_READERS } else { SSD_READERS },
+                files: Vec::new(),
+            });
+            groups.len() - 1
+        });
+        groups[g].files.push(i);
+    }
+    for g in &mut groups {
+        g.files.sort_by_cached_key(|&i| crate::scan::path_key(&work[i].path));
+    }
+    groups.sort_by(|a, b| a.key.cmp(&b.key));
+    groups
+}
+
+/// Unidad de una ruta (`c:`), o la ruta entera en minúsculas si no tiene.
+fn drive_of(p: &Path) -> String {
+    match p.components().next() {
+        Some(std::path::Component::Prefix(pre)) => pre.as_os_str().to_string_lossy().to_lowercase(),
+        _ => String::from("?"),
+    }
+}
+
+/// Lee un archivo para el análisis: entero si es chico, hasheado en streaming si no.
+fn read_payload(path: &Path, size: u64, fs: &dyn FsOps) -> Result<Payload, String> {
+    if size <= READ_ONCE_MAX {
+        fs.read_all(path).map(Payload::Bytes).map_err(|e| e.to_string())
+    } else {
+        fs.hash_file(path).map(Payload::Streamed).map_err(|e| e.to_string())
+    }
+}
+
+/// Procesa un archivo ya leído: hash, metadatos, XML de Sony, miniatura y dHash.
+fn process(file: SourceFile, payload: Payload, ctx: &AnalyzeContext) -> Analyzed {
+    let (hash, bytes) = match payload {
+        Payload::Bytes(b) => (crate::hash::hash_bytes(&b), Some(b)),
+        Payload::Streamed(h) => (h, None),
+    };
     let mut a = Analyzed {
         hash,
         meta: None,
@@ -66,9 +220,15 @@ fn analyze_one(file: SourceFile, ctx: &AnalyzeContext) -> Result<Analyzed, (Path
         file,
     };
     if !matches!(a.file.class, FileClass::Media(_)) {
-        return Ok(a);
+        return a;
     }
-    match acervo_meta::read_meta(&a.file.path) {
+    // La misma extensión que usaría `read_meta` con la ruta.
+    let ext = a.file.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
+    let meta = match &bytes {
+        Some(b) => acervo_meta::read_meta_from(Cursor::new(b.as_slice()), &ext),
+        None => acervo_meta::read_meta(&a.file.path),
+    };
+    match meta {
         Ok(m) => a.meta = Some(m),
         Err(e) => a.meta_error = Some(e.to_string()),
     }
@@ -78,10 +238,12 @@ fn analyze_one(file: SourceFile, ctx: &AnalyzeContext) -> Result<Analyzed, (Path
     }
     if let Some(kind) = kind {
         let out = thumb_path(ctx.thumbs_dir, &a.hash);
-        let previews = a.meta.as_ref().map(|m| m.previews.as_slice()).unwrap_or(&[]);
         let img = if out.is_file() {
             ctx.platform.decode(&out, MediaKind::Image, &[], REREAD_PX)
+        } else if let Some(b) = &bytes {
+            ctx.platform.thumbnail_from_bytes(b, &a.file.path, kind, a.meta.as_ref(), &out, THUMB_PX)
         } else {
+            let previews = a.meta.as_ref().map(|m| m.previews.as_slice()).unwrap_or(&[]);
             ctx.platform.thumbnail(&a.file.path, kind, previews, &out, THUMB_PX)
         };
         // Una miniatura fallida no impide importar: solo deja al archivo sin dHash.
@@ -92,7 +254,13 @@ fn analyze_one(file: SourceFile, ctx: &AnalyzeContext) -> Result<Analyzed, (Path
             }
         }
     }
-    Ok(a)
+    a
+}
+
+/// Avance serializado: los eventos salen en orden y los contadores nunca retroceden.
+struct Tally {
+    done: u64,
+    bytes: u64,
 }
 
 /// Analiza en paralelo, confirma duplicados byte a byte y agrupa parecidas.
@@ -112,28 +280,79 @@ pub fn analyze(
         }
     }
     let total = work.len() as u64;
+    let bytes_total: u64 = work.iter().map(|f| f.size).sum();
+    let groups = disk_groups(&work, ctx.fs);
+    let budget = Budget::new(if ctx.max_in_flight == 0 { DEFAULT_IN_FLIGHT } else { ctx.max_in_flight });
     let slots: Vec<Mutex<Option<SourceFile>>> = work.into_iter().map(|f| Mutex::new(Some(f))).collect();
     type Slot = Mutex<Option<Result<Analyzed, (PathBuf, String)>>>;
     let results: Vec<Slot> = (0..slots.len()).map(|_| Mutex::new(None)).collect();
-    let next = AtomicUsize::new(0);
-    let done = AtomicU64::new(0);
+    let tally = Mutex::new(Tally { done: 0, bytes: 0 });
+    let (tx, rx) = mpsc::channel::<Item>();
+    let rx = Mutex::new(rx);
 
     std::thread::scope(|s| {
-        for _ in 0..ctx.threads.max(1) {
-            s.spawn(|| loop {
+        for g in &groups {
+            let next = std::sync::Arc::new(AtomicUsize::new(0));
+            for _ in 0..g.readers.max(1) {
+                let tx = tx.clone();
+                let next = next.clone();
+                let (slots, budget) = (&slots, &budget);
+                s.spawn(move || loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&index) = g.files.get(k) else { break };
+                    let (size, path) = {
+                        let slot = slots[index].lock().unwrap();
+                        let f = slot.as_ref().expect("el lector ve el archivo antes que la CPU");
+                        (f.size, f.path.clone())
+                    };
+                    let reserved = if size <= READ_ONCE_MAX { size } else { 0 };
+                    if !budget.acquire(reserved, cancel) {
+                        break;
+                    }
+                    let payload = read_payload(&path, size, ctx.fs);
+                    if tx.send(Item { index, payload, reserved }).is_err() {
+                        budget.release(reserved);
+                        break;
+                    }
+                });
+            }
+        }
+        drop(tx);
+
+        for _ in 0..cpu_threads(ctx.threads) {
+            let (slots, results, budget, tally, rx) = (&slots, &results, &budget, &tally, &rx);
+            s.spawn(move || loop {
+                let item = match rx.lock().unwrap().recv() {
+                    Ok(item) => item,
+                    Err(_) => break,
+                };
+                let file = slots[item.index].lock().unwrap().take().expect("cada archivo se procesa una vez");
                 if cancel.load(Ordering::Relaxed) {
-                    break;
+                    // Se vacía la cola sin procesar para que los lectores terminen.
+                    budget.release(item.reserved);
+                    continue;
                 }
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= slots.len() {
-                    break;
-                }
-                let file = slots[i].lock().unwrap().take().expect("cada archivo se toma una vez");
-                let detail = file.path.to_string_lossy().into_owned();
-                let r = analyze_one(file, ctx);
-                *results[i].lock().unwrap() = Some(r);
-                let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-                progress(Progress { stage: "analyze", done: d, total, detail: Some(detail) });
+                let (size, detail) = (file.size, file.path.to_string_lossy().into_owned());
+                let r = match item.payload {
+                    Ok(p) => Ok(process(file, p, ctx)),
+                    Err(e) => Err((file.path, e)),
+                };
+                budget.release(item.reserved);
+                *results[item.index].lock().unwrap() = Some(r);
+                let mut t = tally.lock().unwrap();
+                t.done += 1;
+                t.bytes += size;
+                progress(Progress {
+                    stage: "analyze",
+                    done: t.done,
+                    total,
+                    detail: Some(detail),
+                    bytes_done: t.bytes,
+                    bytes_total,
+                });
             });
         }
     });
@@ -150,7 +369,7 @@ pub fn analyze(
         return out;
     }
 
-    progress(Progress { stage: "dedupe", done: 0, total: 1, detail: None });
+    progress(Progress { stage: "dedupe", done: 0, total: 1, ..Default::default() });
     match crate::dedupe::confirm(&mut out.analyzed, ctx.library, ctx.library_root, ctx.fs) {
         Ok(r) => {
             out.library_items_by_content = r.library_items_by_content;
@@ -158,13 +377,16 @@ pub fn analyze(
         }
         Err(e) => out.errors.push((ctx.library_root.to_path_buf(), e.to_string())),
     }
-    progress(Progress { stage: "dedupe", done: 1, total: 1, detail: None });
+    progress(Progress { stage: "dedupe", done: 1, total: 1, ..Default::default() });
 
-    progress(Progress { stage: "near", done: 0, total: 1, detail: None });
+    progress(Progress { stage: "near", done: 0, total: 1, ..Default::default() });
     out.near_groups = crate::phash::near_groups(&out.analyzed);
-    progress(Progress { stage: "near", done: 1, total: 1, detail: None });
+    progress(Progress { stage: "near", done: 1, total: 1, ..Default::default() });
     out
 }
+
+#[cfg(test)]
+mod io_tests;
 
 #[cfg(test)]
 mod tests {
@@ -243,6 +465,7 @@ mod tests {
             library_root: Path::new("Z:/no-existe"),
             thumbs_dir: thumbs,
             threads,
+            max_in_flight: 0,
         };
         analyze(files, &ctx, &|_| {}, cancel)
     }

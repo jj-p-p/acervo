@@ -285,15 +285,17 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
             &emit,
             &st.cancel,
         );
-        let threads = st.settings().import_threads as usize;
         let thumbs = st.thumbs_dir();
+        // Hilos de CPU automáticos (núcleos lógicos menos dos) y lectores por disco físico:
+        // el análisis se adapta al equipo (pipeline.rs).
         let ctx = AnalyzeContext {
             platform: &st.platform,
             fs: &st.fs,
             library: &index,
             library_root: lib.root(),
             thumbs_dir: &thumbs,
-            threads,
+            threads: 0,
+            max_in_flight: 0,
         };
         let emit_sync = |p| st.emit_progress(JobProgress::from_core("analyze", p));
         let mut analysis = pipeline::analyze(scanned.files, &ctx, &emit_sync, &st.cancel);

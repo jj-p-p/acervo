@@ -417,12 +417,15 @@ pub fn release_stage(
     };
     let mut report = ReleaseReport { release_batch_id: batch, ..Default::default() };
     let total = candidates.len() as u64;
+    let bytes_total: u64 = candidates.iter().map(|c| c.size).sum();
+    let mut bytes_done = 0u64;
     for (seq, c) in candidates.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             report.cancelled = true;
             break;
         }
-        progress(Progress { stage: "stage", done: seq as u64, total, detail: Some(c.original.clone()) });
+        progress(Progress { stage: "stage", done: seq as u64, total, detail: Some(c.original.clone()), bytes_done, bytes_total });
+        bytes_done += c.size;
         let original = PathBuf::from(&c.original);
         let skip = |report: &mut ReleaseReport, why: String| report.skipped.push(Problem { path: c.original.clone(), error: why });
 
@@ -489,7 +492,7 @@ pub fn release_stage(
             }
         }
     }
-    progress(Progress { stage: "stage", done: total, total, detail: None });
+    progress(Progress { stage: "stage", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });
     let state = if report.cancelled { "cancelled" } else if report.staged == 0 && !report.skipped.is_empty() { "failed" } else { "done" };
     lib.db().conn().execute(
         "UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3",
@@ -636,13 +639,16 @@ pub fn release_delete(
     }
     let mut report = ReleaseReport { release_batch_id: release_batch, ..Default::default() };
     let total = staged.len() as u64;
+    let bytes_total: u64 = staged.iter().map(|s| s.size).sum();
+    let mut bytes_done = 0u64;
     let mut dirs: Vec<PathBuf> = Vec::new();
     for (n, s) in staged.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             report.cancelled = true;
             break;
         }
-        progress(Progress { stage: "delete", done: n as u64, total, detail: Some(s.original.clone()) });
+        progress(Progress { stage: "delete", done: n as u64, total, detail: Some(s.original.clone()), bytes_done, bytes_total });
+        bytes_done += s.size;
         let path = match check_deletable(lib, release_batch, &s.path) {
             Ok(p) => p,
             Err(e) => {
@@ -694,7 +700,7 @@ pub fn release_delete(
             }
         }
     }
-    progress(Progress { stage: "delete", done: total, total, detail: None });
+    progress(Progress { stage: "delete", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });
     prune_staging(lib, release_batch, &dirs);
     Ok(report)
 }

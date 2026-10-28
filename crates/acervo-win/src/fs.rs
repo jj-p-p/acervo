@@ -14,6 +14,120 @@ use windows::Win32::Storage::FileSystem::{
 };
 
 use crate::util::{long_path, to_io, wide};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
+use windows::Win32::System::Ioctl::{
+    PropertyStandardQuery, StorageDeviceSeekPenaltyProperty, DEVICE_SEEK_PENALTY_DESCRIPTOR,
+    IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_PROPERTY_QUERY,
+};
+use windows::Win32::System::IO::DeviceIoControl;
+
+/// `CTL_CODE(IOCTL_VOLUME_BASE = 'V', 0, METHOD_BUFFERED, FILE_ANY_ACCESS)`; el crate
+/// `windows` no la exporta.
+const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
+
+/// Manejador de un volumen abierto sin derechos de lectura ni escritura (solo consultas de
+/// dispositivo; no hace falta ser administrador). Se cierra al soltarlo.
+struct VolumeHandle(HANDLE);
+
+impl VolumeHandle {
+    /// Abre el volumen que contiene `path` (`\\?\Volume{GUID}` sin barra final).
+    fn open(path: &Path) -> io::Result<Self> {
+        let id = volume_id(path)?;
+        let dev = id.trim_end_matches('\\');
+        if !dev.starts_with(r"\\?\volume{") {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "el volumen no tiene nombre GUID"));
+        }
+        let w: Vec<u16> = dev.encode_utf16().chain(Some(0)).collect();
+        let h = unsafe {
+            CreateFileW(
+                PCWSTR(w.as_ptr()),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                None,
+            )
+        }
+        .map_err(to_io)?;
+        Ok(Self(h))
+    }
+}
+
+impl Drop for VolumeHandle {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Discos físicos que ocupa el volumen de `path` (uno, salvo volúmenes distribuidos).
+fn disk_numbers(path: &Path) -> io::Result<Vec<u32>> {
+    let vol = VolumeHandle::open(path)?;
+    // Encabezado (8 bytes con relleno) + hasta 32 extensiones de 24 bytes.
+    let mut buf = vec![0u64; (8 + 32 * 24) / 8];
+    let mut returned = 0u32;
+    unsafe {
+        DeviceIoControl(
+            vol.0,
+            IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+            None,
+            0,
+            Some(buf.as_mut_ptr().cast()),
+            (buf.len() * 8) as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .map_err(to_io)?;
+    let bytes: &[u8] = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast(), buf.len() * 8) };
+    let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+    let mut disks: Vec<u32> = (0..count.min(32))
+        .map(|i| u32::from_le_bytes(bytes[8 + i * 24..12 + i * 24].try_into().unwrap()))
+        .collect();
+    disks.sort_unstable();
+    disks.dedup();
+    if disks.is_empty() {
+        return Err(io::Error::other("el volumen no informó discos"));
+    }
+    Ok(disks)
+}
+
+/// Clave de disco físico: `disk:N` (o `disk:N+M` si el volumen ocupa varios discos).
+pub fn device_key(path: &Path) -> Option<String> {
+    match disk_numbers(path) {
+        Ok(d) => Some(format!("disk:{}", d.iter().map(u32::to_string).collect::<Vec<_>>().join("+"))),
+        Err(_) => volume_id(path).ok().map(|v| format!("vol:{v}")),
+    }
+}
+
+/// Penalización por búsqueda del disco que contiene `path` (`true` = mecánico).
+pub fn is_rotational(path: &Path) -> Option<bool> {
+    let vol = VolumeHandle::open(path).ok()?;
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceSeekPenaltyProperty,
+        QueryType: PropertyStandardQuery,
+        AdditionalParameters: [0],
+    };
+    let mut desc = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
+    let mut returned = 0u32;
+    unsafe {
+        DeviceIoControl(
+            vol.0,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some((&query as *const STORAGE_PROPERTY_QUERY).cast()),
+            std::mem::size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+            Some((&mut desc as *mut DEVICE_SEEK_PENALTY_DESCRIPTOR).cast()),
+            std::mem::size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .ok()?;
+    (returned as usize >= std::mem::size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>()).then_some(desc.IncursSeekPenalty)
+}
 
 /// `FsOps` de producción.
 #[derive(Clone, Copy, Debug, Default)]
@@ -171,5 +285,27 @@ impl FsOps for WinFs {
 
     fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool> {
         acervo_core::hash::files_equal(a, b)
+    }
+
+    fn read_all(&self, path: &Path) -> io::Result<Vec<u8>> {
+        use std::io::Read;
+        use std::os::windows::fs::OpenOptionsExt;
+        // Lectura secuencial: el sistema lee por adelantado en bloques grandes.
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN.0)
+            .open(path)?;
+        let len = f.metadata()?.len();
+        let mut buf = Vec::with_capacity(len.min(acervo_core::pipeline::READ_ONCE_MAX) as usize);
+        f.read_to_end(&mut buf)?;
+        Ok(buf)
+    }
+
+    fn device_key(&self, path: &Path) -> Option<String> {
+        device_key(path)
+    }
+
+    fn is_rotational(&self, path: &Path) -> Option<bool> {
+        is_rotational(path)
     }
 }

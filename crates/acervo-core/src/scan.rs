@@ -236,6 +236,7 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
                     done: count,
                     total: 0,
                     detail: Some(dir.to_string_lossy().into_owned()),
+                    ..Default::default()
                 });
             }
         }
@@ -245,7 +246,7 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
         }
     }
     result.files.sort_by(|a, b| a.path.cmp(&b.path));
-    progress(Progress { stage: "scan", done: count, total: count, detail: None });
+    progress(Progress { stage: "scan", done: count, total: count, ..Default::default() });
     result
 }
 

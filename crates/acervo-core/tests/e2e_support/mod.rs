@@ -633,6 +633,7 @@ pub fn analyze_and_plan(
         library_root: lib.root(),
         thumbs_dir: thumbs,
         threads: 3,
+        max_in_flight: 0,
     };
     let analysis = pipeline::analyze(files, &ctx, &no_progress, &cancel);
     assert!(!analysis.cancelled);
@@ -847,4 +848,6 @@ pub fn build_world(w: &World) -> Vec<PathBuf> {
 }
 
 mod expect;
+// No todas las suites usan las expectativas del mundo compartido.
+#[allow(unused_imports)]
 pub use expect::*;

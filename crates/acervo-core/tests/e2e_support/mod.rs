@@ -9,7 +9,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 
 use acervo_core::execute::{self, ImportReport};
 use acervo_core::hash::hash_file;
@@ -610,7 +609,7 @@ pub fn analyze_and_plan(
     platform: &dyn Platform,
     permute: Option<u64>,
 ) -> Flow {
-    let cancel = AtomicBool::new(false);
+    let cancel = acervo_core::model::Cancel::new(false);
     let opts = ScanOptions { exclude_dirs: Vec::new(), library_root: Some(lib.root().to_path_buf()) };
     let scanned = scan::scan(roots, &opts, &no_progress, &cancel);
     assert!(scanned.errors.is_empty(), "errores de escaneo: {:?}", scanned.errors);
@@ -657,7 +656,7 @@ pub fn replan(lib: &Library, analysis: &Analysis, decisions: &PlanDecisions, pla
 }
 
 pub fn run(lib: &Library, flow: &Flow, mode: ImportMode, fs: &dyn FsOps) -> ImportReport {
-    let cancel = AtomicBool::new(false);
+    let cancel = acervo_core::model::Cancel::new(false);
     execute::execute(lib, &flow.plan, &flow.analysis.analyzed, mode, &flow.roots, fs, &no_progress, &cancel).unwrap()
 }
 

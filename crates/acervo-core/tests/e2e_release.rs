@@ -68,7 +68,7 @@ fn stage_undo_restage_and_delete_only_verified_clones() {
     let (w, batch, before) = imported_world();
     let vol = w.volume_root();
     let cands = release_candidates(&w.lib, batch, &CLONE_CLASSES).unwrap();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = acervo_core::model::Cancel::new(false);
 
     // 1. Preparar y deshacer: todo vuelve a su lugar, bit a bit.
     let staged = release_stage(&w.lib, batch, &cands, &vol, &StdFs, &no_progress, &cancel).unwrap();
@@ -142,7 +142,7 @@ fn an_import_cannot_be_undone_while_its_clones_are_staged() {
     let (w, batch, _) = imported_world();
     let vol = w.volume_root();
     let cands = release_candidates(&w.lib, batch, &[ReleaseClass::Duplicates]).unwrap();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = acervo_core::model::Cancel::new(false);
     release_stage(&w.lib, batch, &cands, &vol, &StdFs, &no_progress, &cancel).unwrap();
     let lib = library_files(&w);
     assert!(undo_batch(&w.lib, batch, &StdFs, &no_progress).is_err());
@@ -154,7 +154,7 @@ fn rescanning_after_staging_ignores_the_staging_folder() {
     let (w, batch, _) = imported_world();
     let vol = w.volume_root();
     let cands = release_candidates(&w.lib, batch, &CLONE_CLASSES).unwrap();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = acervo_core::model::Cancel::new(false);
     release_stage(&w.lib, batch, &cands, &vol, &StdFs, &no_progress, &cancel).unwrap();
     let roots = vec![w.disk("D1"), w.disk("D2"), w.disk("D3")];
     let opts = acervo_core::scan::ScanOptions { exclude_dirs: Vec::new(), library_root: Some(w.lib.root().to_path_buf()) };

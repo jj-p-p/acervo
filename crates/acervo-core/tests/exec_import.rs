@@ -3,7 +3,6 @@
 
 mod exec_support;
 
-use std::sync::atomic::AtomicBool;
 
 use acervo_core::db::Error;
 use acervo_core::execute::{batches_list, excluded_of_batch, execute, undo_batch};
@@ -329,7 +328,7 @@ fn moving_on_the_same_volume_needs_no_space() {
 fn cancelling_stops_between_operations() {
     let env = Env::new();
     let b = typical(&env);
-    let cancel = AtomicBool::new(true);
+    let cancel = acervo_core::model::Cancel::new(true);
     let report = execute(&env.lib, &b.plan, &b.analyzed, ImportMode::Copy, &[], &StdFs, &no_progress, &cancel).unwrap();
     assert!(report.cancelled);
     assert_eq!(report.imported, 0);

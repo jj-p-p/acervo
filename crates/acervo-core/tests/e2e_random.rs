@@ -7,7 +7,6 @@ mod e2e_support;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 
 use acervo_core::execute::undo_batch;
 use acervo_core::model::*;
@@ -142,7 +141,7 @@ fn random_worlds_deleting_clones_keeps_every_photo() {
         assert!(report.failed.is_empty(), "{ctx}: {:?}", report.failed);
 
         let cands = release_candidates(&w.lib, report.batch_id, &ALL_CLASSES).unwrap();
-        let cancel = AtomicBool::new(false);
+        let cancel = acervo_core::model::Cancel::new(false);
         let vol = w.volume_root();
         let staged = release_stage(&w.lib, report.batch_id, &cands, &vol, &fs, &no_progress, &cancel).unwrap();
         let del = release_delete(&w.lib, staged.release_batch_id, staged.staged, &fs, &no_progress, &cancel).unwrap();

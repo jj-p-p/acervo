@@ -67,6 +67,17 @@ pub struct Analysis {
     pub cancelled: bool,
 }
 
+/// Escritura atómica para las plataformas falsas de las pruebas: como la real, nunca deja ver
+/// una miniatura a medio escribir a otro hilo.
+#[cfg(test)]
+pub(crate) fn write_atomic_for_tests(out: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = out.with_extension(format!("tmp{n}"));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, out)
+}
+
 /// Ruta de la miniatura en caché: `<thumbs>/<2 primeros hex>/<hash>.jpg`.
 pub fn thumb_path(thumbs_dir: &Path, hash: &Hash32) -> PathBuf {
     let hex = hash.to_hex();
@@ -426,7 +437,7 @@ mod tests {
             self.thumbs.fetch_add(1, Ordering::SeqCst);
             let seed = std::fs::read(path)?.first().copied().unwrap_or(0);
             std::fs::create_dir_all(out.parent().unwrap())?;
-            std::fs::write(out, [seed])?;
+            crate::pipeline::write_atomic_for_tests(out, &[seed])?;
             Ok(fake_image(seed))
         }
         fn decode(&self, path: &Path, _: MediaKind, _: &[Preview], _: u32) -> io::Result<RgbImage> {

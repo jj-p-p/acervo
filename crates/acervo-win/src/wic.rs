@@ -245,7 +245,11 @@ pub fn encode_jpeg(img: &RgbImage, out: &Path, quality: u8) -> io::Result<()> {
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = out.with_extension(format!("tmp{}", std::process::id()));
+    // Nombre temporal único por proceso e hilo y llamada: dos archivos con el mismo contenido
+    // pueden generar la misma miniatura a la vez desde hilos distintos.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = out.with_extension(format!("tmp{}-{n}", std::process::id()));
     let result = write_jpeg(img, &tmp, quality);
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);

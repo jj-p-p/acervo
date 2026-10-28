@@ -124,7 +124,7 @@ impl Platform for CountPlatform {
         self.by_path.fetch_add(1, Ordering::SeqCst);
         let seed = std::fs::read(path)?.first().copied().unwrap_or(0);
         std::fs::create_dir_all(out.parent().unwrap())?;
-        std::fs::write(out, [seed])?;
+        crate::pipeline::write_atomic_for_tests(out, &[seed])?;
         Ok(image_from(seed))
     }
     fn thumbnail_from_bytes(
@@ -145,7 +145,7 @@ impl Platform for CountPlatform {
         }
         let seed = bytes.first().copied().unwrap_or(0);
         std::fs::create_dir_all(out.parent().unwrap())?;
-        std::fs::write(out, [seed])?;
+        crate::pipeline::write_atomic_for_tests(out, &[seed])?;
         Ok(image_from(seed))
     }
     fn decode(&self, path: &Path, _: MediaKind, _: &[Preview], _: u32) -> io::Result<RgbImage> {

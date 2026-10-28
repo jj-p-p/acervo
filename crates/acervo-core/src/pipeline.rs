@@ -487,7 +487,14 @@ pub fn analyze(
     }
 
     progress(Progress { stage: "near", done: 0, total: 1, ..Default::default() });
-    out.near_groups = crate::phash::near_groups(&out.analyzed);
+    let near_progress = |d: u64, t: u64| progress(Progress { stage: "near", done: d, total: t.max(1), ..Default::default() });
+    match crate::phash::near_groups_par(&out.analyzed, ctx.threads, &near_progress, &|| cancel.is_cancelled()) {
+        Some((groups, _)) => out.near_groups = groups,
+        None => {
+            out.cancelled = true;
+            return out;
+        }
+    }
     cancel.info(&format!("{} grupos de fotos parecidas para revisar", out.near_groups.len()));
     for (p, e) in &out.errors {
         cancel.error(&format!("Problema con {}: {e}", p.display()));

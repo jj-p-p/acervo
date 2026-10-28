@@ -4,7 +4,7 @@
 //! usuario los revise.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::dedupe::preferred_copy;
 use crate::model::{Analyzed, MediaKind, NearGroup, RgbImage};
@@ -16,6 +16,20 @@ pub const ASPECT_TOLERANCE: f64 = 0.05;
 /// Bloques del índice: con distancia ≤ 6 y 8 bloques de 8 bits, al menos 2 bloques son
 /// idénticos (palomar), así que basta con buscar candidatos que compartan un bloque.
 const BLOCKS: usize = 8;
+
+fn find(p: &mut [usize], x: usize) -> usize {
+    let mut r = x;
+    while p[r] != r {
+        r = p[r];
+    }
+    let mut c = x;
+    while p[c] != r {
+        let n = p[c];
+        p[c] = r;
+        c = n;
+    }
+    r
+}
 
 /// dHash de 64 bits: gris, reducción por promedio de área a 9x8 y comparación de cada píxel
 /// con su vecino derecho (bit 1 si el izquierdo es más claro). Bit más significativo = fila
@@ -104,6 +118,22 @@ pub fn near_groups(analyzed: &[Analyzed]) -> Vec<NearGroup> {
 }
 
 pub fn near_groups_with_stats(analyzed: &[Analyzed]) -> (Vec<NearGroup>, NearStats) {
+    near_groups_par(analyzed, 0, &|_, _| {}, &|| false).unwrap_or_default()
+}
+
+/// Búsqueda de parecidas en paralelo (`threads` = 0: automático), con avance `(hechos, total)`
+/// y cancelación. Devuelve `None` si se canceló. Los grupos no dependen del número de hilos.
+///
+/// Cada hilo compara un tramo de candidatos contra los posteriores y une en su propio
+/// union-find; al final se combinan, lo que conserva exactamente las mismas componentes. Las
+/// fotos casi lisas (cielos, negros) caen todas en los mismos cubos y obligan a compararlas
+/// todas contra todas: por eso la comparación es barata (sin HashSet) y repartida en hilos.
+pub fn near_groups_par(
+    analyzed: &[Analyzed],
+    threads: usize,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<(Vec<NearGroup>, NearStats)> {
     // Representante por contenido.
     let mut reps: HashMap<u32, usize> = HashMap::new();
     for (i, a) in analyzed.iter().enumerate() {
@@ -123,54 +153,101 @@ pub fn near_groups_with_stats(analyzed: &[Analyzed]) -> (Vec<NearGroup>, NearSta
     }
     let mut cands: Vec<usize> = reps.into_values().collect();
     cands.sort_by(|&x, &y| preferred_copy(&analyzed[x].file.path, &analyzed[y].file.path));
-    let mut stats = NearStats { candidates: cands.len(), comparisons: 0 };
+    let n = cands.len();
+    let hashes: Vec<u64> = cands.iter().map(|&i| analyzed[i].dhash.unwrap()).collect();
+    let dims: Vec<(u32, u32)> = cands.iter().map(|&i| analyzed[i].thumb_dims.unwrap()).collect();
 
-    let mut index: HashMap<(usize, u8), Vec<usize>> = HashMap::new();
-    for (k, &i) in cands.iter().enumerate() {
-        let h = analyzed[i].dhash.unwrap();
+    let mut index: HashMap<(usize, u8), Vec<u32>> = HashMap::new();
+    for (k, &h) in hashes.iter().enumerate() {
         for b in 0..BLOCKS {
-            index.entry((b, (h >> (b * 8)) as u8)).or_default().push(k);
+            index.entry((b, (h >> (b * 8)) as u8)).or_default().push(k as u32);
         }
     }
 
-    let mut parent: Vec<usize> = (0..cands.len()).collect();
-    fn find(p: &mut [usize], x: usize) -> usize {
-        let mut r = x;
-        while p[r] != r {
-            r = p[r];
-        }
-        let mut c = x;
-        while p[c] != r {
-            let n = p[c];
-            p[c] = r;
-            c = n;
-        }
-        r
+    let threads = if threads == 0 {
+        std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4)
+    } else {
+        threads
     }
-    for (k, &i) in cands.iter().enumerate() {
-        let a = &analyzed[i];
-        let h = a.dhash.unwrap();
-        let mut seen: HashSet<usize> = HashSet::new();
-        for b in 0..BLOCKS {
-            if let Some(list) = index.get(&(b, (h >> (b * 8)) as u8)) {
-                for &m in list {
-                    if m <= k || !seen.insert(m) {
-                        continue;
-                    }
-                    stats.comparisons += 1;
-                    let o = &analyzed[cands[m]];
-                    if hamming(h, o.dhash.unwrap()) <= NEAR_MAX_DISTANCE
-                        && aspect_close(a.thumb_dims.unwrap(), o.thumb_dims.unwrap())
-                    {
-                        let (ra, rb) = (find(&mut parent, k), find(&mut parent, m));
-                        if ra != rb {
-                            parent[ra.max(rb)] = ra.min(rb);
+    .clamp(1, 64);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::atomic::AtomicU64::new(0);
+    let comparisons = std::sync::atomic::AtomicU64::new(0);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    const CHUNK: usize = 256;
+
+    let partials: Vec<Vec<usize>> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let mut parent: Vec<usize> = (0..n).collect();
+                    // Marca por candidato: evita comparar dos veces el mismo par sin HashSet.
+                    let mut stamp: Vec<u32> = vec![u32::MAX; n];
+                    let mut local_cmp = 0u64;
+                    loop {
+                        if stop.load(Relaxed) {
+                            break;
                         }
+                        if cancelled() {
+                            stop.store(true, Relaxed);
+                            break;
+                        }
+                        let from = next.fetch_add(CHUNK, Relaxed);
+                        if from >= n {
+                            break;
+                        }
+                        let to = (from + CHUNK).min(n);
+                        for k in from..to {
+                            let h = hashes[k];
+                            for b in 0..BLOCKS {
+                                let Some(list) = index.get(&(b, (h >> (b * 8)) as u8)) else { continue };
+                                // Las listas están en orden creciente: solo interesan los posteriores.
+                                let startpos = list.partition_point(|&m| m as usize <= k);
+                                for &m in &list[startpos..] {
+                                    let m = m as usize;
+                                    if stamp[m] == k as u32 {
+                                        continue;
+                                    }
+                                    stamp[m] = k as u32;
+                                    local_cmp += 1;
+                                    if hamming(h, hashes[m]) <= NEAR_MAX_DISTANCE && aspect_close(dims[k], dims[m]) {
+                                        let (ra, rb) = (find(&mut parent, k), find(&mut parent, m));
+                                        if ra != rb {
+                                            parent[ra.max(rb)] = ra.min(rb);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let d = done.fetch_add((to - from) as u64, Relaxed) + (to - from) as u64;
+                        progress(d, n as u64);
                     }
+                    comparisons.fetch_add(local_cmp, Relaxed);
+                    parent
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().expect("hilo de parecidas")).collect()
+    });
+    if stop.load(std::sync::atomic::Ordering::Relaxed) || cancelled() {
+        return None;
+    }
+
+    // Unir las componentes de cada hilo en una sola.
+    let mut parent: Vec<usize> = (0..n).collect();
+    for mut p in partials {
+        for k in 0..n {
+            let r = find(&mut p, k);
+            if r != k {
+                let (ra, rb) = (find(&mut parent, k), find(&mut parent, r));
+                if ra != rb {
+                    parent[ra.max(rb)] = ra.min(rb);
                 }
             }
         }
     }
+    let stats = NearStats { candidates: n, comparisons: comparisons.into_inner() as usize };
 
     // Componentes de 2 o más, ordenados por su primer miembro (en orden de ruta preferida).
     let mut comps: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -185,7 +262,7 @@ pub fn near_groups_with_stats(analyzed: &[Analyzed]) -> (Vec<NearGroup>, NearSta
         .enumerate()
         .map(|(n, g)| NearGroup { id: n as u32 + 1, members: g.into_iter().map(|k| cands[k]).collect() })
         .collect();
-    (out, stats)
+    Some((out, stats))
 }
 
 #[cfg(test)]
@@ -335,5 +412,55 @@ mod tests {
         };
         assert_eq!(paths(&mk(false)), paths(&mk(true)));
         assert_eq!(paths(&mk(false))[0], vec![PathBuf::from("C:/a.jpg"), PathBuf::from("C:/b.jpg")]);
+    }
+
+    /// Mezcla de fotos al azar, una nube de fotos casi lisas (todas en los mismos cubos) y
+    /// cadenas de parecidas: el resultado no depende del número de hilos.
+    fn mixed_set() -> Vec<Analyzed> {
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let mut v = Vec::new();
+        for i in 0..3000u32 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let dh = match i % 3 {
+                0 => x,
+                1 => 1u64 << (i % 64),
+                _ => 0xF0F0_F0F0_0000_0000 ^ (1u64 << (i % 7)),
+            };
+            v.push(a(&format!("C:/{i:05}.jpg"), i + 1, dh, (4, 3)));
+        }
+        v
+    }
+
+    #[test]
+    fn parallel_groups_match_single_thread() {
+        let v = mixed_set();
+        let one = near_groups_par(&v, 1, &|_, _| {}, &|| false).unwrap().0;
+        assert!(!one.is_empty());
+        for threads in [2, 7, 16] {
+            assert_eq!(near_groups_par(&v, threads, &|_, _| {}, &|| false).unwrap().0, one, "{threads} hilos");
+        }
+    }
+
+    #[test]
+    fn near_search_reports_progress_up_to_the_total() {
+        let v = mixed_set();
+        let last = std::sync::Mutex::new((0u64, 0u64));
+        near_groups_par(&v, 4, &|d, t| {
+            let mut l = last.lock().unwrap();
+            if d > l.0 {
+                *l = (d, t);
+            }
+        }, &|| false)
+        .unwrap();
+        let (d, t) = *last.lock().unwrap();
+        assert_eq!((d, t), (3000, 3000));
+    }
+
+    #[test]
+    fn near_search_stops_when_cancelled() {
+        let v = mixed_set();
+        assert!(near_groups_par(&v, 4, &|_, _| {}, &|| true).is_none());
     }
 }

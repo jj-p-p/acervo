@@ -75,7 +75,9 @@ implementaciones falsas en las pruebas. `acervo-win` implementa esos traits con 
    (imagen, RAW, video), compañero (`.xml`, `.thm`, `.aae`, `.xmp`, `.srt`) u otro.
 2. **Análisis por archivo** (en paralelo, 4 hilos por defecto): hash BLAKE3 de todo el
    archivo, metadatos (`acervo-meta`), fecha del XML de Sony si existe, miniatura de 320 px y
-   dHash de 64 bits para imágenes (vía `Platform`).
+   dHash de 64 bits para imágenes (vía `Platform`). Los archivos cuya ruta, tamaño y fecha de
+   modificación coinciden con la caché persistente del análisis (`analysis_cache`,
+   ADR-0017) se toman de ella sin leerlos; cada resultado nuevo se guarda allí por lotes.
 3. **Confirmación de duplicados** (`dedupe`): se agrupan por (tamaño, hash), incluidos los
    archivos que ya están en la biblioteca, y cada miembro se **compara byte a byte** con el
    primero del grupo. Solo los grupos confirmados son duplicados; si una comparación
@@ -104,6 +106,11 @@ implementaciones falsas en las pruebas. `acervo-win` implementa esos traits con 
 (sin reemplazo) y las copias propias se eliminan solo si su hash sigue coincidiendo. **Al
 abrir** la biblioteca, las operaciones que quedaron `pendientes` (corte de luz, cierre
 forzado) se reconcilian: se mira qué existe en el disco y se completa o revierte cada una.
+
+**Pausa y registro (ADR-0017).** Análisis, importación y Eliminar clones se pueden pausar y
+reanudar; la pausa se respeta entre archivos (lo que está en curso termina con su
+verificación) y cancelar en pausa termina enseguida. Cada uno de esos trabajos deja un
+registro de actividad en un archivo por trabajo y lo muestra en la interfaz.
 
 ## Resolución de fecha (ADR-0006)
 

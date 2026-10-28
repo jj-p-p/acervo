@@ -16,6 +16,9 @@
 //!   ([`DEFAULT_IN_FLIGHT`]): un lector espera si los hilos de CPU no dan abasto.
 //! - **Determinismo.** Cada resultado se guarda en la posición de su archivo de entrada: el
 //!   orden de llegada no influye en nada.
+//! - **Pausa y caché (ADR-0017).** Lectores e hilos de CPU respetan la pausa entre archivos.
+//!   Con una [`AnalysisCache`], los archivos cuya ruta, tamaño y fecha coinciden se toman de
+//!   ella sin leerlos, y cada resultado nuevo se guarda allí a medida que sale.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -24,6 +27,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Condvar, Mutex};
 use std::time::Duration;
 
+use crate::analysis_cache::{self, AnalysisCache};
 use crate::model::{Analyzed, Cancel, FileClass, Hash32, LibraryIndex, MediaKind, NearGroup, Progress, SourceFile};
 use crate::platform::{FsOps, Platform};
 
@@ -51,6 +55,8 @@ pub struct AnalyzeContext<'a> {
     pub threads: usize,
     /// Tope de bytes leídos a memoria y todavía no procesados. 0 = [`DEFAULT_IN_FLIGHT`].
     pub max_in_flight: u64,
+    /// Caché persistente del análisis, si hay (ADR-0017).
+    pub cache: Option<&'a AnalysisCache>,
 }
 
 #[derive(Debug, Default)]
@@ -268,6 +274,22 @@ fn process(file: SourceFile, payload: Payload, ctx: &AnalyzeContext) -> Analyzed
     a
 }
 
+/// "1.5 GB" aproximado, para el registro.
+pub(crate) fn human_bytes(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = n as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", UNITS[u])
+    }
+}
+
 /// Avance serializado: los eventos salen en orden y los contadores nunca retroceden.
 struct Tally {
     done: u64,
@@ -290,13 +312,53 @@ pub fn analyze(
             work.push(f);
         }
     }
-    let total = work.len() as u64;
-    let bytes_total: u64 = work.iter().map(|f| f.size).sum();
-    let groups = disk_groups(&work, ctx.fs);
+    let bytes_all: u64 = work.iter().map(|f| f.size).sum();
+    cancel.info(&format!(
+        "Análisis: {} archivos de medios y compañeros ({}), {} otros archivos",
+        work.len(),
+        human_bytes(bytes_all),
+        out.others.len()
+    ));
+    // Caché: lo que no cambió no se lee. Los totales del avance cuentan solo lo que se lee,
+    // para que el tiempo restante mida trabajo de verdad.
+    let mut cached: Vec<Option<Analyzed>> = (0..work.len()).map(|_| None).collect();
+    if let Some(cache) = ctx.cache {
+        for (i, f) in work.iter().enumerate() {
+            if !analysis_cache::cacheable(f) {
+                continue;
+            }
+            if let Some(mut a) = cache.get(f, ctx.thumbs_dir) {
+                if analysis_cache::is_video(&a) {
+                    a.sidecar_time = sony_xml_for(&a.file.path).and_then(|x| acervo_meta::read_sony_xml(&x));
+                }
+                cached[i] = Some(a);
+            }
+        }
+        let hits = cached.iter().filter(|c| c.is_some()).count();
+        if hits > 0 {
+            cancel.info(&format!("{hits} archivos tomados de la caché de análisis, sin releerlos"));
+        }
+    }
+    let total = cached.iter().filter(|c| c.is_none()).count() as u64;
+    let bytes_total: u64 = work.iter().zip(&cached).filter(|(_, c)| c.is_none()).map(|(f, _)| f.size).sum();
+    let mut groups = disk_groups(&work, ctx.fs);
+    for g in &mut groups {
+        g.files.retain(|&i| cached[i].is_none());
+    }
+    groups.retain(|g| !g.files.is_empty());
+    for g in &groups {
+        let n = g.readers.max(1);
+        cancel.info(&format!(
+            "Disco {}: {} archivos por leer con {n} {}",
+            g.key,
+            g.files.len(),
+            if n == 1 { "lector" } else { "lectores" }
+        ));
+    }
     let budget = Budget::new(if ctx.max_in_flight == 0 { DEFAULT_IN_FLIGHT } else { ctx.max_in_flight });
     let slots: Vec<Mutex<Option<SourceFile>>> = work.into_iter().map(|f| Mutex::new(Some(f))).collect();
     type Slot = Mutex<Option<Result<Analyzed, (PathBuf, String)>>>;
-    let results: Vec<Slot> = (0..slots.len()).map(|_| Mutex::new(None)).collect();
+    let results: Vec<Slot> = cached.into_iter().map(|c| Mutex::new(c.map(Ok))).collect();
     let tally = Mutex::new(Tally { done: 0, bytes: 0 });
     let (tx, rx) = mpsc::channel::<Item>();
     let rx = Mutex::new(rx);
@@ -309,7 +371,8 @@ pub fn analyze(
                 let next = next.clone();
                 let (slots, budget) = (&slots, &budget);
                 s.spawn(move || loop {
-                    if cancel.load(Ordering::Relaxed) {
+                    // Pausa entre archivos; cancelar la interrumpe.
+                    if !cancel.wait_if_paused() {
                         break;
                     }
                     let k = next.fetch_add(1, Ordering::Relaxed);
@@ -341,15 +404,31 @@ pub fn analyze(
                     Err(_) => break,
                 };
                 let file = slots[item.index].lock().unwrap().take().expect("cada archivo se procesa una vez");
-                if cancel.load(Ordering::Relaxed) {
+                if !cancel.wait_if_paused() {
                     // Se vacía la cola sin procesar para que los lectores terminen.
                     budget.release(item.reserved);
                     continue;
                 }
                 let (size, detail) = (file.size, file.path.to_string_lossy().into_owned());
                 let r = match item.payload {
-                    Ok(p) => Ok(process(file, p, ctx)),
-                    Err(e) => Err((file.path, e)),
+                    Ok(p) => {
+                        let a = process(file, p, ctx);
+                        if let Some(cache) = ctx.cache {
+                            let had_thumb = matches!(a.file.class, FileClass::Media(_))
+                                && a.media_kind().is_some()
+                                && thumb_path(ctx.thumbs_dir, &a.hash).is_file();
+                            cache.put(&a, had_thumb);
+                        }
+                        match &a.meta_error {
+                            Some(e) => cancel.warn(&format!("Sin metadatos legibles en {detail}: {e}")),
+                            None => cancel.info(&format!("Analizado {detail}")),
+                        }
+                        Ok(a)
+                    }
+                    Err(e) => {
+                        cancel.error(&format!("No se pudo leer {detail}: {e}"));
+                        Err((file.path, e))
+                    }
                 };
                 budget.release(item.reserved);
                 *results[item.index].lock().unwrap() = Some(r);
@@ -368,6 +447,11 @@ pub fn analyze(
         }
     });
 
+    if let Some(cache) = ctx.cache {
+        if let Err(e) = cache.flush() {
+            cancel.warn(&format!("No se pudo guardar la caché de análisis: {e}"));
+        }
+    }
     for r in results {
         match r.into_inner().unwrap() {
             Some(Ok(a)) => out.analyzed.push(a),
@@ -377,6 +461,7 @@ pub fn analyze(
     }
     if cancel.load(Ordering::Relaxed) {
         out.cancelled = true;
+        cancel.warn(&format!("Análisis cancelado con {} archivos analizados", out.analyzed.len()));
         return out;
     }
 
@@ -389,9 +474,24 @@ pub fn analyze(
         Err(e) => out.errors.push((ctx.library_root.to_path_buf(), e.to_string())),
     }
     progress(Progress { stage: "dedupe", done: 1, total: 1, ..Default::default() });
+    {
+        let mut per: HashMap<u32, usize> = HashMap::new();
+        for a in &out.analyzed {
+            *per.entry(a.content_id).or_default() += 1;
+        }
+        let repeated: usize = per.values().filter(|&&n| n > 1).map(|n| n - 1).sum();
+        cancel.info(&format!(
+            "Comparación byte a byte: {repeated} copias idénticas dentro del lote, {} contenidos ya en la biblioteca",
+            out.library_items_by_content.len()
+        ));
+    }
 
     progress(Progress { stage: "near", done: 0, total: 1, ..Default::default() });
     out.near_groups = crate::phash::near_groups(&out.analyzed);
+    cancel.info(&format!("{} grupos de fotos parecidas para revisar", out.near_groups.len()));
+    for (p, e) in &out.errors {
+        cancel.error(&format!("Problema con {}: {e}", p.display()));
+    }
     progress(Progress { stage: "near", done: 1, total: 1, ..Default::default() });
     out
 }
@@ -477,6 +577,7 @@ mod tests {
             thumbs_dir: thumbs,
             threads,
             max_in_flight: 0,
+            cache: None,
         };
         analyze(files, &ctx, &|_| {}, cancel)
     }

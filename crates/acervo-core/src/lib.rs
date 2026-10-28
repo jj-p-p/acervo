@@ -18,6 +18,7 @@ pub mod naming;
 pub mod phash;
 pub mod plan;
 pub mod pipeline;
+pub mod analysis_cache;
 
 pub mod db;
 pub mod library;

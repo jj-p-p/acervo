@@ -609,6 +609,21 @@ pub fn analyze_and_plan(
     platform: &dyn Platform,
     permute: Option<u64>,
 ) -> Flow {
+    analyze_and_plan_cached(lib, thumbs, roots, decisions, fs, platform, permute, None)
+}
+
+/// Como [`analyze_and_plan`], con la caché de análisis opcional (ADR-0017).
+#[allow(clippy::too_many_arguments)]
+pub fn analyze_and_plan_cached(
+    lib: &Library,
+    thumbs: &Path,
+    roots: &[PathBuf],
+    decisions: PlanDecisions,
+    fs: &dyn FsOps,
+    platform: &dyn Platform,
+    permute: Option<u64>,
+    cache: Option<&acervo_core::analysis_cache::AnalysisCache>,
+) -> Flow {
     let cancel = acervo_core::model::Cancel::new(false);
     let opts = ScanOptions { exclude_dirs: Vec::new(), library_root: Some(lib.root().to_path_buf()) };
     let scanned = scan::scan(roots, &opts, &no_progress, &cancel);
@@ -633,6 +648,7 @@ pub fn analyze_and_plan(
         thumbs_dir: thumbs,
         threads: 3,
         max_in_flight: 0,
+        cache,
     };
     let analysis = pipeline::analyze(files, &ctx, &no_progress, &cancel);
     assert!(!analysis.cancelled);

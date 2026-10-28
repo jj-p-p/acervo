@@ -24,6 +24,8 @@ struct DiskFs {
     jitter_seed: u64,
     /// Rutas leídas, en orden de lectura por disco.
     order: Mutex<Vec<PathBuf>>,
+    /// Pausa el trabajo al completar esa cantidad de lecturas (pruebas de pausa).
+    pause_after: Option<(usize, Arc<Cancel>)>,
 }
 
 fn top_dir(p: &Path) -> String {
@@ -65,7 +67,12 @@ impl FsOps for DiskFs {
         StdFs.files_equal(a, b)
     }
     fn read_all(&self, p: &Path) -> io::Result<Vec<u8>> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
+        let n = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some((k, c)) = &self.pause_after {
+            if n == *k {
+                c.set_paused(true);
+            }
+        }
         if self.jitter_seed != 0 {
             let mut x = self.jitter_seed ^ (p.to_string_lossy().len() as u64 * 0x9e37_79b9);
             for b in p.to_string_lossy().bytes() {
@@ -198,6 +205,7 @@ fn ctx_run(
         thumbs_dir: thumbs,
         threads,
         max_in_flight: cap,
+        cache: None,
     };
     analyze(files, &ctx, progress, cancel)
 }
@@ -247,7 +255,9 @@ fn reads_each_file_once_and_never_rereads_it_for_hash_meta_or_thumbnail() {
     // Contenidos repetidos: la miniatura se genera una vez por contenido distinto y desde
     // memoria; nunca por ruta.
     assert_eq!(plat.by_path.load(Ordering::SeqCst), 0);
-    assert!(plat.from_bytes.load(Ordering::SeqCst) >= 7);
+    // Seis contenidos distintos (i % 7 con i < 6): al menos una miniatura por contenido; dos
+    // copias simultáneas pueden generarla dos veces, nunca ninguna.
+    assert!(plat.from_bytes.load(Ordering::SeqCst) >= 6);
     // El hash calculado desde el búfer es el mismo que el del archivo.
     for x in &a.analyzed {
         assert_eq!(x.hash, crate::hash::hash_file(&x.file.path).unwrap());
@@ -283,6 +293,7 @@ fn large_files_are_hashed_by_streaming_and_thumbnailed_by_path() {
         thumbs_dir: &thumbs,
         threads: 1,
         max_in_flight: 0,
+        cache: None,
     };
     let h = crate::hash::hash_file(&p).unwrap();
     let a = process(source(&p), Payload::Streamed(h), &ctx);
@@ -433,4 +444,205 @@ fn cpu_threads_default_leaves_two_cores_free() {
     assert_eq!(cpu_threads(5), 5);
     let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     assert_eq!(cpu_threads(0), n.saturating_sub(2).max(2));
+}
+
+// ------------------------------------------------------------------ pausa y caché (ADR-0017)
+//
+// Toda espera de estas pruebas está acotada (`recv_timeout`): si una mutación rompe la pausa o
+// la cancelación, la prueba falla en segundos en vez de colgarse.
+
+use crate::analysis_cache::AnalysisCache;
+use std::sync::mpsc;
+
+const LIMIT: Duration = Duration::from_secs(30);
+
+fn ctx_run_cached(
+    files: Vec<SourceFile>,
+    fs: &DiskFs,
+    plat: &CountPlatform,
+    thumbs: &Path,
+    cache: Option<&AnalysisCache>,
+    progress: &(dyn Fn(Progress) + Sync),
+    cancel: &Cancel,
+) -> Analysis {
+    let lib = LibraryIndex::default();
+    let ctx = AnalyzeContext {
+        platform: plat,
+        fs,
+        library: &lib,
+        library_root: Path::new("Z:/no-existe"),
+        thumbs_dir: thumbs,
+        threads: 2,
+        max_in_flight: 0,
+        cache,
+    };
+    analyze(files, &ctx, progress, cancel)
+}
+
+/// Corre el análisis en otro hilo.
+fn spawn_analysis(
+    files: Vec<SourceFile>,
+    thumbs: PathBuf,
+    fs: Arc<DiskFs>,
+    cancel: Arc<Cancel>,
+) -> mpsc::Receiver<Analysis> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let plat = CountPlatform::default();
+        let a = ctx_run_cached(files, &fs, &plat, &thumbs, None, &|_| {}, &cancel);
+        let _ = tx.send(a);
+    });
+    rx
+}
+
+/// Espera a que el contador de lecturas deje de moverse y lo devuelve.
+fn settled_reads(fs: &DiskFs) -> usize {
+    let mut last = fs.reads.load(Ordering::SeqCst);
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(100));
+        let now = fs.reads.load(Ordering::SeqCst);
+        if now == last {
+            return now;
+        }
+        last = now;
+    }
+    panic!("las lecturas no se detienen en pausa");
+}
+
+#[test]
+fn paused_before_start_reads_nothing_until_resumed() {
+    let t = tempfile::tempdir().unwrap();
+    let files = tree(t.path(), 10, 16);
+    let n = files.len();
+    let fs = Arc::new(DiskFs::default());
+    let cancel = Arc::new(Cancel::new(false));
+    cancel.set_paused(true);
+    let rx = spawn_analysis(files, t.path().join("th"), fs.clone(), cancel.clone());
+    assert!(rx.recv_timeout(Duration::from_millis(400)).is_err(), "en pausa no debe terminar");
+    assert_eq!(fs.reads.load(Ordering::SeqCst), 0, "en pausa no se lee nada");
+    cancel.set_paused(false);
+    let a = rx.recv_timeout(LIMIT).expect("al reanudar termina");
+    assert!(!a.cancelled);
+    assert_eq!(a.analyzed.len(), n);
+}
+
+#[test]
+fn pause_mid_run_stops_reading_and_resume_gives_the_same_result() {
+    let t = tempfile::tempdir().unwrap();
+    let files = tree(t.path(), 40, 16);
+    let n = files.len();
+    let cancel = Arc::new(Cancel::new(false));
+    let fs = Arc::new(DiskFs { jitter_seed: 3, pause_after: Some((10, cancel.clone())), ..Default::default() });
+    let rx = spawn_analysis(files.clone(), t.path().join("th"), fs.clone(), cancel.clone());
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "pausado no termina");
+    let paused_reads = settled_reads(&fs);
+    // Solo terminan las lecturas que ya estaban en curso (a lo sumo una por lector).
+    assert!(paused_reads <= 10 + SSD_READERS + 2, "leyó {paused_reads} de {n} pese a la pausa");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(fs.reads.load(Ordering::SeqCst), paused_reads, "sigue leyendo en pausa");
+    cancel.set_paused(false);
+    let a = rx.recv_timeout(LIMIT).expect("al reanudar termina");
+    assert!(!a.cancelled);
+    assert_eq!(fs.reads.load(Ordering::SeqCst), n, "cada archivo se lee una sola vez");
+    // Mismo resultado que sin pausa.
+    let plain = ctx_run(files, &DiskFs::default(), &CountPlatform::default(), &t.path().join("th2"), 2, 0, &|_| {}, &Cancel::new(false));
+    assert_eq!(fingerprint(&a), fingerprint(&plain));
+}
+
+#[test]
+fn cancel_while_paused_ends_the_analysis_as_cancelled() {
+    let t = tempfile::tempdir().unwrap();
+    let files = tree(t.path(), 40, 16);
+    let n = files.len();
+    let cancel = Arc::new(Cancel::new(false));
+    let fs = Arc::new(DiskFs { pause_after: Some((5, cancel.clone())), ..Default::default() });
+    let rx = spawn_analysis(files, t.path().join("th"), fs.clone(), cancel.clone());
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    let paused_reads = settled_reads(&fs);
+    cancel.cancel();
+    let a = rx.recv_timeout(LIMIT).expect("cancelar despierta la pausa");
+    assert!(a.cancelled);
+    assert_eq!(fs.reads.load(Ordering::SeqCst), paused_reads, "tras cancelar no se lee más");
+    assert!(paused_reads < n);
+}
+
+type Events = Arc<Mutex<Vec<Progress>>>;
+
+fn counting_events() -> (Events, impl Fn(Progress) + Sync) {
+    let ev: Events = Arc::new(Mutex::new(Vec::new()));
+    let e2 = ev.clone();
+    (ev, move |p: Progress| e2.lock().unwrap().push(p))
+}
+
+#[test]
+fn with_the_cache_unchanged_files_are_not_read_again() {
+    let t = tempfile::tempdir().unwrap();
+    let mut files = tree(t.path(), 8, 32);
+    let xmp = t.path().join("ssd0").join("a.xmp");
+    std::fs::write(&xmp, b"<x/>").unwrap();
+    files.push(source(&xmp));
+    let n = files.len();
+    let th = t.path().join("th");
+    let cache = AnalysisCache::open(&t.path().join("cache.db")).unwrap();
+    let plat = CountPlatform::default();
+
+    let fs1 = DiskFs::default();
+    let first = ctx_run_cached(files.clone(), &fs1, &plat, &th, Some(&cache), &|_| {}, &Cancel::new(false));
+    assert_eq!(fs1.reads.load(Ordering::SeqCst), n);
+    assert_eq!(cache.len(), n, "cada resultado queda guardado");
+
+    let fs2 = DiskFs::default();
+    let (ev, progress) = counting_events();
+    let second = ctx_run_cached(files.clone(), &fs2, &plat, &th, Some(&cache), &progress, &Cancel::new(false));
+    assert_eq!(fs2.reads.load(Ordering::SeqCst) + fs2.hashes.load(Ordering::SeqCst), 0, "nada se relee");
+    assert_eq!(fingerprint(&second), fingerprint(&first));
+    for (a, b) in first.analyzed.iter().zip(&second.analyzed) {
+        assert_eq!((&a.meta, &a.meta_error, a.thumb_dims), (&b.meta, &b.meta_error, b.thumb_dims));
+    }
+    assert!(
+        ev.lock().unwrap().iter().all(|p| p.stage != "analyze"),
+        "sin lecturas no hay avance de lectura que medir"
+    );
+
+    // Un archivo con otro tamaño y otro con otra fecha se releen; el resto no.
+    let mut changed = files.clone();
+    std::fs::write(&changed[0].path, [9u8; 40]).unwrap();
+    changed[0] = source(&changed[0].path);
+    changed[3].mtime = Some(42);
+    let fs3 = DiskFs::default();
+    let (ev, progress) = counting_events();
+    let third = ctx_run_cached(changed, &fs3, &plat, &th, Some(&cache), &progress, &Cancel::new(false));
+    assert_eq!(fs3.reads.load(Ordering::SeqCst), 2);
+    assert_eq!(third.analyzed[0].hash, crate::hash::hash_bytes(&[9u8; 40]));
+    let ev = ev.lock().unwrap();
+    let last = ev.iter().rfind(|p| p.stage == "analyze").unwrap();
+    assert_eq!((last.done, last.total), (2, 2), "el avance cuenta solo lo que se lee");
+    assert_eq!(last.bytes_total, 40 + 32);
+}
+
+#[test]
+fn a_cancelled_analysis_keeps_its_work_in_the_cache() {
+    let t = tempfile::tempdir().unwrap();
+    let files = tree(t.path(), 60, 16);
+    let n = files.len();
+    let th = t.path().join("th");
+    let cache = AnalysisCache::open(&t.path().join("cache.db")).unwrap();
+    let plat = CountPlatform::default();
+    let cancel = Cancel::new(false);
+    let progress = |p: Progress| {
+        if p.stage == "analyze" && p.done == 25 {
+            cancel.cancel();
+        }
+    };
+    let fs1 = DiskFs::default();
+    let a = ctx_run_cached(files.clone(), &fs1, &plat, &th, Some(&cache), &progress, &cancel);
+    assert!(a.cancelled);
+    let kept = cache.len();
+    assert!((25..n).contains(&kept), "guardados {kept} de {n}");
+    // Al volver a analizar, solo se lee lo que faltó.
+    let fs2 = DiskFs::default();
+    let b = ctx_run_cached(files, &fs2, &plat, &th, Some(&cache), &|_| {}, &Cancel::new(false));
+    assert!(!b.cancelled);
+    assert_eq!(b.analyzed.len(), n);
+    assert_eq!(fs2.reads.load(Ordering::SeqCst), n - kept);
 }

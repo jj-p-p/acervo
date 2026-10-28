@@ -3,6 +3,7 @@
 
 pub mod commands;
 pub mod config;
+pub mod crashlog;
 pub mod protocol;
 pub mod serve;
 pub mod session;
@@ -16,6 +17,7 @@ use tauri::Manager;
 use crate::state::AppState;
 
 pub fn run() {
+    crashlog::install();
     let state = Arc::new(AppState::new());
     let for_protocol = state.clone();
     tauri::Builder::default()
@@ -96,6 +98,14 @@ pub fn run() {
             commands::faces_status,
             commands::faces_set_paused,
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo iniciar Acervo");
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| {
+            crashlog::line(&format!("no se pudo iniciar: {e}"));
+            panic!("no se pudo iniciar Acervo: {e}")
+        })
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                crashlog::line("cierre normal");
+            }
+        });
 }

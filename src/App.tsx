@@ -36,6 +36,11 @@ export function App() {
   const call = useCall();
   const [state, setState] = useState<AppState | null>(null);
   const [route, setRoute] = useState<Route>({ view: "library" });
+  // Último "Eliminar clones" abierto: se mantiene montado aunque se cambie de pestaña.
+  const [release, setRelease] = useState<{ importBatchId: number; mode: ImportMode | null } | null>(null);
+  useEffect(() => {
+    if (route.view === "release") setRelease({ importBatchId: route.importBatchId, mode: route.mode });
+  }, [route]);
   // Cambia cuando la biblioteca cambió (importar, deshacer, liberar) para recargar vistas.
   const [revision, setRevision] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -131,20 +136,30 @@ export function App() {
       </nav>
       <main className="main">
         {route.view === "library" && <LibraryView revision={revision} onChanged={changed} />}
-        {route.view === "import" && (
+        {/* Importar y Eliminar clones siguen montadas al cambiar de pestaña: su trabajo corre en
+            segundo plano y al volver deben mostrar el progreso, no el paso 1. */}
+        <div style={{ display: route.view === "import" ? "contents" : "none" }}>
           <ImportView
             onChanged={changed}
             onRelease={(id, mode) => setRoute({ view: "release", importBatchId: id, mode })}
             onDone={() => setRoute({ view: "library" })}
           />
-        )}
+        </div>
         {route.view === "people" && <PeopleView revision={revision} onChanged={changed} />}
         {route.view === "history" && (
           <HistoryView revision={revision} onChanged={changed} onRelease={(id, mode) => setRoute({ view: "release", importBatchId: id, mode })} />
         )}
         {route.view === "settings" && <SettingsView version={state.version} />}
-        {route.view === "release" && (
-          <ReleaseView importBatchId={route.importBatchId} mode={route.mode} onChanged={changed} onBack={() => setRoute({ view: "history" })} />
+        {release && (
+          <div style={{ display: route.view === "release" ? "contents" : "none" }}>
+            <ReleaseView
+              key={release.importBatchId}
+              importBatchId={release.importBatchId}
+              mode={release.mode}
+              onChanged={changed}
+              onBack={() => setRoute({ view: "history" })}
+            />
+          </div>
         )}
       </main>
     </div>

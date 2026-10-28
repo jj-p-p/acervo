@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acervo_core::adjust::{adjust_dates, AdjustReport, DateAdjustment};
+use acervo_core::analysis_cache::AnalysisCache;
 use acervo_core::db::faces::{Cluster, FaceRef, Person, PersonTarget};
 use acervo_core::execute::{self, BatchInfo, ImportReport, UndoReport};
 use acervo_core::library::{Library, META_DIR};
@@ -277,6 +278,13 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
             roots.push(p);
         }
         *st.session() = None;
+        let _log = st.start_log("analyze");
+        st.cancel.info(&format!(
+            "Inicio del análisis en modo {} de {}: {}",
+            if mode == ImportMode::Copy { "copiar" } else { "mover" },
+            if roots.len() == 1 { "una carpeta".to_string() } else { format!("{} carpetas", roots.len()) },
+            roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join("; ")
+        ));
         let emit = |p| st.emit_progress(JobProgress::from_core("analyze", p));
         let index = lib.index().map_err(err)?;
         let scanned = scan::scan(
@@ -285,7 +293,19 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
             &emit,
             &st.cancel,
         );
+        for (p, e) in &scanned.errors {
+            st.cancel.warn(&format!("No se pudo recorrer {}: {e}", p.display()));
+        }
+        st.cancel.info(&format!("Escaneo: {} archivos encontrados", scanned.files.len()));
         let thumbs = st.thumbs_dir();
+        // Caché del análisis (ADR-0017): si no se puede abrir, se analiza sin ella.
+        let cache = match AnalysisCache::open(&st.analysis_cache_path()) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                st.cancel.warn(&format!("Sin caché de análisis (se lee todo): {e}"));
+                None
+            }
+        };
         // Hilos de CPU automáticos (núcleos lógicos menos dos) y lectores por disco físico:
         // el análisis se adapta al equipo (pipeline.rs).
         let ctx = AnalyzeContext {
@@ -296,10 +316,13 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
             thumbs_dir: &thumbs,
             threads: 0,
             max_in_flight: 0,
+            cache: cache.as_ref(),
         };
         let emit_sync = |p| st.emit_progress(JobProgress::from_core("analyze", p));
         let mut analysis = pipeline::analyze(scanned.files, &ctx, &emit_sync, &st.cancel);
+        drop(cache);
         if analysis.cancelled || st.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            st.cancel.warn("Análisis cancelado. Lo ya analizado queda guardado: si vuelves a analizar las mismas carpetas, continúa desde ahí");
             return Err("análisis cancelado".into());
         }
         analysis.errors.extend(scanned.errors);
@@ -314,6 +337,7 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
             now_unix(),
         );
         let view = session.view(bytes_free(&st, &lib));
+        st.cancel.info("Análisis terminado: el plan está listo para revisar");
         *st.session() = Some(session);
         Ok(view)
     })
@@ -322,7 +346,28 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
 
 #[tauri::command]
 pub fn import_cancel(state: St<'_>) {
+    state.cancel.info("Cancelación solicitada: el archivo en curso termina antes de detenerse");
     state.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Pausa el trabajo largo en curso (análisis, importación o Eliminar clones) entre archivos.
+#[tauri::command]
+pub fn job_pause(state: St<'_>) {
+    state.set_paused(true);
+}
+
+#[tauri::command]
+pub fn job_resume(state: St<'_>) {
+    state.set_paused(false);
+}
+
+/// Abre la carpeta de registros de actividad en el Explorador (desde Rust: la interfaz no
+/// necesita permisos de plugins).
+#[tauri::command]
+pub fn logs_open_folder() -> R<()> {
+    let dir = crate::config::logs_dir();
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    tauri_plugin_opener::open_path(dir, None::<&str>).map_err(err)
 }
 
 #[tauri::command]
@@ -392,6 +437,7 @@ pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
     blocking(move || {
         let _job = st.begin_job()?;
         let session = st.session().take().ok_or_else(|| "no hay una importación en revisión".to_string())?;
+        let _log = st.start_log("execute");
         let emit = |p| st.emit_progress(JobProgress::from_core("execute", p));
         match execute::execute(
             &lib,
@@ -406,6 +452,7 @@ pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
             Ok(r) => Ok(r),
             Err(e) => {
                 // Nada se ejecutó o quedó registrado en el diario: el plan sigue disponible.
+                st.cancel.error(&format!("La importación no pudo empezar: {e}"));
                 *st.session() = Some(session);
                 Err(err(e))
             }
@@ -471,6 +518,7 @@ pub async fn release_stage(state: St<'_>, import_batch_id: i64, classes: Vec<Rel
             return Err("elige al menos una clase".into());
         }
         let candidates = release::release_candidates(&lib, import_batch_id, &classes).map_err(err)?;
+        let _log = st.start_log("release");
         let emit = |p| st.emit_progress(JobProgress::from_core("release", p));
         release::release_stage(&lib, import_batch_id, &candidates, &acervo_win::volume_root, &st.fs, &emit, &st.cancel)
             .map_err(err)
@@ -484,6 +532,7 @@ pub async fn release_delete(state: St<'_>, release_batch_id: i64, confirm_count:
     let lib = state.require_library()?;
     blocking(move || {
         let _job = st.begin_job()?;
+        let _log = st.start_log("release");
         let emit = |p| st.emit_progress(JobProgress::from_core("release", p));
         release::release_delete(&lib, release_batch_id, confirm_count, &st.fs, &emit, &st.cancel).map_err(err)
     })

@@ -51,6 +51,76 @@ pub fn confirm(
     library_root: &Path,
     fs: &dyn FsOps,
 ) -> io::Result<DedupeResult> {
+    confirm_par(analyzed, library, library_root, fs, 1, &|_| {}, &|| false).map(|r| r.expect("sin cancelación"))
+}
+
+/// Avance de la comparación: grupos y bytes de los grupos ya resueltos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConfirmProgress {
+    pub groups_done: u64,
+    pub groups_total: u64,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+}
+
+/// Grupo de candidatos con el mismo (tamaño, hash) y al menos un origen, con sus miembros en
+/// orden fijo.
+struct Group {
+    size: u64,
+    members: Vec<Member>,
+    paths: Vec<PathBuf>,
+}
+
+/// Clase local de cada miembro, errores y comparaciones hechas en un grupo.
+type Solved = (Vec<usize>, Vec<(PathBuf, String)>, usize);
+
+/// Resuelve las clases de un grupo comparando cada miembro con el representante de cada clase.
+fn solve(group: &Group, fs: &dyn FsOps) -> Solved {
+    let mut reps: Vec<usize> = Vec::new();
+    let mut class_of = Vec::with_capacity(group.paths.len());
+    let mut errors = Vec::new();
+    let mut comparisons = 0usize;
+    for (k, path) in group.paths.iter().enumerate() {
+        let mut joined = None;
+        for (c, &rep) in reps.iter().enumerate() {
+            comparisons += 1;
+            match fs.files_equal(&group.paths[rep], path) {
+                Ok(true) => {
+                    joined = Some(c);
+                    break;
+                }
+                Ok(false) => {}
+                Err(e) => errors.push((path.clone(), e.to_string())),
+            }
+        }
+        let c = match joined {
+            Some(c) => c,
+            None => {
+                reps.push(k);
+                reps.len() - 1
+            }
+        };
+        class_of.push(c);
+    }
+    (class_of, errors, comparisons)
+}
+
+/// Como [`confirm`], pero compara los grupos en paralelo (`threads` = 0: automático), informa
+/// avance y se puede cancelar (`Ok(None)`). Los grupos son independientes: cada hilo resuelve
+/// las clases de un grupo y los ids se asignan después en el orden fijo de los grupos, así que
+/// el resultado es el mismo con cualquier número de hilos.
+pub fn confirm_par(
+    analyzed: &mut [Analyzed],
+    library: &LibraryIndex,
+    library_root: &Path,
+    fs: &dyn FsOps,
+    threads: usize,
+    progress: &(dyn Fn(ConfirmProgress) + Sync),
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> io::Result<Option<DedupeResult>> {
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+    use std::sync::Mutex;
+
     let mut result = DedupeResult::default();
     let mut groups: BTreeMap<(u64, Hash32), Vec<Member>> = BTreeMap::new();
     for (i, f) in library.files.iter().enumerate() {
@@ -69,44 +139,87 @@ pub fn confirm(
         p
     };
 
-    let mut next_id: u32 = 1;
-    for (_, mut members) in groups {
-        // Biblioteca primero (por ruta relativa), luego orígenes por ruta preferida.
+    // Biblioteca primero (por ruta relativa), luego orígenes por ruta preferida.
+    let mut work: Vec<Group> = Vec::new();
+    for ((size, _), mut members) in groups {
         members.sort_by(|x, y| match (x, y) {
             (Member::Library(a), Member::Library(b)) => library.files[*a].rel_path.cmp(&library.files[*b].rel_path),
             (Member::Library(_), Member::Source(_)) => Ordering::Less,
             (Member::Source(_), Member::Library(_)) => Ordering::Greater,
             (Member::Source(a), Member::Source(b)) => preferred_copy(&analyzed[*a].file.path, &analyzed[*b].file.path),
         });
-        let has_sources = members.iter().any(|m| matches!(m, Member::Source(_)));
-        if !has_sources {
+        if !members.iter().any(|m| matches!(m, Member::Source(_))) {
             continue;
         }
-        let paths: Vec<PathBuf> = members
+        let paths = members
             .iter()
             .map(|m| match m {
                 Member::Library(i) => lib_path(*i),
                 Member::Source(i) => analyzed[*i].file.path.clone(),
             })
             .collect();
-        // Clases: (representante, id, item de biblioteca).
-        let mut classes: Vec<(PathBuf, u32, Option<i64>)> = Vec::new();
-        let mut assigned: Vec<(usize, u32)> = Vec::new();
-        for (m, path) in members.iter().zip(paths) {
-            let mut joined = None;
-            for (rep, id, _) in &classes {
-                result.comparisons += 1;
-                match fs.files_equal(rep, &path) {
-                    Ok(true) => {
-                        joined = Some(*id);
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(e) => result.errors.push((path.clone(), e.to_string())),
+        work.push(Group { size, members, paths });
+    }
+
+    // Solo los grupos de 2 o más necesitan leer; el resto es una clase propia sin comparar.
+    let multi: Vec<usize> = (0..work.len()).filter(|&g| work[g].members.len() > 1).collect();
+    let weight = |g: &Group| g.size.saturating_mul(g.members.len() as u64);
+    let total = ConfirmProgress {
+        groups_done: 0,
+        groups_total: multi.len() as u64,
+        bytes_done: 0,
+        bytes_total: multi.iter().map(|&g| weight(&work[g])).sum(),
+    };
+    progress(total);
+
+    let solved: Vec<Mutex<Option<Solved>>> = (0..work.len()).map(|_| Mutex::new(None)).collect();
+    let threads = if threads == 0 {
+        std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).min(8)
+    } else {
+        threads
+    }
+    .clamp(1, 64);
+    let next = AtomicUsize::new(0);
+    let groups_done = AtomicU64::new(0);
+    let bytes_done = AtomicU64::new(0);
+    let stop = AtomicBool::new(false);
+    let report = Mutex::new(());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                if stop.load(Relaxed) || cancelled() {
+                    stop.store(true, Relaxed);
+                    break;
                 }
-            }
-            let id = match joined {
-                Some(id) => id,
+                let n = next.fetch_add(1, Relaxed);
+                let Some(&g) = multi.get(n) else { break };
+                let group = &work[g];
+                *solved[g].lock().unwrap() = Some(solve(group, fs));
+                // Serializado para que el avance nunca retroceda.
+                let _guard = report.lock().unwrap();
+                let gd = groups_done.fetch_add(1, Relaxed) + 1;
+                let bd = bytes_done.fetch_add(weight(group), Relaxed) + weight(group);
+                progress(ConfirmProgress { groups_done: gd, bytes_done: bd, ..total });
+            });
+        }
+    });
+    if stop.load(Relaxed) {
+        return Ok(None);
+    }
+
+    let mut next_id: u32 = 1;
+    for (g, group) in work.iter().enumerate() {
+        let (class_of, errors, comparisons) = solved[g].lock().unwrap().take().unwrap_or((vec![0], Vec::new(), 0));
+        result.errors.extend(errors);
+        result.comparisons += comparisons;
+        let n_classes = class_of.iter().max().map_or(1, |m| m + 1);
+        // Id de cada clase local, asignado en orden de aparición, con el ítem de biblioteca de
+        // su representante.
+        let mut ids: Vec<Option<(u32, Option<i64>)>> = vec![None; n_classes];
+        let mut assigned_ids: Vec<u32> = Vec::new();
+        for (m, &c) in group.members.iter().zip(&class_of) {
+            let id = match ids[c] {
+                Some((id, _)) => id,
                 None => {
                     let id = next_id;
                     next_id += 1;
@@ -114,23 +227,20 @@ pub fn confirm(
                         Member::Library(i) => Some(library.files[*i].item_id),
                         Member::Source(_) => None,
                     };
-                    classes.push((path, id, item));
+                    ids[c] = Some((id, item));
                     id
                 }
             };
             if let Member::Source(i) = m {
-                assigned.push((*i, id));
+                analyzed[*i].content_id = id;
+                assigned_ids.push(id);
             }
         }
-        let assigned_ids: Vec<u32> = assigned.iter().map(|(_, id)| *id).collect();
-        for (i, id) in assigned {
-            analyzed[i].content_id = id;
-        }
-        if classes.len() > 1 {
+        if n_classes > 1 {
             result.split_groups += 1;
         }
         // Solo interesan las clases de la biblioteca a las que se unió algún origen.
-        for (_, id, item) in classes {
+        for (id, item) in ids.into_iter().flatten() {
             if let Some(item) = item {
                 if assigned_ids.contains(&id) {
                     result.library_items_by_content.insert(id, item);
@@ -138,7 +248,7 @@ pub fn confirm(
             }
         }
     }
-    Ok(result)
+    Ok(Some(result))
 }
 
 #[cfg(test)]
@@ -318,5 +428,62 @@ pub(crate) mod tests {
         assert_eq!(preferred_copy(Path::new("C:/a/b.jpg"), Path::new("C:/aa/b.jpg")), Ordering::Less);
         assert_eq!(preferred_copy(Path::new("C:/B.jpg"), Path::new("C:/a.jpg")), Ordering::Greater);
         assert_eq!(preferred_copy(Path::new("C:/a.jpg"), Path::new("C:/a.jpg")), Ordering::Equal);
+    }
+
+    /// Muchos grupos: copias exactas, grupos que la comparación separa y únicos.
+    fn many() -> (FakeFs, Vec<Analyzed>) {
+        let mut fs = FakeFs::new();
+        let mut v = Vec::new();
+        for g in 0..60u32 {
+            for k in 0..(g % 5 + 1) {
+                let p = format!("C:/g{g}/copia{k}.jpg");
+                // En los grupos múltiplos de 7 la última copia difiere aunque el hash coincida.
+                let body = if g % 7 == 0 && k > 0 && k == g % 5 { b"distinto".to_vec() } else { format!("c{g}").into_bytes() };
+                fs.content.insert(PathBuf::from(&p), body);
+                v.push(src(&p, 10 + g as u64, (g % 250) as u8));
+            }
+        }
+        (fs, v)
+    }
+
+    #[test]
+    fn parallel_confirm_matches_single_thread() {
+        let (fs, base) = many();
+        let mut one = base.clone();
+        let r1 = confirm_par(&mut one, &LibraryIndex::default(), Path::new("L:/"), &fs, 1, &|_| {}, &|| false).unwrap().unwrap();
+        assert!(r1.split_groups > 0);
+        for threads in [3, 8] {
+            let mut v = base.clone();
+            let r = confirm_par(&mut v, &LibraryIndex::default(), Path::new("L:/"), &fs, threads, &|_| {}, &|| false).unwrap().unwrap();
+            let ids = |x: &[Analyzed]| x.iter().map(|a| a.content_id).collect::<Vec<_>>();
+            assert_eq!(ids(&v), ids(&one), "{threads} hilos");
+            assert_eq!((r.split_groups, r.comparisons), (r1.split_groups, r1.comparisons));
+        }
+    }
+
+    #[test]
+    fn confirm_reports_progress_up_to_the_totals() {
+        let (fs, mut v) = many();
+        let last = Mutex::new(ConfirmProgress::default());
+        let monotonic = std::sync::atomic::AtomicBool::new(true);
+        confirm_par(&mut v, &LibraryIndex::default(), Path::new("L:/"), &fs, 4, &|p| {
+            let mut l = last.lock().unwrap();
+            if p.groups_done < l.groups_done || p.bytes_done < l.bytes_done {
+                monotonic.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            *l = p;
+        }, &|| false)
+        .unwrap()
+        .unwrap();
+        let l = *last.lock().unwrap();
+        assert!(monotonic.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(l.groups_total > 0);
+        assert_eq!((l.groups_done, l.bytes_done), (l.groups_total, l.bytes_total));
+    }
+
+    #[test]
+    fn confirm_stops_when_cancelled() {
+        let (fs, mut v) = many();
+        assert!(confirm_par(&mut v, &LibraryIndex::default(), Path::new("L:/"), &fs, 4, &|_| {}, &|| true).unwrap().is_none());
     }
 }

@@ -466,14 +466,36 @@ pub fn analyze(
     }
 
     progress(Progress { stage: "dedupe", done: 0, total: 1, ..Default::default() });
-    match crate::dedupe::confirm(&mut out.analyzed, ctx.library, ctx.library_root, ctx.fs) {
-        Ok(r) => {
+    let dedupe_progress = |p: crate::dedupe::ConfirmProgress| {
+        progress(Progress {
+            stage: "dedupe",
+            done: p.groups_done,
+            total: p.groups_total.max(1),
+            bytes_done: p.bytes_done,
+            bytes_total: p.bytes_total,
+            ..Default::default()
+        })
+    };
+    match crate::dedupe::confirm_par(
+        &mut out.analyzed,
+        ctx.library,
+        ctx.library_root,
+        ctx.fs,
+        0,
+        &dedupe_progress,
+        &|| cancel.is_cancelled(),
+    ) {
+        Ok(Some(r)) => {
             out.library_items_by_content = r.library_items_by_content;
             out.errors.extend(r.errors);
         }
+        Ok(None) => {
+            out.cancelled = true;
+            cancel.warn("Análisis cancelado durante la comparación byte a byte");
+            return out;
+        }
         Err(e) => out.errors.push((ctx.library_root.to_path_buf(), e.to_string())),
     }
-    progress(Progress { stage: "dedupe", done: 1, total: 1, ..Default::default() });
     {
         let mut per: HashMap<u32, usize> = HashMap::new();
         for a in &out.analyzed {

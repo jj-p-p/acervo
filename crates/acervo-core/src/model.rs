@@ -452,5 +452,202 @@ pub struct Progress {
     pub bytes_total: u64,
 }
 
-/// Bandera de cancelación compartida entre la interfaz y el trabajo.
-pub type Cancel = std::sync::atomic::AtomicBool;
+/// Nivel de una línea del registro de actividad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+/// Destino de las líneas del registro de actividad (ADR-0017).
+pub type LogSink = std::sync::Arc<dyn Fn(LogLevel, &str) + Send + Sync>;
+
+/// Control de un trabajo largo compartido entre la interfaz y el trabajo (ADR-0017):
+/// cancelación, pausa y registro de actividad.
+///
+/// La pausa se respeta **entre archivos**: quien trabaja llama a [`JobControl::wait_if_paused`]
+/// antes de empezar cada archivo, nunca en medio de una escritura o de su verificación.
+/// Cancelar despierta a quien esté esperando en pausa.
+///
+/// Conserva `load`/`store` de la bandera de cancelación que reemplaza, con el mismo sentido.
+pub struct JobControl {
+    cancelled: std::sync::atomic::AtomicBool,
+    paused: std::sync::Mutex<bool>,
+    wake: std::sync::Condvar,
+    log: std::sync::RwLock<Option<LogSink>>,
+}
+
+impl JobControl {
+    pub const fn new(cancelled: bool) -> Self {
+        Self {
+            cancelled: std::sync::atomic::AtomicBool::new(cancelled),
+            paused: std::sync::Mutex::new(false),
+            wake: std::sync::Condvar::new(),
+            log: std::sync::RwLock::new(None),
+        }
+    }
+
+    /// `true` si se pidió cancelar.
+    pub fn load(&self, order: std::sync::atomic::Ordering) -> bool {
+        self.cancelled.load(order)
+    }
+
+    /// Pide cancelar (`true`) o limpia la cancelación (`false`). Cancelar despierta a quien
+    /// esté en pausa.
+    pub fn store(&self, cancelled: bool, order: std::sync::atomic::Ordering) {
+        self.cancelled.store(cancelled, order);
+        if cancelled {
+            // Tomar el candado ordena el aviso con la comprobación de quien espera.
+            let _g = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+            self.wake.notify_all();
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn cancel(&self) {
+        self.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        *self.paused.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Pausa o reanuda. Devuelve `true` si el estado cambió.
+    pub fn set_paused(&self, paused: bool) -> bool {
+        let mut g = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = *g != paused;
+        *g = paused;
+        if !paused {
+            self.wake.notify_all();
+        }
+        changed
+    }
+
+    /// Espera mientras el trabajo esté en pausa. Devuelve `true` si hay que seguir y `false`
+    /// si se canceló (antes o durante la espera).
+    pub fn wait_if_paused(&self) -> bool {
+        let mut g = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        while *g && !self.is_cancelled() {
+            g = self.wake.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        !self.is_cancelled()
+    }
+
+    /// Instala (o quita) el destino del registro de actividad.
+    pub fn set_log_sink(&self, sink: Option<LogSink>) {
+        *self.log.write().unwrap_or_else(|e| e.into_inner()) = sink;
+    }
+
+    /// Agrega una línea al registro de actividad, si hay destino. Nunca falla.
+    pub fn log(&self, level: LogLevel, text: &str) {
+        let sink = self.log.read().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(sink) = sink {
+            sink(level, text);
+        }
+    }
+
+    pub fn info(&self, text: &str) {
+        self.log(LogLevel::Info, text);
+    }
+
+    pub fn warn(&self, text: &str) {
+        self.log(LogLevel::Warn, text);
+    }
+
+    pub fn error(&self, text: &str) {
+        self.log(LogLevel::Error, text);
+    }
+}
+
+impl Default for JobControl {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
+impl std::fmt::Debug for JobControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobControl")
+            .field("cancelled", &self.is_cancelled())
+            .field("paused", &self.is_paused())
+            .finish()
+    }
+}
+
+/// Nombre histórico del control de un trabajo (antes era solo la bandera de cancelación).
+pub type Cancel = JobControl;
+
+#[cfg(test)]
+mod job_control_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// Corre `wait_if_paused` en otro hilo y devuelve el canal con su resultado.
+    fn waiter(c: &Arc<JobControl>) -> mpsc::Receiver<bool> {
+        let (tx, rx) = mpsc::channel();
+        let c = c.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(c.wait_if_paused());
+        });
+        rx
+    }
+
+    const SHORT: Duration = Duration::from_millis(150);
+    const LONG: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn not_paused_does_not_wait() {
+        let c = Arc::new(JobControl::new(false));
+        assert_eq!(waiter(&c).recv_timeout(LONG), Ok(true));
+    }
+
+    #[test]
+    fn pause_blocks_until_resume() {
+        let c = Arc::new(JobControl::new(false));
+        assert!(c.set_paused(true));
+        assert!(!c.set_paused(true), "pausar dos veces no cambia nada");
+        let rx = waiter(&c);
+        assert!(rx.recv_timeout(SHORT).is_err(), "en pausa no debe seguir");
+        assert!(c.set_paused(false));
+        assert_eq!(rx.recv_timeout(LONG), Ok(true));
+    }
+
+    #[test]
+    fn cancel_wakes_a_paused_worker() {
+        let c = Arc::new(JobControl::new(false));
+        c.set_paused(true);
+        let rx = waiter(&c);
+        assert!(rx.recv_timeout(SHORT).is_err());
+        c.cancel();
+        assert_eq!(rx.recv_timeout(LONG), Ok(false));
+        assert!(c.is_paused(), "cancelar no cambia la pausa");
+    }
+
+    #[test]
+    fn cancelled_before_waiting_returns_false() {
+        let c = Arc::new(JobControl::new(true));
+        assert_eq!(waiter(&c).recv_timeout(LONG), Ok(false));
+        c.set_paused(true);
+        assert_eq!(waiter(&c).recv_timeout(LONG), Ok(false));
+    }
+
+    #[test]
+    fn log_goes_to_the_sink_only_when_installed() {
+        let c = JobControl::new(false);
+        c.info("sin destino: se descarta");
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        c.set_log_sink(Some(Arc::new(move |l, t: &str| s2.lock().unwrap().push((l, t.to_string())))));
+        c.warn("hola");
+        c.set_log_sink(None);
+        c.error("después");
+        assert_eq!(*seen.lock().unwrap(), vec![(LogLevel::Warn, "hola".to_string())]);
+    }
+}

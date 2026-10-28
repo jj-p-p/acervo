@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Backend } from "./backend.ts";
-import type { JobProgress } from "./types.ts";
+import type { JobProgress, LogBatch } from "./types.ts";
 
 export function createTauriBackend(): Backend {
   return {
@@ -32,6 +32,9 @@ export function createTauriBackend(): Backend {
 
     importAnalyze: (sources, mode) => invoke("import_analyze", { sources, mode }),
     importCancel: () => invoke("import_cancel"),
+    jobPause: () => invoke("job_pause"),
+    jobResume: () => invoke("job_resume"),
+    logsOpenFolder: () => invoke("logs_open_folder"),
     importPlanView: () => invoke("import_plan_view"),
     importPlanRows: (section, offset, limit) => invoke("import_plan_rows", { section, offset, limit }),
     importNearGroups: () => invoke("import_near_groups"),
@@ -71,6 +74,10 @@ export function createTauriBackend(): Backend {
 
     onProgress: async (cb) => {
       const un = await listen<JobProgress>("job-progress", (e) => cb(e.payload));
+      return un;
+    },
+    onLog: async (cb) => {
+      const un = await listen<LogBatch>("job-log", (e) => cb(e.payload));
       return un;
     },
   };

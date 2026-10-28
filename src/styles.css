@@ -477,6 +477,30 @@ label.check input {
   line-height: 1;
 }
 
+.activity-log summary {
+  cursor: pointer;
+}
+
+.activity-lines {
+  max-height: 260px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.log-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-warn {
+  color: var(--warn, inherit);
+}
+
+.log-error {
+  color: var(--danger, inherit);
+}
+
 .job-meta {
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;

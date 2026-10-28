@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
 use acervo_core::geo::GeoIndex;
 use acervo_core::library::Library;
-use acervo_core::model::Progress;
+use acervo_core::model::{JobControl, LogLevel, Progress};
 use acervo_win::{WinFaceEngine, WinFs, WinPlatform};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::config::{cache_dir, config_path, Config, Settings};
+use crate::activity::{JobLog, LogBatch};
+use crate::config::{cache_dir, config_path, logs_dir, Config, Settings};
 use crate::session::ImportSession;
 
 /// Evento `job-progress` (contrato `JobProgress`).
@@ -26,11 +27,13 @@ pub struct JobProgress {
     /// Bytes procesados y totales de la etapa (0 y 0 si no aplica).
     pub bytes_done: u64,
     pub bytes_total: u64,
+    /// El trabajo está en pausa (ADR-0017). Lo completa `AppState::emit_progress`.
+    pub paused: bool,
 }
 
 impl JobProgress {
     pub fn new(job: &'static str, stage: &'static str, done: u64, total: u64, detail: Option<String>) -> Self {
-        Self { job, stage, done, total, detail, bytes_done: 0, bytes_total: 0 }
+        Self { job, stage, done, total, detail, bytes_done: 0, bytes_total: 0, paused: false }
     }
 
     pub fn from_core(job: &'static str, p: Progress) -> Self {
@@ -42,6 +45,7 @@ impl JobProgress {
             detail: p.detail,
             bytes_done: p.bytes_done,
             bytes_total: p.bytes_total,
+            paused: false,
         }
     }
 }
@@ -64,8 +68,13 @@ pub struct AppState {
     /// Cambia cada vez que se abre o cierra una biblioteca (detiene el trabajo en curso).
     pub generation: AtomicU64,
     pub session: Mutex<Option<ImportSession>>,
-    /// Cancelación del trabajo largo en curso (análisis, ejecución, deshacer, liberar).
-    pub cancel: Arc<AtomicBool>,
+    /// Control del trabajo largo en curso (análisis, ejecución, deshacer, liberar): cancelar,
+    /// pausar y registro de actividad (ADR-0017).
+    pub cancel: Arc<JobControl>,
+    /// Último avance emitido, para volver a emitirlo al pausar o reanudar.
+    last_progress: Mutex<Option<JobProgress>>,
+    /// Registro de actividad del trabajo en curso.
+    job_log: Mutex<Option<Arc<JobLog>>>,
     busy: AtomicBool,
     pub platform: WinPlatform,
     pub fs: WinFs,
@@ -74,6 +83,19 @@ pub struct AppState {
     pub faces_running: AtomicBool,
     geo: OnceLock<Option<GeoIndex>>,
     pub app: OnceLock<AppHandle>,
+}
+
+/// Cierra el registro de actividad del trabajo al salir del alcance.
+pub struct LogGuard<'a>(&'a AppState);
+
+impl Drop for LogGuard<'_> {
+    fn drop(&mut self) {
+        self.0.cancel.set_log_sink(None);
+        let log = self.0.job_log.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(log) = log {
+            log.finish();
+        }
+    }
 }
 
 /// Marca un trabajo largo en curso; lo libera al salir del alcance.
@@ -96,7 +118,9 @@ impl AppState {
             library: RwLock::new(None),
             generation: AtomicU64::new(0),
             session: Mutex::new(None),
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(JobControl::new(false)),
+            last_progress: Mutex::new(None),
+            job_log: Mutex::new(None),
             busy: AtomicBool::new(false),
             platform: WinPlatform,
             fs: WinFs,
@@ -118,6 +142,11 @@ impl AppState {
 
     pub fn faces_dir(&self) -> PathBuf {
         self.cache.join("faces")
+    }
+
+    /// Caché persistente del análisis (ADR-0017).
+    pub fn analysis_cache_path(&self) -> PathBuf {
+        self.cache.join("analisis.db")
     }
 
     pub fn settings(&self) -> Settings {
@@ -161,13 +190,51 @@ impl AppState {
             return Err("hay otro trabajo en curso; espera a que termine o cancélalo".into());
         }
         self.cancel.store(false, Ordering::SeqCst);
+        self.cancel.set_paused(false);
+        *self.last_progress.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(BusyGuard(&self.busy))
     }
 
-    pub fn emit_progress(&self, p: JobProgress) {
+    pub fn emit_progress(&self, mut p: JobProgress) {
+        p.paused = self.cancel.is_paused();
+        *self.last_progress.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
         if let Some(app) = self.app.get() {
             let _ = app.emit("job-progress", p);
         }
+    }
+
+    /// Pausa o reanuda el trabajo en curso; lo anota en el registro y vuelve a emitir el
+    /// último avance con el estado nuevo para que la interfaz lo muestre enseguida.
+    pub fn set_paused(&self, paused: bool) {
+        if !self.busy.load(Ordering::SeqCst) || !self.cancel.set_paused(paused) {
+            return;
+        }
+        self.cancel.info(if paused {
+            "En pausa: el archivo en curso termina y se verifica antes de detenerse"
+        } else {
+            "Reanudado"
+        });
+        let last = self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(p) = last {
+            self.emit_progress(p);
+        }
+    }
+
+    /// Empieza el registro de actividad de un trabajo: archivo propio y envío a la interfaz.
+    /// Se cierra al soltar el guardián.
+    pub fn start_log(&self, job: &'static str) -> LogGuard<'_> {
+        let app = self.app.get().cloned();
+        let emit = Box::new(move |b: LogBatch| {
+            if let Some(app) = &app {
+                let _ = app.emit("job-log", b);
+            }
+        });
+        let platform = self.platform;
+        let log = JobLog::start(&logs_dir(), job, emit, Box::new(move |u| acervo_core::platform::Platform::utc_to_local(&platform, u)));
+        let sink = log.clone();
+        self.cancel.set_log_sink(Some(Arc::new(move |l: LogLevel, t: &str| sink.line(l, t))));
+        *self.job_log.lock().unwrap_or_else(|e| e.into_inner()) = Some(log);
+        LogGuard(self)
     }
 
     /// Índice geográfico de los recursos (se carga una vez; `None` si faltan los datos).

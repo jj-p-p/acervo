@@ -1,6 +1,7 @@
 //! Shell de Tauri de Acervo: comandos, protocolo `acervo://` y trabajo en segundo plano. La
 //! lógica vive en `acervo-core`; aquí solo se une con la interfaz y con Windows.
 
+pub mod activity;
 pub mod commands;
 pub mod config;
 pub mod crashlog;
@@ -66,6 +67,9 @@ pub fn run() {
             commands::tag_delete,
             commands::import_analyze,
             commands::import_cancel,
+            commands::job_pause,
+            commands::job_resume,
+            commands::logs_open_folder,
             commands::import_plan_view,
             commands::import_plan_rows,
             commands::import_near_groups,

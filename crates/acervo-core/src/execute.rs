@@ -15,7 +15,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -376,8 +375,15 @@ pub fn execute(
     let mut bytes_done = 0u64;
     let mut item_of_entry: HashMap<usize, i64> = HashMap::new();
     let added_at = now_iso();
+    cancel.info(&format!(
+        "Importación: {total} archivos por {}, {} en total",
+        if mode == ImportMode::Copy { "copiar" } else { "mover" },
+        crate::pipeline::human_bytes(bytes_total)
+    ));
     for (seq, &i) in order.iter().enumerate() {
-        if cancel.load(Ordering::SeqCst) {
+        // Pausa y cancelación solo entre archivos: el que está en curso termina con su
+        // verificación y su registro en el diario.
+        if !cancel.wait_if_paused() {
             report.cancelled = true;
             break;
         }
@@ -484,6 +490,11 @@ pub fn execute(
                     if action != Action::Move {
                         report.bytes += e.size;
                     }
+                    cancel.info(&format!(
+                        "{} y verificado: {} -> {dst_rel}",
+                        if action == Action::Move { "Movido" } else { "Copiado" },
+                        e.source.display()
+                    ));
                 }
                 Err(err) => {
                     tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(err), op_id])?;
@@ -493,6 +504,7 @@ pub fn execute(
                         tx.execute("DELETE FROM items WHERE id = ?1", [it])?;
                     }
                     report.failed.push(Problem { path: e.source.display().to_string(), error: describe(err) });
+                    cancel.error(&format!("No se pudo importar {}: {}", e.source.display(), describe(err)));
                 }
             }
             tx.commit()?;
@@ -525,8 +537,10 @@ pub fn execute(
                 Ok(()) => {
                     conn.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [rs])?;
                     report.sources_removed += 1;
+                    cancel.info(&format!("Original quitado de su disco tras comparar byte a byte: {}", e.source.display()));
                 }
                 Err(err) => {
+                    cancel.warn(&format!("El original queda en su lugar: {}: {}", e.source.display(), describe(&err)));
                     conn.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(&err), rs])?;
                     report.sources_kept.push(Problem { path: e.source.display().to_string(), error: describe(&err) });
                 }
@@ -534,6 +548,13 @@ pub fn execute(
         }
     }
     progress(Progress { stage: "execute", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });
+    cancel.info(&format!(
+        "Importación {}: {} importados, {} compañeros, {} con problemas",
+        if report.cancelled { "cancelada" } else { "terminada" },
+        report.imported,
+        report.companions,
+        report.failed.len()
+    ));
 
     let state = if report.cancelled {
         "cancelled"

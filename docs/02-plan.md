@@ -95,3 +95,12 @@ no lo cambia: lo anota en su informe y el principal decide.
 | Revisión de código | Hallazgos resueltos. |
 | Instaladores NSIS y MSI | Se instalan y la app arranca. |
 | Verificación manual con archivos reales | `docs/03-verificacion-manual.md` completado. |
+
+## Pista P1: pausa, caché de análisis y registro de actividad (ADR-0017)
+
+| Tarea | Listo cuando |
+|---|---|
+| `JobControl`: cancelar, pausar entre archivos y destino de registro | Pruebas de pausa, reanudar y cancelar en pausa en verde, con esperas acotadas. |
+| Caché persistente del análisis | Plan idéntico con y sin caché; la segunda pasada no lee nada; caché dañada o vieja se descarta. |
+| Registro de actividad (archivo por trabajo, lotes de 200 ms, rotación) | Pruebas de lotes, tope y rotación en verde. |
+| Interfaz: Pausar/Reanudar, "En pausa", panel "Registro" | `pnpm test` y `pnpm build` en verde. |

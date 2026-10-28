@@ -79,8 +79,14 @@ export interface Backend {
 
   // import_analyze { sources, mode }  -> emite `job-progress` con job "analyze"
   importAnalyze(sources: string[], mode: ImportMode): Promise<PlanView>;
-  // import_cancel {}  (cancela el análisis o la ejecución en curso)
+  // import_cancel {}  (cancela el análisis, la ejecución o Eliminar clones en curso)
   importCancel(): Promise<void>;
+  // job_pause {} / job_resume {}  (pausa o reanuda el trabajo largo en curso entre archivos;
+  // el avance vuelve a emitirse con `paused`. ADR-0017)
+  jobPause(): Promise<void>;
+  jobResume(): Promise<void>;
+  // logs_open_folder {}  (abre en el Explorador la carpeta de registros de actividad)
+  logsOpenFolder(): Promise<void>;
   // import_plan_view {}
   importPlanView(): Promise<PlanView>;
   // import_plan_rows { section, offset, limit }
@@ -156,6 +162,8 @@ export interface Backend {
 
   // Suscripción al evento `job-progress`. Devuelve la función para desuscribirse.
   onProgress(cb: (p: import("./types").JobProgress) => void): Promise<() => void>;
+  // Suscripción al evento `job-log` (registro de actividad por lotes).
+  onLog(cb: (b: import("./types").LogBatch) => void): Promise<() => void>;
 }
 
 /** URL de miniatura por hash de contenido (sirve también para el plan de importación). */

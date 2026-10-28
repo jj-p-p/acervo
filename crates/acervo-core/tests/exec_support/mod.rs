@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use acervo_core::hash::{hash_bytes, hash_file};
@@ -144,8 +144,8 @@ impl PlanBuilder {
 
 pub fn no_progress(_: Progress) {}
 
-pub fn not_cancelled() -> AtomicBool {
-    AtomicBool::new(false)
+pub fn not_cancelled() -> acervo_core::model::Cancel {
+    acervo_core::model::Cancel::new(false)
 }
 
 pub fn run(env: &Env, b: &PlanBuilder, mode: ImportMode, fs: &dyn FsOps) -> acervo_core::execute::ImportReport {

@@ -17,6 +17,8 @@ import type {
   ItemDetail,
   ItemSummary,
   JobProgress,
+  LogBatch,
+  LogLine,
   MediaKind,
   MediaQuery,
   MonthBucket,
@@ -591,6 +593,17 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
   let settings: Settings = { retention: DEFAULT_POLICY, theme: "system", faceDevice: "auto", facesEnabled: true, importThreads: 4 };
   let plan: MockPlan | null = null;
   let cancel = false;
+  // Pausa del trabajo en curso (ADR-0017): los bucles simulados esperan entre pasos.
+  let jobPaused = false;
+  let lastProgress: JobProgress | null = null;
+  const logListeners = new Set<(b: LogBatch) => void>();
+  const log = (job: JobProgress["job"], level: LogLine["level"], text: string) => {
+    const batch: LogBatch = { job, lines: [{ t: Date.now(), level, text }] };
+    logListeners.forEach((l) => l(batch));
+  };
+  const waitWhilePaused = async () => {
+    while (jobPaused && !cancel) await sleep(100);
+  };
   let facesPaused = false;
   let facesPending = 412;
   const listeners = new Set<(p: JobProgress) => void>();
@@ -637,7 +650,17 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       };
     });
   };
-  const emit = (p: JobProgress) => listeners.forEach((l) => l(p));
+  const emit = (p: JobProgress) => {
+    const withPause = { ...p, paused: jobPaused };
+    lastProgress = withPause;
+    listeners.forEach((l) => l(withPause));
+  };
+  const setPaused = (paused: boolean) => {
+    if (jobPaused === paused || !lastProgress) return;
+    jobPaused = paused;
+    log(lastProgress.job, "info", paused ? "En pausa: el archivo en curso termina y se verifica antes de detenerse" : "Reanudado");
+    emit(lastProgress);
+  };
   const byId = new Map<number, ItemDetail>();
   const reindex = () => {
     byId.clear();
@@ -801,13 +824,25 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
 
     importAnalyze: async (sources, mode) => {
       cancel = false;
+      jobPaused = false;
+      lastProgress = null;
+      log("analyze", "info", `Inicio del análisis en modo ${mode === "copy" ? "copiar" : "mover"}: ${sources.join("; ")}`);
       const stages = ["scan", "analyze", "dedupe", "near", "plan"] as const;
       const totals = [0, 1840, 640, 1200, 1];
       for (let s = 0; s < stages.length; s++) {
         const total = totals[s];
         const steps = 12;
         for (let k = 0; k <= steps; k++) {
-          if (cancel) throw new Error("Cancelado.");
+          await waitWhilePaused();
+          if (cancel) {
+            log("analyze", "warn", "Análisis cancelado. Lo ya analizado queda guardado.");
+            throw new Error("Cancelado.");
+          }
+          if (stages[s] === "analyze") {
+            const name = `${sources[0]}\\DCIM\\100MSDCF\\DSC0${1200 + k}.ARW`;
+            if (k === 7) log("analyze", "error", `No se pudo leer ${name}: el dispositivo no está listo.`);
+            else log("analyze", "info", `Analizado ${name}`);
+          }
           emit({
             job: "analyze",
             stage: stages[s],
@@ -822,11 +857,15 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
         }
       }
       plan = makePlan(sources, mode, settings.retention);
+      log("analyze", "info", "Análisis terminado: el plan está listo para revisar");
       return plan.view;
     },
     importCancel: async () => {
       cancel = true;
     },
+    jobPause: async () => setPaused(true),
+    jobResume: async () => setPaused(false),
+    logsOpenFolder: async () => {},
     importPlanView: async () => {
       if (!plan) throw new Error("No hay un plan en curso.");
       return plan.view;
@@ -904,10 +943,15 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     importExecute: async () => {
       if (!plan) throw new Error("No hay un plan en curso.");
       cancel = false;
+      jobPaused = false;
+      lastProgress = null;
       const total = plan.view.summary.toImport;
       let done = 0;
+      log("execute", "info", `Importación: ${total} archivos`);
       while (done < total) {
+        await waitWhilePaused();
         if (cancel) break;
+        log("execute", "info", `Copiado y verificado: 2019/03/2019-03-12 18.42.${String(done % 60).padStart(2, "0")}.arw`);
         done = Math.min(total, done + Math.max(1, Math.floor(total / 40)));
         emit({ job: "execute", stage: "execute", done, total, detail: `2019/03/2019-03-12 18.42.${String(done % 60).padStart(2, "0")}.arw`, bytesDone: mockBytes(done, total), bytesTotal: mockBytes(total, total) });
         await sleep(60);
@@ -972,7 +1016,12 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       const o = releaseOverview(importBatchId);
       const chosen = o.classes.filter((c) => classes.includes(c.class));
       const total = chosen.reduce((n, c) => n + c.count, 0);
+      cancel = false;
+      jobPaused = false;
+      lastProgress = null;
       for (let k = 0; k <= 20; k++) {
+        await waitWhilePaused();
+        if (cancel) break;
         emit({ job: "release", stage: "stage", done: Math.round((total * k) / 20), total, detail: "D:\\Fotos\\DSC01234.ARW", bytesDone: 0, bytesTotal: 0 });
         await sleep(60);
       }
@@ -991,7 +1040,12 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       const staged = releaseStaged.get(releaseBatchId);
       if (staged === undefined) throw new Error("No hay archivos preparados en ese lote.");
       if (confirmCount !== staged) throw new Error("La cantidad escrita no coincide con lo preparado. No se eliminó nada.");
+      cancel = false;
+      jobPaused = false;
+      lastProgress = null;
       for (let k = 0; k <= 20; k++) {
+        await waitWhilePaused();
+        if (cancel) break;
         emit({ job: "release", stage: "delete", done: Math.round((staged * k) / 20), total: staged, detail: null, bytesDone: 0, bytesTotal: 0 });
         await sleep(60);
       }
@@ -1078,6 +1132,10 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     onProgress: async (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
+    },
+    onLog: async (cb) => {
+      logListeners.add(cb);
+      return () => logListeners.delete(cb);
     },
   };
 

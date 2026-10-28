@@ -417,6 +417,22 @@ export interface JobProgress {
   /** Bytes procesados y total de la etapa; 0 si la etapa no mide bytes. */
   bytesDone: number;
   bytesTotal: number;
+  /** El trabajo está en pausa (ADR-0017). Ausente equivale a false. */
+  paused?: boolean;
+}
+
+/** Línea del registro de actividad (ADR-0017). */
+export interface LogLine {
+  /** Milisegundos Unix. */
+  t: number;
+  level: "info" | "warn" | "error";
+  text: string;
+}
+
+/** Evento `job-log`: un lote de líneas de un trabajo. */
+export interface LogBatch {
+  job: JobProgress["job"];
+  lines: LogLine[];
 }
 
 // ---------------------------------------------------------------- liberar espacio (ADR-0014)

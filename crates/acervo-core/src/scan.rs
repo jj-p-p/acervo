@@ -8,7 +8,6 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use crate::model::{Cancel, CompanionKind, FileClass, MediaKind, Progress, SourceFile};
 
@@ -142,7 +141,7 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
     let mut stack: Vec<(PathBuf, bool)> = roots.iter().rev().map(|r| (r.clone(), true)).collect();
     let mut count: u64 = 0;
     while let Some((dir, is_root)) = stack.pop() {
-        if cancel.load(Ordering::Relaxed) {
+        if !cancel.wait_if_paused() {
             break;
         }
         if excluded.iter().any(|e| is_under(&dir, e)) {

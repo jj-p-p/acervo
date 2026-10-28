@@ -15,7 +15,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -419,8 +418,10 @@ pub fn release_stage(
     let total = candidates.len() as u64;
     let bytes_total: u64 = candidates.iter().map(|c| c.size).sum();
     let mut bytes_done = 0u64;
+    cancel.info(&format!("Preparar clones: {total} candidatos"));
     for (seq, c) in candidates.iter().enumerate() {
-        if cancel.load(Ordering::SeqCst) {
+        // Pausa y cancelación entre archivos.
+        if !cancel.wait_if_paused() {
             report.cancelled = true;
             break;
         }
@@ -485,6 +486,7 @@ pub fn release_stage(
                 conn.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op])?;
                 report.staged += 1;
                 report.bytes += c.size;
+                cancel.info(&format!("Preparado para eliminar: {}", c.original));
             }
             Err(e) => {
                 conn.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![e.to_string(), op])?;
@@ -493,6 +495,15 @@ pub fn release_stage(
         }
     }
     progress(Progress { stage: "stage", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });
+    for p in &report.skipped {
+        cancel.warn(&format!("Se deja en su lugar {}: {}", p.path, p.error));
+    }
+    cancel.info(&format!(
+        "Preparación {}: {} preparados, {} dejados en su lugar",
+        if report.cancelled { "cancelada" } else { "terminada" },
+        report.staged,
+        report.skipped.len()
+    ));
     let state = if report.cancelled { "cancelled" } else if report.staged == 0 && !report.skipped.is_empty() { "failed" } else { "done" };
     lib.db().conn().execute(
         "UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3",
@@ -642,8 +653,9 @@ pub fn release_delete(
     let bytes_total: u64 = staged.iter().map(|s| s.size).sum();
     let mut bytes_done = 0u64;
     let mut dirs: Vec<PathBuf> = Vec::new();
+    cancel.info(&format!("Eliminar definitivamente: {total} archivos preparados"));
     for (n, s) in staged.iter().enumerate() {
-        if cancel.load(Ordering::SeqCst) {
+        if !cancel.wait_if_paused() {
             report.cancelled = true;
             break;
         }
@@ -690,6 +702,7 @@ pub fn release_delete(
                 conn.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op])?;
                 report.deleted += 1;
                 report.bytes += s.size;
+                cancel.info(&format!("Eliminado tras verificar: {}", s.path));
                 if let Some(parent) = path.parent() {
                     dirs.push(parent.to_path_buf());
                 }
@@ -701,6 +714,15 @@ pub fn release_delete(
         }
     }
     progress(Progress { stage: "delete", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });
+    for p in &report.skipped {
+        cancel.warn(&format!("No se eliminó {}: {}", p.path, p.error));
+    }
+    cancel.info(&format!(
+        "Eliminación {}: {} eliminados, {} conservados",
+        if report.cancelled { "cancelada" } else { "terminada" },
+        report.deleted,
+        report.skipped.len()
+    ));
     prune_staging(lib, release_batch, &dirs);
     Ok(report)
 }

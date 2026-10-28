@@ -12,6 +12,10 @@
 // como pausa: no cuenta como tiempo de trabajo ni hunde la velocidad. No se estima hasta tener
 // MIN_ELAPSED_MS de trabajo y MIN_SAMPLES muestras. El texto mostrado se redondea por tramos
 // y solo cambia si la estimación se aleja lo suficiente, para que no salte a cada evento.
+//
+// Pausa explícita (ADR-0017): un evento con `paused` congela la estimación. El tiempo en pausa
+// no cuenta como trabajo ni como transcurrido, y al reanudar la velocidad se vuelve a medir
+// desde ese momento, sin el hueco.
 
 import type { FacesStatus, JobProgress, JobStage } from "../api/types.ts";
 
@@ -92,6 +96,11 @@ export interface EtaState {
   shownSeconds: number | null;
   shownAt: number;
   finished: boolean;
+  /** En pausa explícita desde `pausedAt`. */
+  paused: boolean;
+  pausedAt: number | null;
+  /** Tiempo total en pausa ya cerrado (ms). */
+  pausedMs: number;
 }
 
 export function newEta(): EtaState {
@@ -114,6 +123,9 @@ export function newEta(): EtaState {
     shownSeconds: null,
     shownAt: 0,
     finished: false,
+    paused: false,
+    pausedAt: null,
+    pausedMs: 0,
   };
 }
 
@@ -126,13 +138,35 @@ export function observe(s: EtaState, p: JobProgress, now: number): EtaState {
     s.sampleAt = now;
   }
   const gap = now - (s.lastEventAt ?? now);
-  if (gap > PAUSE_GAP_MS) {
+  if (p.paused) {
+    // Pausa: lo hecho hasta aquí cuenta; desde aquí el reloj se detiene.
+    if (!s.paused) {
+      if (gap <= PAUSE_GAP_MS) s.workedMs += gap;
+      s.paused = true;
+      s.pausedAt = now;
+    }
+    s.lastEventAt = now;
+    s.progress = Math.max(s.progress, Math.min(overallFraction(p), MAX_UNFINISHED));
+    return s;
+  }
+  if (s.paused) {
+    // Reanudar: el hueco en pausa no cuenta y la velocidad se mide desde ahora.
+    s.paused = false;
+    s.pausedMs += now - (s.pausedAt ?? now);
+    s.pausedAt = null;
+    s.lastEventAt = now;
+    s.sampleAt = now;
+    s.sampleProgress = s.progress;
+    s.speedAt = null;
+  }
+  const gap2 = now - (s.lastEventAt ?? now);
+  if (gap2 > PAUSE_GAP_MS) {
     // Pausa: el tiempo detenido no cuenta y la próxima muestra parte de aquí.
     s.sampleAt = now;
     s.sampleProgress = s.progress;
     s.speedAt = null;
   } else {
-    s.workedMs += gap;
+    s.workedMs += gap2;
   }
   s.lastEventAt = now;
 
@@ -191,6 +225,7 @@ export function ema(prev: number, value: number, dtMs: number): number {
 /** Segundos restantes estimados, o null si todavía no hay datos suficientes. */
 export function remainingSeconds(s: EtaState): number | null {
   if (s.finished) return 0;
+  if (s.paused) return null;
   if (s.workedMs < MIN_ELAPSED_MS || s.samples < MIN_SAMPLES) return null;
   if (s.rate === null || s.rate <= 0) return null;
   return (1 - s.progress) / s.rate / 1000;
@@ -255,17 +290,19 @@ export function etaView(s: EtaState, now: number): EtaView {
   const percent = s.finished ? 100 : Math.min(99, Math.floor(s.progress * 100));
   let remainingText: string;
   if (s.finished) remainingText = "Listo";
+  else if (s.paused) remainingText = "En pausa";
   else {
     const sec = shownRemaining(s, now);
     remainingText = sec === null ? "Calculando…" : `Quedan ${formatRemaining(sec)}`;
   }
-  const elapsed = s.startedAt === null ? 0 : now - s.startedAt;
+  const pausedNow = s.paused && s.pausedAt !== null ? Math.max(0, now - s.pausedAt) : 0;
+  const elapsed = s.startedAt === null ? 0 : Math.max(0, now - s.startedAt - s.pausedMs - pausedNow);
   return {
     percent,
     remainingText,
     elapsedText: formatElapsed(elapsed),
-    filesPerSec: s.filesPerSec,
-    bytesPerSec: s.bytesPerSec,
+    filesPerSec: s.paused ? null : s.filesPerSec,
+    bytesPerSec: s.paused ? null : s.bytesPerSec,
   };
 }
 

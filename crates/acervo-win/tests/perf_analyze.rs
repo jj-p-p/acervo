@@ -136,6 +136,7 @@ fn analyze_throughput() {
         thumbs_dir: &thumbs,
         threads: 0,
         max_in_flight: 0,
+        cache: None,
     };
     let t = Instant::now();
     let a = analyze(files.clone(), &ctx, &|_| {}, &Cancel::new(false));

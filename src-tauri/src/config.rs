@@ -92,6 +92,13 @@ pub fn config_path() -> PathBuf {
     base.join("Acervo").join("config.json")
 }
 
+/// `%LOCALAPPDATA%\com.kakas.acervo\registros`: registros de actividad por trabajo, junto
+/// al registro de diagnóstico (ADR-0017).
+pub fn logs_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("com.kakas.acervo").join("registros")
+}
+
 /// `%LOCALAPPDATA%\Acervo\cache`.
 pub fn cache_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);

@@ -34,7 +34,7 @@ fn every_long_job_reports_bytes_up_to_its_total() {
     let roots = build_world(&w);
     let d = PlanDecisions { policy: preset("mejor"), ..Default::default() };
     let flow = analyze_and_plan(&w.lib, &w.thumbs, &roots, d, &StdFs, &TestPlatform, None);
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = acervo_core::model::Cancel::new(false);
 
     let events = RefCell::new(Vec::new());
     let rec = |p: Progress| events.borrow_mut().push(p);

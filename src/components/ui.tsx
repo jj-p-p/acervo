@@ -5,7 +5,7 @@ import { Icon, type IconName } from "./Icon.tsx";
 import type { JobProgress } from "../api/types.ts";
 import { stageLabel } from "../lib/importFlow.ts";
 import { formatCount } from "../lib/format.ts";
-import { etaView, formatRate, middleEllipsis, newEta, observe, type EtaView } from "../lib/eta.ts";
+import { etaView, formatRate, newEta, observe, type EtaView } from "../lib/eta.ts";
 
 interface DialogProps {
   title: string;
@@ -144,9 +144,6 @@ export function JobProgressView({ progress, fallback, mode }: { progress: JobPro
         {speed.length > 0 && <span>{speed.join(" · ")}</span>}
         <span className="spacer" />
         {eta && <span>Transcurrido: {eta.elapsedText}</span>}
-      </div>
-      <div className="mono faint" title={progress?.detail ?? undefined}>
-        {progress?.detail ? middleEllipsis(progress.detail, 110) : " "}
       </div>
     </div>
   );

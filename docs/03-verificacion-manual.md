@@ -119,3 +119,19 @@ prueba, nunca con originales únicos:
    y `%APPDATA%\Acervo` se conservan.
 4. Repetir con `Acervo_0.1.0_x64_es-ES.msi` (pide administrador, instala en Archivos de
    programa).
+
+## 7. Reproducción de videos (ADR-0021)
+
+Con una biblioteca de prueba que tenga al menos un MOV H.264, un MOV HEVC de teléfono grabado
+en vertical, un MTS de la a6000, un AVI y un MPG:
+
+1. Abrir el MOV H.264 en el visor: se reproduce enseguida, sin aviso de conversión.
+2. Abrir el MTS: aparece la miniatura con "Preparando una copia compatible… N %" y el motivo;
+   al terminar se reproduce. Cerrar y volver a abrir: se reproduce al instante.
+3. Abrir el MOV vertical: se ve derecho (directo o, si el equipo no reproduce HEVC, con la copia).
+4. Abrir el AVI y cerrar el visor a mitad de la conversión: en
+   `%LOCALAPPDATA%\Acervo\cache\videos` no queda ningún `.tmp` pasados unos segundos.
+5. Abrir un MP4 cortado (copiar solo la primera mitad de un MP4 a la biblioteca de prueba):
+   el visor dice que el archivo está incompleto y ofrece "Abrir con la app de Windows".
+6. Ajustes, activar "Copias de video compatibles en segundo plano": con la app quieta, las
+   copias aparecen de a una en la carpeta de la caché; al iniciar una importación se detienen.

@@ -112,3 +112,12 @@ no lo cambia: lo anota en su informe y el principal decide.
 | Hilos por unidad (principal y compañeros) con turnos por disco y diario en transacciones cortas | Resultado idéntico con 1 y 4 hilos; compañero después de su principal; fallas aisladas. |
 | Copia propia en bloques de 8 MiB y salvaguarda de una pasada (relectura sin caché + comparación) | El origen nunca se elimina si la copia del disco difiere; pruebas de `hash.rs` y `fs_ops.rs`. |
 | Pausa y cancelación entre unidades; cortes a mitad | Diario consistente, recuperación y deshacer devuelven todo; esperas acotadas. |
+
+## Pista V1: reproducción de videos (ADR-0021)
+
+| Tarea | Listo cuando |
+|---|---|
+| Decisión pura (contenedor, códecs, tamaño, caché) en `acervo-core::video` | Pruebas de decisión, tamaño, rotación y nombres en verde. |
+| Sondeo y copia compatible con Media Foundation (`acervo-win::transcode`) | Prueba de integración: MP4, MOV girado y WMV convertidos a H.264 legibles; dañados fallan rápido. |
+| Comandos `video_*`, ruta `/proxy/<id>`, caché con tope y modo en segundo plano | Pruebas de `src-tauri` en verde. |
+| Visor: estado de reproducción, avance, cancelación y respaldo con la app de Windows | `pnpm test` y `pnpm build` en verde; verificación manual 7. |

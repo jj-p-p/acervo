@@ -21,6 +21,7 @@ import {
 import { TagEditor } from "../TagEditor.tsx";
 import { KIND_LABELS } from "../../lib/retention.ts";
 import { AdjustDateDialog } from "../AdjustDateDialog.tsx";
+import { VideoStage } from "./VideoStage.tsx";
 
 interface Props {
   index: number;
@@ -42,7 +43,6 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const [loaded, setLoaded] = useState(false);
-  const [videoError, setVideoError] = useState(false);
   const [faceOpen, setFaceOpen] = useState<number | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [adjusting, setAdjusting] = useState(false);
@@ -65,7 +65,6 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setLoaded(false);
-    setVideoError(false);
     setFaceOpen(null);
     if (id !== null) void reloadDetail();
   }, [id]);
@@ -155,19 +154,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
         {!summary ? (
           <Loading />
         ) : isVideo ? (
-          detail?.playable && !videoError ? (
-            <video className="viewer-video" src={media.video(summary.id)} controls autoPlay onError={() => setVideoError(true)} />
-          ) : (
-            <div className="stack" style={{ alignItems: "center", gap: 16 }}>
-              <img className="viewer-img" style={{ maxHeight: "60vh" }} src={media.thumb(summary.hash)} alt="" />
-              <p style={{ color: "#a8a49c" }}>
-                {videoError ? "Este video no se pudo reproducir aquí." : "Este formato de video no se puede reproducir dentro de Acervo."}
-              </p>
-              <button className="btn" onClick={() => void call(() => backend.itemOpenExternal(summary.id))}>
-                <Icon name="external" size={16} /> Abrir con la app del sistema
-              </button>
-            </div>
-          )
+          <VideoStage key={id ?? summary.id} id={id ?? summary.id} thumb={media.thumb(summary.hash)} />
         ) : (
           <>
             <img

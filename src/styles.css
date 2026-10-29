@@ -1023,6 +1023,20 @@ label.check input {
   max-height: 100%;
 }
 
+/* Estado del reproductor: preparando la copia compatible o sin poder reproducir. */
+.video-state {
+  align-items: center;
+  gap: 14px;
+  max-width: min(560px, 90%);
+  text-align: center;
+  color: #e6e2da;
+}
+
+.video-state-note {
+  color: #a8a49c;
+  font-size: 12.5px;
+}
+
 .viewer-top {
   position: absolute;
   top: 0;

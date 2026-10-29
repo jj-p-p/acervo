@@ -19,6 +19,8 @@ import type {
   ImportReport,
   ItemDetail,
   ItemPatch,
+  ProxyStatus,
+  VideoPlayback,
   LibraryInfo,
   MediaQuery,
   MonthBucket,
@@ -71,6 +73,13 @@ export interface Backend {
   itemReveal(id: number): Promise<void>;
   // item_open_external { id }  (abre con la app predeterminada del sistema)
   itemOpenExternal(id: number): Promise<void>;
+  // video_playback { id }  (cómo reproducirlo; sondea el archivo la primera vez. ADR-0021)
+  videoPlayback(id: number): Promise<VideoPlayback>;
+  // video_prepare { id }  (empieza la copia compatible si hace falta; idempotente)
+  videoPrepare(id: number): Promise<ProxyStatus>;
+  // video_status { id } / video_cancel { id }
+  videoStatus(id: number): Promise<ProxyStatus>;
+  videoCancel(id: number): Promise<void>;
   // tags_list {}
   tagsList(): Promise<{ id: number; name: string; count: number }[]>;
   // tag_rename { id, name } / tag_delete { id }
@@ -172,5 +181,7 @@ export const thumbUrl = (hash: string) => `http://acervo.localhost/thumb/${hash}
 export const previewUrl = (id: number) => `http://acervo.localhost/preview/${id}`;
 /** Archivo de video original con soporte de Range. */
 export const videoUrl = (id: number) => `http://acervo.localhost/video/${id}`;
+/** Copia compatible (H.264 + AAC en MP4) de un video, con soporte de Range (ADR-0021). */
+export const proxyUrl = (id: number) => `http://acervo.localhost/proxy/${id}`;
 /** Recorte de una cara (JPEG 160 px). */
 export const faceUrl = (id: number) => `http://acervo.localhost/face/${id}`;

@@ -63,6 +63,8 @@ export interface Settings {
   /** Detección de caras en segundo plano activada. */
   facesEnabled: boolean;
   importThreads: number;
+  /** Preparar en segundo plano las copias compatibles de los videos (ADR-0021). */
+  videoProxiesBackground: boolean;
 }
 
 // ---------------------------------------------------------------- biblioteca
@@ -180,10 +182,27 @@ export interface ItemDetail extends ItemSummary {
   companions: Companion[];
   originalPath: string;
   importedAt: string;
-  /** El visor puede reproducirlo con <video>. */
+  /** El formato suele reproducirse con <video> (orientativo; el visor usa `videoPlayback`). */
   playable: boolean;
   /** Versiones de la misma toma en la biblioteca (incluida esta). */
   versions: { id: number; kind: VersionKind | null; name: string; master: boolean }[];
+}
+
+/** Estado de la copia compatible de un video (ADR-0021). */
+export interface ProxyStatus {
+  state: "none" | "running" | "ready" | "failed";
+  /** Fracción hecha (0..1); negativa si no se conoce. */
+  progress: number;
+  error: string | null;
+}
+
+/** Cómo reproducir un video en el visor (ADR-0021). */
+export interface VideoPlayback {
+  /** direct: el original; proxy: hace falta la copia compatible; unsupported: ni lo uno ni lo otro. */
+  mode: "direct" | "proxy" | "unsupported";
+  /** Por qué necesita copia o por qué no se puede (para mostrar). */
+  reason: string | null;
+  proxy: ProxyStatus;
 }
 
 export interface ItemPatch {

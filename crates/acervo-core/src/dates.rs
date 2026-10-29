@@ -20,6 +20,19 @@ impl NameDate {
         DateTime::new(self.year, self.month, self.day, h, mi, s)
     }
 
+    /// La fecha a las 00:00:00, para un nombre que trae solo el día.
+    pub fn midnight(&self) -> Option<DateTime> {
+        DateTime::new(self.year, self.month, self.day, 0, 0, 0)
+    }
+
+    /// Fecha completa y su fuente: con hora si el nombre la trae, si no a las 00:00:00.
+    pub fn resolved(&self) -> Option<(DateTime, DateSource)> {
+        match self.time {
+            Some(_) => self.datetime().map(|d| (d, DateSource::FileName)),
+            None => self.midnight().map(|d| (d, DateSource::FileNameDateOnly)),
+        }
+    }
+
     fn same_day(&self, dt: &DateTime) -> bool {
         self.year == dt.year && self.month == dt.month && self.day == dt.day
     }
@@ -185,7 +198,7 @@ fn wall_time(ts: &Timestamp, utc_to_local: &dyn Fn(i64) -> DateTime) -> DateTime
 }
 
 /// Fecha plausible: desde 1970 y no posterior al reloj del sistema más un día.
-fn plausible(dt: &DateTime, now_unix: i64) -> bool {
+pub fn plausible(dt: &DateTime, now_unix: i64) -> bool {
     let t = dt.to_unix();
     t >= 0 && t <= now_unix + 86_400
 }
@@ -262,7 +275,15 @@ pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now
         return found(d);
     }
 
-    // 5. Solo fecha de modificación: sugerencia, no fecha.
+    // 5. Nombre con solo fecha y ninguna modificación del mismo día: el día a las 00:00:00.
+    // Las copias de respaldo casi nunca conservan la modificación original, y el día del
+    // nombre (p. ej. `IMG-20201120-WA0015`) es mejor dato que dejarlo sin fecha.
+    let date_only: Vec<DateTime> = names.iter().filter(|n| n.time.is_none()).filter_map(NameDate::midnight).collect();
+    if let Some(d) = pick(DateSource::FileNameDateOnly, date_only) {
+        return found(d);
+    }
+
+    // 6. Solo fecha de modificación: sugerencia, no fecha.
     DateResolution { date: None, suggestion: mtimes.into_iter().filter(|d| plausible(d, now_unix)).min() }
 }
 
@@ -421,15 +442,66 @@ pub(crate) mod tests {
         // La fecha viene del nombre de una copia y la hora de la modificación de otra.
         let r = resolve(&[&b, &a], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 3, 12, 18, 30, 0), source: DateSource::FileNameAndMtime }));
-        // Otro día: no sirve; queda como sugerencia.
+        // Otro día: la modificación no da la hora; queda el día del nombre a las 00:00:00.
         let c = analyzed("C:/x/foto.jpg", None, Some(dt(2019, 4, 1, 12, 0, 0).to_unix()));
         let r = resolve(&[&c, &a], &utc_minus3, NOW);
-        assert_eq!(r.date, None);
-        assert_eq!(r.suggestion, Some(dt(2019, 4, 1, 9, 0, 0)));
+        assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 3, 12, 0, 0, 0), source: DateSource::FileNameDateOnly }));
+        assert_eq!(r.suggestion, None);
         // Con hora en el nombre de cualquier copia gana el nombre.
         let d = analyzed("C:/y/IMG_20190312_184207.jpg", None, None);
         let r = resolve(&[&c, &a, &d], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 3, 12, 18, 42, 7), source: DateSource::FileName }));
+    }
+
+    #[test]
+    fn whatsapp_date_only_without_same_day_mtime_is_dated_at_midnight() {
+        // Caso real: copia de respaldo con la modificación de otro día.
+        let a = analyzed("D:/respaldo/IMG-20201120-WA0015.jpg", None, Some(dt(2023, 5, 2, 10, 0, 0).to_unix()));
+        let r = resolve(&[&a], &utc_minus3, NOW);
+        assert_eq!(r.date, Some(ResolvedDate { dt: dt(2020, 11, 20, 0, 0, 0), source: DateSource::FileNameDateOnly }));
+        assert_eq!(r.suggestion, None);
+        // Sin fecha de modificación tampoco hace falta.
+        let v = analyzed("D:/respaldo/VID-20220607-WA0058.mp4", None, None);
+        let r = resolve(&[&v], &utc_minus3, NOW);
+        assert_eq!(r.date, Some(ResolvedDate { dt: dt(2022, 6, 7, 0, 0, 0), source: DateSource::FileNameDateOnly }));
+    }
+
+    #[test]
+    fn same_day_mtime_keeps_priority_over_date_only() {
+        // Una copia con la modificación del mismo día da la hora (nivel 4) aunque otra copia
+        // tenga solo el día (nivel 5) y la del nivel 5 sea más antigua.
+        let a = analyzed("D:/respaldo/IMG-20201120-WA0015.jpg", None, Some(dt(2024, 1, 1, 0, 0, 0).to_unix()));
+        let b = analyzed("C:/tel/IMG-20201120-WA0015.jpg", None, Some(dt(2020, 11, 20, 23, 15, 0).to_unix()));
+        let r = resolve(&[&a, &b], &utc_minus3, NOW);
+        assert_eq!(r.date, Some(ResolvedDate { dt: dt(2020, 11, 20, 20, 15, 0), source: DateSource::FileNameAndMtime }));
+    }
+
+    #[test]
+    fn date_only_takes_the_oldest_plausible_copy() {
+        let a = analyzed("C:/a/IMG-20201120-WA0015.jpg", None, None);
+        let b = analyzed("C:/b/IMG-20191005-WA0001.jpg", None, None);
+        let c = analyzed("C:/c/IMG-20990101-WA0001.jpg", None, None);
+        let r = resolve(&[&a, &c, &b], &utc_minus3, NOW);
+        assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 10, 5, 0, 0, 0), source: DateSource::FileNameDateOnly }));
+    }
+
+    #[test]
+    fn impossible_or_future_names_stay_undated() {
+        // Casos reales de la biblioteca: un año futuro y un año imposible.
+        for name in ["C:/v/VID_20310707_131217_644.mp4", "C:/v/VID_90840331_120000_644.mp4", "C:/v/IMG-20310707-WA0001.jpg"] {
+            let a = analyzed(name, None, Some(dt(2022, 3, 1, 12, 0, 0).to_unix()));
+            let r = resolve(&[&a], &utc_minus3, NOW);
+            assert_eq!(r.date, None, "{name}");
+            assert_eq!(r.suggestion, Some(dt(2022, 3, 1, 9, 0, 0)), "{name}");
+        }
+    }
+
+    #[test]
+    fn name_date_resolved_gives_time_or_midnight() {
+        let full = from_filename("IMG_20190312_184207.jpg").unwrap();
+        assert_eq!(full.resolved(), Some((dt(2019, 3, 12, 18, 42, 7), DateSource::FileName)));
+        let day = from_filename("IMG-20201120-WA0015.jpg").unwrap();
+        assert_eq!(day.resolved(), Some((dt(2020, 11, 20, 0, 0, 0), DateSource::FileNameDateOnly)));
     }
 
     #[test]

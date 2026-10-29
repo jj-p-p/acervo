@@ -915,6 +915,9 @@ pub fn build(input: &PlanInput) -> Plan {
             m.and_then(|m| norm(&m.make)),
             m.and_then(|m| norm(&m.model)),
             m.and_then(|m| norm(&m.serial)),
+            // Nombre antes que carpeta: los del mismo día sin hora (`IMG-20201120-WA0015`,
+            // `-WA0016`…) reciben `_2`, `_3`… en el orden de su nombre original.
+            a.file.path.file_name().map(|n| n.to_string_lossy().to_lowercase()),
             a.file.path.to_string_lossy().to_lowercase(),
             a.file.path.clone(),
         )

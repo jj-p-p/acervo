@@ -12,6 +12,7 @@ export type DateSource =
   | "sony_xml"
   | "file_name"
   | "file_name_and_mtime"
+  | "file_name_date_only"
   | "manual";
 export type ExclusionReason =
   | "duplicate"
@@ -196,7 +197,17 @@ export interface ItemPatch {
 
 export type DateAdjustment =
   | { kind: "shift"; seconds: number }
-  | { kind: "set"; date: string /* "AAAA-MM-DD hh:mm:ss" */ };
+  | { kind: "set"; date: string /* "AAAA-MM-DD hh:mm:ss" */ }
+  /** La fecha del nombre original del archivo (con hora si la trae; si no, a las 00:00:00). */
+  | { kind: "from_name" };
+
+export interface AdjustPreview {
+  id: number;
+  relPath: string;
+  current: string | null;
+  newCapture: string | null;
+  error: string | null;
+}
 
 export interface AdjustReport {
   batchId: number;

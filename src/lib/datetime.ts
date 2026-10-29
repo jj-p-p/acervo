@@ -134,3 +134,9 @@ export function fromDatetimeLocal(value: string): string | null {
   const c = parseCivil(value.replace("T", " "));
   return c ? formatCivil(c) : null;
 }
+
+/** Cuántos ítems de una vista previa cambian de fecha y cuántos quedan como están. */
+export function countAdjustable(preview: { newCapture: string | null }[]): { ok: number; failed: number } {
+  const ok = preview.filter((p) => p.newCapture !== null).length;
+  return { ok, failed: preview.length - ok };
+}

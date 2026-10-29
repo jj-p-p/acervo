@@ -502,6 +502,7 @@ pub fn date_source_str(d: DateSource) -> &'static str {
         DateSource::SonyXml => "sony_xml",
         DateSource::FileName => "file_name",
         DateSource::FileNameAndMtime => "file_name_and_mtime",
+        DateSource::FileNameDateOnly => "file_name_date_only",
         DateSource::Manual => "manual",
     }
 }
@@ -514,6 +515,7 @@ pub fn date_source_from_str(s: &str) -> Option<DateSource> {
         "sony_xml" => DateSource::SonyXml,
         "file_name" => DateSource::FileName,
         "file_name_and_mtime" => DateSource::FileNameAndMtime,
+        "file_name_date_only" => DateSource::FileNameDateOnly,
         "manual" => DateSource::Manual,
         _ => return None,
     })
@@ -726,6 +728,7 @@ mod tests {
             DateSource::SonyXml,
             DateSource::FileName,
             DateSource::FileNameAndMtime,
+            DateSource::FileNameDateOnly,
             DateSource::Manual,
         ] {
             assert_eq!(date_source_from_str(date_source_str(d)), Some(d));

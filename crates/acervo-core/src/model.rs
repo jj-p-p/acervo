@@ -124,6 +124,9 @@ pub enum DateSource {
     SonyXml,
     FileName,
     FileNameAndMtime,
+    /// Nombre con solo fecha, sin una modificación del mismo día que dé la hora: queda a
+    /// las 00:00:00.
+    FileNameDateOnly,
     /// Fijada o ajustada a mano por el usuario.
     Manual,
 }

@@ -152,6 +152,31 @@ fn subsecond_orders_before_camera() {
 }
 
 #[test]
+fn same_day_names_without_time_get_suffixes_in_name_order() {
+    // Carpetas en orden inverso al nombre: manda el nombre, no la ruta completa.
+    let an = vec![
+        file("C:/a/IMG-20201120-WA0017.jpg", 3),
+        file("C:/b/IMG-20201120-WA0016.jpg", 2),
+        file("C:/c/IMG-20201120-WA0015.jpg", 1),
+        file("C:/d/IMG-20201121-WA0001.jpg", 4),
+    ];
+    for input in [an.clone(), an.iter().rev().cloned().collect::<Vec<_>>()] {
+        let p = plan(&input);
+        assert_eq!(dest(&p, "C:/c/IMG-20201120-WA0015.jpg"), "2020/11/2020-11-20 00.00.00.jpg");
+        assert_eq!(dest(&p, "C:/b/IMG-20201120-WA0016.jpg"), "2020/11/2020-11-20 00.00.00_2.jpg");
+        assert_eq!(dest(&p, "C:/a/IMG-20201120-WA0017.jpg"), "2020/11/2020-11-20 00.00.00_3.jpg");
+        assert_eq!(dest(&p, "C:/d/IMG-20201121-WA0001.jpg"), "2020/11/2020-11-21 00.00.00.jpg");
+        match &entry(&p, "C:/c/IMG-20201120-WA0015.jpg").action {
+            PlanAction::Import { category, date, .. } => {
+                assert_eq!(*category, Category::Dated);
+                assert_eq!(date.unwrap().source, crate::model::DateSource::FileNameDateOnly);
+            }
+            a => panic!("{a:?}"),
+        }
+    }
+}
+
+#[test]
 fn library_stems_are_respected() {
     let mut c = Ctx::new();
     c.library.taken_stems.insert("2019/03/2019-03-12 18.42.07".into());
@@ -594,11 +619,11 @@ fn summary_counts_everything() {
     });
     let s = &p.summary;
     assert_eq!(s.scanned, 19);
-    assert_eq!(s.to_import, 4); // ARW, WA (sin fecha), sin.jpg, MTS
+    assert_eq!(s.to_import, 4); // ARW, WA (solo día, a las 00:00), sin.jpg, MTS
     assert_eq!(s.companions, 1);
     assert_eq!(s.raw_twins, 2);
     assert_eq!(s.already_in_library, 1);
-    assert_eq!(s.undated, 2);
+    assert_eq!(s.undated, 1);
     assert_eq!(s.raws, 1);
     assert_eq!(s.images, 2);
     assert_eq!(s.videos, 1);

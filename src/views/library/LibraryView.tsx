@@ -311,6 +311,7 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
         <AdjustDateDialog
           ids={dialogIds}
           sample={selection.all ? [] : dialogIds.map((id) => findById(pages.current, id)).filter((x): x is ItemSummary => !!x)}
+          onlyUndated={filters.categories.length === 1 && filters.categories[0] === "undated"}
           onClose={() => setDialog(null)}
           onDone={() => {
             setDialog(null);

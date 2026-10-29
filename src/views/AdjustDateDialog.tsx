@@ -1,29 +1,51 @@
-// Ajuste de fecha: desfase de reloj (sumar o restar) o fecha fija, con vista previa.
+// Ajuste de fecha: desfase de reloj (sumar o restar), fecha fija o la fecha del nombre original
+// del archivo, con vista previa.
 
 import { useEffect, useState } from "react";
-import type { DateAdjustment, ItemSummary, JobProgress } from "../api/types.ts";
+import type { AdjustPreview, DateAdjustment, ItemSummary, JobProgress } from "../api/types.ts";
 import { useApp, useCall } from "../context.tsx";
 import { Dialog, JobProgressView, Notice } from "../components/ui.tsx";
-import { applyAdjustment, fromDatetimeLocal, libraryStem, offsetSeconds, type Offset } from "../lib/datetime.ts";
-import { formatCapture, plural } from "../lib/format.ts";
+import { applyAdjustment, countAdjustable, fromDatetimeLocal, libraryStem, offsetSeconds, type Offset } from "../lib/datetime.ts";
+import { basename, formatCapture, formatCount, plural } from "../lib/format.ts";
+
+/** Ítems que se consultan al backend para la vista previa de "fecha del nombre". */
+const NAME_PREVIEW_LIMIT = 500;
 
 interface Props {
   ids: number[];
   /** Ítems cargados para la vista previa (puede estar vacío en "seleccionar todo"). */
   sample: ItemSummary[];
+  /** La vista está filtrada a "Sin fecha" (con "seleccionar todo" no hay muestra). */
+  onlyUndated?: boolean;
   onClose: () => void;
   onDone: () => void;
 }
 
-export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
+export function AdjustDateDialog({ ids, sample, onlyUndated = false, onClose, onDone }: Props) {
   const { backend } = useApp();
   const call = useCall();
-  const allUndated = sample.length > 0 && sample.every((s) => s.capture === null);
-  const [kind, setKind] = useState<"shift" | "set">(allUndated ? "set" : "shift");
+  const allUndated = onlyUndated || (sample.length > 0 && sample.every((s) => s.capture === null));
+  const [kind, setKind] = useState<"shift" | "set" | "from_name">(allUndated ? "from_name" : "shift");
   const [offset, setOffset] = useState<Offset>({ negative: false, days: 0, hours: 0, minutes: 0, seconds: 0 });
   const [fixed, setFixed] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<JobProgress | null>(null);
+  const [namePreview, setNamePreview] = useState<AdjustPreview[] | null>(null);
+  const previewIds = ids.slice(0, NAME_PREVIEW_LIMIT).join(",");
+
+  useEffect(() => {
+    if (kind !== "from_name") return;
+    let alive = true;
+    setNamePreview(null);
+    const sampleIds = previewIds ? previewIds.split(",").map(Number) : [];
+    void backend.itemsAdjustPreview(sampleIds, { kind: "from_name" }).then(
+      (p) => alive && setNamePreview(p),
+      () => alive && setNamePreview([]),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [backend, kind, previewIds]);
 
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -37,8 +59,12 @@ export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
     };
   }, [backend]);
 
+  const named = namePreview ? countAdjustable(namePreview) : null;
+  const nothingFromName = named !== null && named.ok === 0 && ids.length <= NAME_PREVIEW_LIMIT;
   const adjustment: DateAdjustment | null =
-    kind === "shift"
+    kind === "from_name"
+      ? { kind: "from_name" }
+      : kind === "shift"
       ? offsetSeconds(offset) !== 0
         ? { kind: "shift", seconds: offsetSeconds(offset) }
         : null
@@ -95,7 +121,7 @@ export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
           <button className="btn" onClick={onClose} disabled={busy}>
             Cancelar
           </button>
-          <button className="btn btn-primary" onClick={() => void apply()} disabled={busy || !adjustment}>
+          <button className="btn btn-primary" onClick={() => void apply()} disabled={busy || !adjustment || (kind === "from_name" && nothingFromName)}>
             {busy ? "Ajustando…" : "Ajustar y renombrar"}
           </button>
         </>
@@ -108,6 +134,9 @@ export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
           </button>
           <button aria-pressed={kind === "set"} onClick={() => setKind("set")}>
             Poner una fecha fija
+          </button>
+          <button aria-pressed={kind === "from_name"} onClick={() => setKind("from_name")}>
+            Usar la fecha del nombre del archivo
           </button>
         </div>
 
@@ -137,6 +166,49 @@ export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
               </Notice>
             )}
           </>
+        ) : kind === "from_name" ? (
+          <>
+            <p className="muted">
+              Toma la fecha del nombre original de cada archivo, como en IMG_20190312_184207 o IMG-20201120-WA0015. Si
+              el nombre trae solo el día, queda a las 00:00:00 y los del mismo día se numeran en el orden de su nombre.
+              Los que no traen una fecha válida no se tocan.
+            </p>
+            {named === null ? (
+              <p className="faint">Revisando los nombres…</p>
+            ) : (
+              <Notice kind={named.ok === 0 ? "warn" : undefined}>
+                {ids.length > NAME_PREVIEW_LIMIT ? `De los primeros ${formatCount(namePreview!.length)}, ` : ""}
+                {plural(named.ok, "elemento tiene", "elementos tienen")} fecha en el nombre
+                {named.failed > 0 ? `; ${formatCount(named.failed)} no (quedan como están)` : ""}.
+              </Notice>
+            )}
+            {namePreview && namePreview.length > 0 && (
+              <div>
+                <div className="section-title">Vista previa</div>
+                <table className="rows">
+                  <thead>
+                    <tr>
+                      <th>Archivo</th>
+                      <th>Fecha actual</th>
+                      <th>Fecha nueva</th>
+                      <th>Nombre nuevo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {namePreview.slice(0, 6).map((p) => (
+                      <tr key={p.id}>
+                        <td className="ellipsis">{basename(p.relPath)}</td>
+                        <td>{formatCapture(p.current)}</td>
+                        <td>{p.newCapture ? formatCapture(p.newCapture) : <span className="faint">no cambia</span>}</td>
+                        <td className="mono ellipsis">{p.newCapture ? `${libraryStem(p.newCapture)}…` : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {ids.length > 6 && <p className="faint">y {plural(ids.length - 6, "más", "más")}.</p>}
+              </div>
+            )}
+          </>
         ) : (
           <>
             <p className="muted">Todas quedan con la misma fecha y hora. Lo normal es usarlo con fotos sin fecha.</p>
@@ -152,7 +224,7 @@ export function AdjustDateDialog({ ids, sample, onClose, onDone }: Props) {
           </>
         )}
 
-        {preview.length > 0 && adjustment && (
+        {preview.length > 0 && adjustment && adjustment.kind !== "from_name" && (
           <div>
             <div className="section-title">Vista previa</div>
             <table className="rows">

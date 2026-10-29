@@ -196,3 +196,139 @@ fn invalid_set_dates_are_refused() {
         assert!(adjust_dates(&env.lib, &[1], &DateAdjustment::Set { date: bad.into() }, &StdFs).is_err(), "{bad}");
     }
 }
+
+fn source_of(env: &Env, id: i64) -> Option<String> {
+    env.lib.db().conn().query_row("SELECT date_source FROM items WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn from_name_dates_undated_items_in_name_order_leaves_the_rest_and_undo_restores() {
+    let env = Env::new();
+    let mut b = PlanBuilder::default();
+    // Nombres de la biblioteca en orden inverso al del nombre original: el sufijo debe seguir
+    // al original (`WA0015` antes que `WA0016`), no a la ruta actual.
+    let undated = [
+        ("respaldo/IMG-20201120-WA0016.jpg", "Sin fecha/a.jpg"),
+        ("otro/IMG-20201120-WA0015.jpg", "Sin fecha/b.jpg"),
+        ("VID-20220607-WA0058.mp4", "Sin fecha/VID-20220607-WA0058.mp4"),
+        ("IMG_20190312_184207.jpg", "Sin fecha/IMG_20190312_184207.jpg"),
+        ("foto rara.jpg", "Sin fecha/foto rara.jpg"),
+        ("VID_20990707_131217_644.mp4", "Sin fecha/VID_20990707_131217_644.mp4"),
+        ("VID_90840331_131217_644.mp4", "Sin fecha/VID_90840331_131217_644.mp4"),
+    ];
+    for (src, dest) in undated {
+        let f = env.file(src, src.as_bytes());
+        let kind = if src.ends_with(".mp4") { MediaKind::Video } else { MediaKind::Image };
+        b.import(analyzed(&f, kind, None), dest, Category::Undated, None);
+    }
+    run(&env, &b, ImportMode::Copy, &StdFs);
+    let ids: Vec<i64> = undated.iter().map(|(_, d)| id_of(&env, d)).collect();
+    let before = snapshot(env.lib.root());
+
+    let p = preview(&env.lib, &ids, &DateAdjustment::FromName).unwrap();
+    assert_eq!(p.len(), 7);
+    assert_eq!(p[0].new_capture.as_deref(), Some("2020-11-20 00:00:00"));
+    assert_eq!(p[3].new_capture.as_deref(), Some("2019-03-12 18:42:07"));
+    for q in &p[4..] {
+        assert_eq!(q.new_capture, None, "{}", q.rel_path);
+        assert!(q.error.is_some(), "{}", q.rel_path);
+    }
+
+    let rep = adjust_dates(&env.lib, &ids, &DateAdjustment::FromName, &StdFs).unwrap();
+    assert_eq!(rep.renamed, 4, "{:?}", rep.problems);
+    let mut bad: Vec<&str> = rep.problems.iter().map(|p| p.path.as_str()).collect();
+    bad.sort();
+    assert_eq!(bad, ["Sin fecha/VID_20990707_131217_644.mp4", "Sin fecha/VID_90840331_131217_644.mp4", "Sin fecha/foto rara.jpg"]);
+
+    assert_eq!(rel_of(&env, ids[1]), "2020/11/2020-11-20 00.00.00.jpg");
+    assert_eq!(rel_of(&env, ids[0]), "2020/11/2020-11-20 00.00.00_2.jpg");
+    assert_eq!(std::fs::read(env.lib.abs(&rel_of(&env, ids[1]))).unwrap(), b"otro/IMG-20201120-WA0015.jpg");
+    assert_eq!(rel_of(&env, ids[2]), "2022/06/2022-06-07 00.00.00.mp4");
+    assert_eq!(rel_of(&env, ids[3]), "2019/03/2019-03-12 18.42.07.jpg");
+    for id in &ids[..3] {
+        assert_eq!(source_of(&env, *id).as_deref(), Some("file_name_date_only"));
+        assert_eq!(item_detail(&env.lib, *id).unwrap().category, Category::Dated);
+    }
+    assert_eq!(item_detail(&env.lib, ids[3]).unwrap().date_source, Some(DateSource::FileName));
+    assert_eq!(item_detail(&env.lib, ids[1]).unwrap().summary.capture.as_deref(), Some("2020-11-20 00:00:00"));
+    // Los que no traen fecha válida en el nombre no se tocan.
+    for k in 4..7 {
+        assert_eq!(rel_of(&env, ids[k]), undated[k].1);
+        assert_eq!(source_of(&env, ids[k]), None);
+        let d = item_detail(&env.lib, ids[k]).unwrap();
+        assert_eq!((d.category, d.summary.capture), (Category::Undated, None));
+    }
+
+    let undo = undo_batch(&env.lib, rep.batch_id, &StdFs, &no_progress).unwrap();
+    assert!(undo.problems.is_empty(), "{:?}", undo.problems);
+    for (k, id) in ids.iter().enumerate() {
+        assert_eq!(rel_of(&env, *id), undated[k].1);
+        assert_eq!(source_of(&env, *id), None);
+        let d = item_detail(&env.lib, *id).unwrap();
+        assert_eq!((d.category, d.summary.capture), (Category::Undated, None));
+    }
+    let after = snapshot(env.lib.root());
+    for (_, dest) in undated {
+        assert_eq!(after[dest], before[dest], "{dest}");
+    }
+}
+
+#[test]
+fn from_name_does_not_take_names_already_used_in_the_library() {
+    let env = Env::new();
+    let mut b = PlanBuilder::default();
+    let a = env.file("ya.jpg", b"ya");
+    let w = env.file("IMG-20201120-WA0015.jpg", b"wa");
+    b.import(analyzed(&a, MediaKind::Image, None), "2020/11/2020-11-20 00.00.00.jpg", Category::Dated, Some(dt(2020, 11, 20, 0, 0, 0)));
+    b.import(analyzed(&w, MediaKind::Image, None), "Sin fecha/IMG-20201120-WA0015.jpg", Category::Undated, None);
+    run(&env, &b, ImportMode::Copy, &StdFs);
+    let id = id_of(&env, "Sin fecha/IMG-20201120-WA0015.jpg");
+    let rep = adjust_dates(&env.lib, &[id], &DateAdjustment::FromName, &StdFs).unwrap();
+    assert_eq!(rep.renamed, 1, "{:?}", rep.problems);
+    assert_eq!(rel_of(&env, id), "2020/11/2020-11-20 00.00.00_2.jpg");
+    assert_eq!(std::fs::read(env.lib.abs("2020/11/2020-11-20 00.00.00.jpg")).unwrap(), b"ya", "el otro no se toca");
+}
+
+#[test]
+fn from_name_moves_a_family_with_the_master_date() {
+    let env = Env::new();
+    let mut b = PlanBuilder::default();
+    let raw = env.file("20201120_101010.ARW", b"raw");
+    let exp = env.file("export/editada final.jpg", b"export");
+    let r = b.import(analyzed(&raw, MediaKind::Raw, None), "Sin fecha/20201120_101010.arw", Category::Undated, None);
+    let e = b.import(analyzed(&exp, MediaKind::Image, None), "Sin fecha/20201120_101010 (export).jpg", Category::Undated, None);
+    b.family(r, 3, VersionKind::Raw, true);
+    b.family(e, 3, VersionKind::Export, false);
+    run(&env, &b, ImportMode::Copy, &StdFs);
+    let raw_id = id_of(&env, "Sin fecha/20201120_101010.arw");
+    let exp_id = id_of(&env, "Sin fecha/20201120_101010 (export).jpg");
+
+    // La exportación no trae fecha en su nombre: toma la del maestro, también en la vista previa.
+    let p = preview(&env.lib, &[exp_id], &DateAdjustment::FromName).unwrap();
+    assert_eq!(p[0].new_capture.as_deref(), Some("2020-11-20 10:10:10"));
+
+    let rep = adjust_dates(&env.lib, &[exp_id], &DateAdjustment::FromName, &StdFs).unwrap();
+    assert_eq!(rep.renamed, 2, "{:?}", rep.problems);
+    assert_eq!(rel_of(&env, raw_id), "2020/11/2020-11-20 10.10.10.arw");
+    assert_eq!(rel_of(&env, exp_id), "2020/11/2020-11-20 10.10.10 (export).jpg");
+    for id in [raw_id, exp_id] {
+        assert_eq!(source_of(&env, id).as_deref(), Some("file_name"));
+    }
+    undo_batch(&env.lib, rep.batch_id, &StdFs, &no_progress).unwrap();
+    assert_eq!(rel_of(&env, exp_id), "Sin fecha/20201120_101010 (export).jpg");
+}
+
+#[test]
+fn shift_and_set_still_record_manual() {
+    let env = Env::new();
+    let mut b = PlanBuilder::default();
+    let f = env.file("IMG-20201120-WA0015.jpg", b"wa");
+    b.import(analyzed(&f, MediaKind::Image, None), "Sin fecha/x.jpg", Category::Undated, None);
+    run(&env, &b, ImportMode::Copy, &StdFs);
+    let id = id_of(&env, "Sin fecha/x.jpg");
+    adjust_dates(&env.lib, &[id], &DateAdjustment::FromName, &StdFs).unwrap();
+    assert_eq!(source_of(&env, id).as_deref(), Some("file_name_date_only"));
+    adjust_dates(&env.lib, &[id], &DateAdjustment::Shift { seconds: 3600 }, &StdFs).unwrap();
+    assert_eq!(source_of(&env, id).as_deref(), Some("manual"));
+    assert_eq!(rel_of(&env, id), "2020/11/2020-11-20 01.00.00.jpg");
+}

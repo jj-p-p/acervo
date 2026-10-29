@@ -1,0 +1,797 @@
+//! Videos con Media Foundation (ADR-0021): sondeo de códecs y copia compatible para el
+//! visor (H.264 + AAC en MP4, hasta 1080p, derecha aunque el original traiga rotación).
+//!
+//! Todo lo que habla con Media Foundation corre en un hilo propio con límite de tiempo: un
+//! archivo dañado puede dejar `ReadSample` bloqueado, y la app nunca debe colgarse por eso.
+//! Si el hilo se pasa del plazo se abandona (termina solo cuando Media Foundation devuelva).
+
+use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use acervo_core::video::{normalize_rotation, proxy_bitrate, proxy_size, rotated_size, AudioCodec, VideoCodec, VideoProbe};
+use windows::core::{GUID, HSTRING};
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+
+use crate::util::{ensure_com, to_io};
+
+/// Plazo para abrir y sondear un video.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Si la conversión no avanza en este tiempo, se da por colgada.
+pub const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Media Foundation iniciado en este hilo; se apaga al salir del alcance. Debe declararse
+/// antes que cualquier objeto de Media Foundation para soltarse después de ellos.
+struct MfSession;
+
+impl MfSession {
+    fn start() -> io::Result<Self> {
+        ensure_com();
+        unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }.map_err(to_io)?;
+        Ok(MfSession)
+    }
+}
+
+impl Drop for MfSession {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = MFShutdown();
+        }
+    }
+}
+
+/// Corre `f` en un hilo propio y espera como mucho `timeout`. Un pánico dentro se convierte
+/// en error.
+fn with_timeout<T: Send + 'static>(
+    timeout: Duration,
+    what: &'static str,
+    f: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new().name(format!("acervo-{what}")).spawn(move || {
+        let r = catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(io::Error::other("fallo interno de Media Foundation")));
+        let _ = tx.send(r);
+    })?;
+    match rx.recv_timeout(timeout) {
+        Ok(r) => r,
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("Windows tardó más de {} s en leer el video", timeout.as_secs()),
+        )),
+    }
+}
+
+/// Código de cuatro letras de un GUID de formato de Media Foundation (los que derivan de un
+/// FourCC o de una etiqueta WAVE: `XXXXXXXX-0000-0010-8000-00AA00389B71`).
+fn fourcc_of(g: &GUID) -> Option<u32> {
+    (g.data2 == 0 && g.data3 == 0x0010 && g.data4 == [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]).then_some(g.data1)
+}
+
+fn guid_label(g: &GUID) -> String {
+    match fourcc_of(g) {
+        Some(cc) if cc > 0xFFFF => {
+            let b = cc.to_le_bytes();
+            if b.iter().all(|c| c.is_ascii_graphic() || *c == b' ') {
+                String::from_utf8_lossy(&b).trim().to_string()
+            } else {
+                format!("0x{cc:08X}")
+            }
+        }
+        Some(tag) => format!("formato 0x{tag:04X}"),
+        None => format!("{g:?}"),
+    }
+}
+
+/// Códec de video a partir del subtipo de Media Foundation.
+pub fn video_codec(subtype: &GUID) -> VideoCodec {
+    let s = *subtype;
+    if s == MFVideoFormat_H264 || s == MFVideoFormat_H264_ES {
+        return VideoCodec::H264;
+    }
+    if s == MFVideoFormat_HEVC || s == MFVideoFormat_H265 || s == MFVideoFormat_HEVC_ES {
+        return VideoCodec::Hevc;
+    }
+    if s == MFVideoFormat_MPEG2 {
+        return VideoCodec::Mpeg2;
+    }
+    if s == MFVideoFormat_MPG1 {
+        return VideoCodec::Mpeg1;
+    }
+    if s == MFVideoFormat_MJPG {
+        return VideoCodec::Mjpeg;
+    }
+    if s == MFVideoFormat_H263 {
+        return VideoCodec::H263;
+    }
+    if [MFVideoFormat_WMV1, MFVideoFormat_WMV2, MFVideoFormat_WMV3, MFVideoFormat_WVC1].contains(&s) {
+        return VideoCodec::Wmv;
+    }
+    if s == MFVideoFormat_VP80 {
+        return VideoCodec::Vp8;
+    }
+    if s == MFVideoFormat_VP90 {
+        return VideoCodec::Vp9;
+    }
+    if s == MFVideoFormat_AV1 {
+        return VideoCodec::Av1;
+    }
+    if [MFVideoFormat_DVSD, MFVideoFormat_DV25, MFVideoFormat_DV50, MFVideoFormat_DVH1, MFVideoFormat_DVHD, MFVideoFormat_DVSL]
+        .contains(&s)
+    {
+        return VideoCodec::Dv;
+    }
+    if [MFVideoFormat_MP4V, MFVideoFormat_M4S2, MFVideoFormat_MP4S, MFVideoFormat_MP43].contains(&s) {
+        return VideoCodec::Mpeg4Part2;
+    }
+    // DivX y Xvid llegan con su propio FourCC.
+    if let Some(cc) = fourcc_of(&s) {
+        let up = cc.to_le_bytes().map(|c| c.to_ascii_uppercase());
+        if [b"XVID", b"DIVX", b"DX50", b"FMP4"].iter().any(|k| up == **k) {
+            return VideoCodec::Mpeg4Part2;
+        }
+        if [b"AVC1", b"X264"].iter().any(|k| up == **k) {
+            return VideoCodec::H264;
+        }
+        if [b"HVC1", b"HEV1"].iter().any(|k| up == **k) {
+            return VideoCodec::Hevc;
+        }
+    }
+    VideoCodec::Other(guid_label(&s))
+}
+
+/// Códec de audio a partir del subtipo de Media Foundation.
+pub fn audio_codec(subtype: &GUID) -> AudioCodec {
+    let s = *subtype;
+    if s == MFAudioFormat_AAC || s == MFAudioFormat_ADTS {
+        AudioCodec::Aac
+    } else if s == MFAudioFormat_MP3 {
+        AudioCodec::Mp3
+    } else if s == MFAudioFormat_MPEG {
+        AudioCodec::Mpeg
+    } else if s == MFAudioFormat_PCM || s == MFAudioFormat_Float || s == MFAudioFormat_LPCM {
+        AudioCodec::Pcm
+    } else if s == MFAudioFormat_Dolby_AC3 || s == MFAudioFormat_Dolby_AC3_SPDIF {
+        AudioCodec::Ac3
+    } else if s == MFAudioFormat_Dolby_DDPlus {
+        AudioCodec::Eac3
+    } else if s == MFAudioFormat_AMR_NB || s == MFAudioFormat_AMR_WB || s == MFAudioFormat_AMR_WP {
+        AudioCodec::Amr
+    } else if s == MFAudioFormat_WMAudioV8 || s == MFAudioFormat_WMAudioV9 || s == MFAudioFormat_WMAudio_Lossless {
+        AudioCodec::Wma
+    } else if s == MFAudioFormat_Opus {
+        AudioCodec::Opus
+    } else if s == MFAudioFormat_Vorbis {
+        AudioCodec::Vorbis
+    } else if s == MFAudioFormat_FLAC {
+        AudioCodec::Flac
+    } else if s == MFAudioFormat_ALAC {
+        AudioCodec::Alac
+    } else {
+        AudioCodec::Other(guid_label(&s))
+    }
+}
+
+fn hi_lo(v: u64) -> (u32, u32) {
+    ((v >> 32) as u32, v as u32)
+}
+
+fn pack(hi: u32, lo: u32) -> u64 {
+    ((hi as u64) << 32) | lo as u64
+}
+
+fn open_reader(path: &Path, attrs: Option<&IMFAttributes>) -> io::Result<IMFSourceReader> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "no es un archivo"));
+    }
+    if meta.len() == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "el archivo está vacío"));
+    }
+    let abs = std::path::absolute(path)?;
+    let url = HSTRING::from(abs.as_os_str());
+    unsafe { MFCreateSourceReaderFromURL(&url, attrs) }.map_err(|e| {
+        if e.code() == MF_E_UNSUPPORTED_BYTESTREAM_TYPE {
+            io::Error::new(io::ErrorKind::InvalidData, "Windows no reconoce el formato del archivo")
+        } else {
+            io::Error::new(io::ErrorKind::InvalidData, format!("Windows no pudo abrir el video: {}", to_io(e)))
+        }
+    })
+}
+
+/// Índices de la primera pista de video y de audio.
+fn find_streams(reader: &IMFSourceReader) -> (Option<u32>, Option<u32>) {
+    let (mut video, mut audio) = (None, None);
+    for i in 0..64u32 {
+        let Ok(t) = (unsafe { reader.GetNativeMediaType(i, 0) }) else { break };
+        let Ok(major) = (unsafe { t.GetGUID(&MF_MT_MAJOR_TYPE) }) else { continue };
+        if major == MFMediaType_Video && video.is_none() {
+            video = Some(i);
+        } else if major == MFMediaType_Audio && audio.is_none() {
+            audio = Some(i);
+        }
+    }
+    (video, audio)
+}
+
+fn duration_of(reader: &IMFSourceReader) -> u64 {
+    unsafe {
+        let Ok(mut pv) = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) else {
+            return 0;
+        };
+        let d = pv.Anonymous.Anonymous.Anonymous.uhVal;
+        let _ = PropVariantClear(&mut pv);
+        d
+    }
+}
+
+/// Rotación para mostrar derecho, en grados horarios. Media Foundation la expone como
+/// `MF_MT_VIDEO_ROTATION` a partir de la matriz `tkhd` del MP4/MOV; la documentación la
+/// describe como la rotación antihoraria que tiene el contenido, que es el giro horario que
+/// hay que aplicarle para verlo derecho (un teléfono en vertical da 90). La prueba
+/// `rotated_phone_video_comes_out_upright` fija este sentido con un archivo real.
+fn rotation_of(t: &IMFMediaType) -> u32 {
+    normalize_rotation(unsafe { t.GetUINT32(&MF_MT_VIDEO_ROTATION) }.unwrap_or(0) as i64)
+}
+
+fn probe_now(path: &Path) -> io::Result<VideoProbe> {
+    let _mf = MfSession::start()?;
+    let reader = open_reader(path, None)?;
+    let (v, a) = find_streams(&reader);
+    let mut out = VideoProbe { duration_100ns: duration_of(&reader), ..Default::default() };
+    if let Some(i) = v {
+        let t = unsafe { reader.GetNativeMediaType(i, 0) }.map_err(to_io)?;
+        let sub = unsafe { t.GetGUID(&MF_MT_SUBTYPE) }.map_err(to_io)?;
+        out.video = Some(video_codec(&sub));
+        let (w, h) = hi_lo(unsafe { t.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0));
+        out.width = w;
+        out.height = h;
+        out.rotation = rotation_of(&t);
+    }
+    if let Some(i) = a {
+        let t = unsafe { reader.GetNativeMediaType(i, 0) }.map_err(to_io)?;
+        let sub = unsafe { t.GetGUID(&MF_MT_SUBTYPE) }.map_err(to_io)?;
+        out.audio = Some(audio_codec(&sub));
+    }
+    Ok(out)
+}
+
+/// Abre el video con Media Foundation y dice qué códecs, tamaño, rotación y duración tiene.
+/// Nunca tarda más de `timeout`.
+pub fn probe(path: &Path, timeout: Duration) -> io::Result<VideoProbe> {
+    let p = path.to_path_buf();
+    with_timeout(timeout, "sondeo-video", move || probe_now(&p))
+}
+
+/// Copia compacta (paso = ancho) de un cuadro NV12 de `w`x`h` con paso `stride` y el plano
+/// UV en `uv`.
+pub fn compact_nv12(data: &[u8], w: usize, h: usize, stride: usize, uv: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(w * h * 3 / 2);
+    for y in 0..h {
+        out.extend_from_slice(&data[y * stride..y * stride + w]);
+    }
+    for y in 0..h / 2 {
+        out.extend_from_slice(&data[uv + y * stride..uv + y * stride + w]);
+    }
+    out
+}
+
+/// Ubica los planos de un cuadro NV12 de `w`x`h` en un búfer de `len` bytes. Devuelve
+/// `(paso, desplazamiento del plano UV)`. El búfer puede traer filas con relleno (paso
+/// mayor que el ancho) o filas extra de alineación al final del plano Y.
+pub fn nv12_layout(len: usize, w: usize, h: usize, stride_hint: usize) -> Option<(usize, usize)> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let stride = if len == w * h * 3 / 2 { w } else { stride_hint.max(w) };
+    // Alto real del plano Y (con filas de alineación): len = stride * alto * 3 / 2.
+    let rows = len * 2 / (3 * stride);
+    if rows < h || stride * rows + stride * (h / 2) > len {
+        return None;
+    }
+    Some((stride, stride * rows))
+}
+
+/// Opciones de la copia compatible.
+#[derive(Clone, Copy, Debug)]
+pub struct TranscodeOptions {
+    /// Pedir codificadores por hardware (si fallan, se reintenta por software).
+    pub hardware: bool,
+    /// Sin avance durante este tiempo, se da por colgada.
+    pub stall_timeout: Duration,
+    /// Correr con prioridad de segundo plano (CPU y disco), para no competir con el resto.
+    pub low_priority: bool,
+}
+
+impl Default for TranscodeOptions {
+    fn default() -> Self {
+        Self { hardware: true, stall_timeout: STALL_TIMEOUT, low_priority: false }
+    }
+}
+
+/// Resultado de la conversión.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscodeReport {
+    /// Tamaño de la copia (ya rotada).
+    pub width: u32,
+    pub height: u32,
+    pub rotation: u32,
+    pub duration_100ns: u64,
+    pub has_audio: bool,
+    pub hardware: bool,
+}
+
+/// Error con la etapa en que ocurrió: solo los de preparación se reintentan con otra
+/// configuración (reintentar a mitad de un video largo duplicaría el tiempo).
+struct Failure {
+    setup: bool,
+    error: io::Error,
+}
+
+fn setup<T>(r: windows::core::Result<T>, what: &str) -> Result<T, Failure> {
+    r.map_err(|e| Failure { setup: true, error: io::Error::other(format!("{what}: {}", to_io(e))) })
+}
+
+fn streaming<T>(r: windows::core::Result<T>, what: &str) -> Result<T, Failure> {
+    r.map_err(|e| Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, format!("{what}: {}", to_io(e))) })
+}
+
+struct Plan {
+    reader: IMFSourceReader,
+    v_index: u32,
+    a_index: Option<u32>,
+    /// Tamaño decodificado (antes de rotar) y paso sugerido.
+    dw: u32,
+    dh: u32,
+    stride: u32,
+    rotation: u32,
+    fps: (u32, u32),
+    duration: u64,
+    audio_in: Option<IMFMediaType>,
+}
+
+fn attributes(n: u32) -> windows::core::Result<IMFAttributes> {
+    let mut a = None;
+    unsafe { MFCreateAttributes(&mut a, n)? };
+    a.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER))
+}
+
+fn pcm_type(rate: u32, channels: u32) -> windows::core::Result<IMFMediaType> {
+    unsafe {
+        let t = MFCreateMediaType()?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+        t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
+        t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
+        t.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2)?;
+        t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * channels * 2)?;
+        Ok(t)
+    }
+}
+
+/// Configura el lector: video NV12 al tamaño de la copia (el procesador de video de Media
+/// Foundation escala, desentrelaza y corrige la relación de aspecto) y audio PCM de 16 bits
+/// que acepte el codificador AAC (44,1 o 48 kHz, mono o estéreo). Si el audio no se puede
+/// convertir, la copia queda sin audio.
+fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
+    let attrs = setup(attributes(2), "atributos del lector")?;
+    setup(unsafe { attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1) }, "procesador de video")?;
+    let reader = open_reader(src, Some(&attrs)).map_err(|error| Failure { setup: false, error })?;
+    let (v, a) = find_streams(&reader);
+    let Some(v_index) = v else {
+        return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "el archivo no tiene pista de video") });
+    };
+    unsafe {
+        let _ = reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
+        setup(reader.SetStreamSelection(v_index, true), "pista de video")?;
+    }
+    let native = setup(unsafe { reader.GetNativeMediaType(v_index, 0) }, "tipo de video")?;
+    let (w, h) = hi_lo(unsafe { native.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0));
+    if w == 0 || h == 0 || w > 16384 || h > 16384 {
+        return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "el video no declara un tamaño válido") });
+    }
+    let (pn, pd) = hi_lo(unsafe { native.GetUINT64(&MF_MT_PIXEL_ASPECT_RATIO) }.unwrap_or(pack(1, 1)));
+    let fps = match hi_lo(unsafe { native.GetUINT64(&MF_MT_FRAME_RATE) }.unwrap_or(0)) {
+        (n, d) if n > 0 && d > 0 && (n as f64 / d as f64) <= 240.0 => (n, d),
+        _ => (30, 1),
+    };
+    let rotation = rotation_of(&native);
+    let (tw, th) = proxy_size(w, h, pn, pd);
+    let (tw, th) = rotated_size(tw, th, rotation);
+    let out = unsafe {
+        setup(
+            (|| -> windows::core::Result<IMFMediaType> {
+                let t = MFCreateMediaType()?;
+                t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+                t.SetUINT64(&MF_MT_FRAME_SIZE, pack(tw, th))?;
+                t.SetUINT64(&MF_MT_FRAME_RATE, pack(fps.0, fps.1))?;
+                t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+                t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+                // El procesador de video del lector gira el cuadro según la rotación de la
+                // entrada: se le pide el tamaño ya rotado y sin rotación pendiente. (Probado:
+                // aunque la salida declare la misma rotación que la entrada, gira igual.)
+                t.SetUINT32(&MF_MT_VIDEO_ROTATION, 0)?;
+                Ok(t)
+            })(),
+            "tipo de salida de video",
+        )?
+    };
+    unsafe { reader.SetCurrentMediaType(v_index, None, &out) }.map_err(|e| Failure {
+        setup: false,
+        error: io::Error::new(io::ErrorKind::Unsupported, format!("Windows no tiene un decodificador para este video: {}", to_io(e))),
+    })?;
+    let cur = setup(unsafe { reader.GetCurrentMediaType(v_index) }, "tipo de video actual")?;
+    let (dw, dh) = hi_lo(unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(pack(tw, th)));
+    let stride = (unsafe { cur.GetUINT32(&MF_MT_DEFAULT_STRIDE) }.unwrap_or(dw) as i32).unsigned_abs();
+
+    let mut a_index = None;
+    let mut audio_in = None;
+    if let (Some(ai), true) = (a, want_audio) {
+        let native = unsafe { reader.GetNativeMediaType(ai, 0) }.ok();
+        let rate = native.as_ref().and_then(|t| unsafe { t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.ok()).unwrap_or(48_000);
+        let ch = native.as_ref().and_then(|t| unsafe { t.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.ok()).unwrap_or(2);
+        let rate = if rate == 44_100 || rate == 48_000 { rate } else { 48_000 };
+        let ch = if ch == 1 { 1 } else { 2 };
+        unsafe {
+            let _ = reader.SetStreamSelection(ai, true);
+        }
+        for (r, c) in [(rate, ch), (48_000, 2), (44_100, 2)] {
+            let ok = pcm_type(r, c).and_then(|t| unsafe { reader.SetCurrentMediaType(ai, None, &t) });
+            if ok.is_ok() {
+                if let Ok(t) = unsafe { reader.GetCurrentMediaType(ai) } {
+                    a_index = Some(ai);
+                    audio_in = Some(t);
+                    break;
+                }
+            }
+        }
+        if a_index.is_none() {
+            unsafe {
+                let _ = reader.SetStreamSelection(ai, false);
+            }
+        }
+    }
+    Ok(Plan { duration: duration_of(&reader), reader, v_index, a_index, dw, dh, stride, rotation, fps, audio_in })
+}
+
+fn video_type(subtype: &GUID, w: u32, h: u32, fps: (u32, u32)) -> windows::core::Result<IMFMediaType> {
+    unsafe {
+        let t = MFCreateMediaType()?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+        t.SetUINT64(&MF_MT_FRAME_SIZE, pack(w, h))?;
+        t.SetUINT64(&MF_MT_FRAME_RATE, pack(fps.0, fps.1))?;
+        t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+        t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        Ok(t)
+    }
+}
+
+struct Writer {
+    writer: IMFSinkWriter,
+    /// Archivo de salida: se cierra explícitamente para soltarlo antes de renombrarlo.
+    file: IMFByteStream,
+    video: u32,
+    audio: Option<u32>,
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.file.Close();
+        }
+    }
+}
+
+fn make_writer(dst: &Path, p: &Plan, hardware: bool) -> Result<Writer, Failure> {
+    let (ow, oh) = (p.dw, p.dh);
+    let attrs = setup(attributes(3), "atributos del escritor")?;
+    unsafe {
+        setup(attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4), "contenedor MP4")?;
+        setup(attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware as u32), "hardware")?;
+    }
+    // El archivo se abre aparte para poder cerrarlo antes de renombrarlo. (No se usa
+    // MF_MPEG4SINK_MOOV_BEFORE_MDAT: en las pruebas dejó copias sin cuadros legibles.)
+    let url = HSTRING::from(dst.as_os_str());
+    let file = setup(
+        unsafe { MFCreateFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, &url) },
+        "no se pudo crear la copia",
+    )?;
+    let writer = setup(unsafe { MFCreateSinkWriterFromURL(None, &file, &attrs) }, "no se pudo crear la copia")?;
+    let fps = p.fps.0 as f64 / p.fps.1.max(1) as f64;
+    let out = setup(video_type(&MFVideoFormat_H264, ow, oh, p.fps), "tipo H.264")?;
+    setup(unsafe { out.SetUINT32(&MF_MT_AVG_BITRATE, proxy_bitrate(ow, oh, fps)) }, "tasa de bits")?;
+    let video = setup(unsafe { writer.AddStream(&out) }, "pista H.264")?;
+    let input = setup(video_type(&MFVideoFormat_NV12, ow, oh, p.fps), "tipo NV12")?;
+    setup(unsafe { input.SetUINT32(&MF_MT_DEFAULT_STRIDE, ow) }, "paso")?;
+    setup(unsafe { writer.SetInputMediaType(video, &input, None) }, "codificador H.264")?;
+    let mut audio = None;
+    if let Some(ain) = &p.audio_in {
+        let rate = unsafe { ain.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.unwrap_or(48_000);
+        let ch = unsafe { ain.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.unwrap_or(2);
+        let aac = unsafe {
+            setup(
+                (|| -> windows::core::Result<IMFMediaType> {
+                    let t = MFCreateMediaType()?;
+                    t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                    t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
+                    t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+                    t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
+                    t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, ch)?;
+                    // 128 kb/s en estéreo, 96 kb/s en mono (valores que acepta el codificador).
+                    t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, if ch == 1 { 12_000 } else { 16_000 })?;
+                    t.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+                    Ok(t)
+                })(),
+                "tipo AAC",
+            )?
+        };
+        let a = setup(unsafe { writer.AddStream(&aac) }, "pista AAC")?;
+        setup(unsafe { writer.SetInputMediaType(a, ain, None) }, "codificador AAC")?;
+        audio = Some(a);
+    }
+    setup(unsafe { writer.BeginWriting() }, "inicio de la escritura")?;
+    Ok(Writer { writer, file, video, audio })
+}
+
+/// Copia NV12 compacta del cuadro.
+fn frame_bytes(sample: &IMFSample, p: &Plan) -> Result<Vec<u8>, Failure> {
+    let buf = streaming(unsafe { sample.ConvertToContiguousBuffer() }, "cuadro")?;
+    let (w, h) = (p.dw as usize, p.dh as usize);
+    unsafe {
+        let mut ptr = std::ptr::null_mut();
+        let mut len = 0u32;
+        streaming(buf.Lock(&mut ptr, None, Some(&mut len)), "cuadro")?;
+        let data = std::slice::from_raw_parts(ptr, len as usize);
+        let out = nv12_layout(data.len(), w, h, p.stride as usize).map(|(stride, uv)| compact_nv12(data, w, h, stride, uv));
+        let _ = buf.Unlock();
+        out.ok_or_else(|| Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "cuadro de tamaño inesperado") })
+    }
+}
+
+fn nv12_sample(bytes: &[u8], time: i64, duration: i64) -> windows::core::Result<IMFSample> {
+    unsafe {
+        let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
+        let mut ptr = std::ptr::null_mut();
+        buffer.Lock(&mut ptr, None, None)?;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        buffer.Unlock()?;
+        buffer.SetCurrentLength(bytes.len() as u32)?;
+        let sample = MFCreateSample()?;
+        sample.AddBuffer(&buffer)?;
+        sample.SetSampleTime(time)?;
+        sample.SetSampleDuration(duration)?;
+        Ok(sample)
+    }
+}
+
+fn interrupted() -> Failure {
+    Failure { setup: false, error: io::Error::new(io::ErrorKind::Interrupted, "conversión cancelada") }
+}
+
+fn run(
+    src: &Path,
+    dst: &Path,
+    hardware: bool,
+    want_audio: bool,
+    cancel: &AtomicBool,
+    tick: &dyn Fn(f64),
+) -> Result<TranscodeReport, Failure> {
+    let p = plan(src, want_audio)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(interrupted());
+    }
+    let w = make_writer(dst, &p, hardware)?;
+    let frame_100ns = (10_000_000u64 * p.fps.1 as u64 / p.fps.0.max(1) as u64) as i64;
+    let mut base: Option<i64> = None;
+    let mut video_done = false;
+    let mut audio_done = w.audio.is_none();
+    let mut frames = 0u64;
+    let mut last_pct = -1i64;
+    while !(video_done && audio_done) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(interrupted());
+        }
+        let (mut index, mut flags, mut ts) = (0u32, 0u32, 0i64);
+        let mut sample: Option<IMFSample> = None;
+        streaming(
+            unsafe {
+                p.reader.ReadSample(MF_SOURCE_READER_ANY_STREAM.0 as u32, 0, Some(&mut index), Some(&mut flags), Some(&mut ts), Some(&mut sample))
+            },
+            "lectura del video",
+        )?;
+        if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+            return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "el video está dañado") });
+        }
+        let is_video = index == p.v_index;
+        let out_stream = if is_video { Some(w.video) } else if Some(index) == p.a_index { w.audio } else { None };
+        if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 && is_video {
+            let cur = streaming(unsafe { p.reader.GetCurrentMediaType(index) }, "tipo de video")?;
+            if hi_lo(unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0)) != (p.dw, p.dh) {
+                return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::Unsupported, "el video cambia de tamaño a mitad") });
+            }
+        }
+        if let (Some(s), Some(out)) = (sample, out_stream) {
+            let t = unsafe { s.GetSampleTime() }.unwrap_or(ts);
+            let b = *base.get_or_insert(t);
+            let rel = (t - b).max(0);
+            if is_video {
+                let d = unsafe { s.GetSampleDuration() }.ok().filter(|d| *d > 0).unwrap_or(frame_100ns);
+                let bytes = frame_bytes(&s, &p)?;
+                let ns = streaming(nv12_sample(&bytes, rel, d), "cuadro")?;
+                // Un codificador (por hardware) que falla con el primer cuadro cuenta como
+                // error de preparación: se reintenta por software.
+                unsafe { w.writer.WriteSample(out, &ns) }.map_err(|e| Failure {
+                    setup: frames == 0,
+                    error: io::Error::new(io::ErrorKind::InvalidData, format!("codificación H.264: {}", to_io(e))),
+                })?;
+                frames += 1;
+            } else {
+                streaming(unsafe { s.SetSampleTime(rel) }, "audio")?;
+                streaming(unsafe { w.writer.WriteSample(out, &s) }, "codificación AAC")?;
+            }
+            if p.duration > 0 {
+                let pct = ((rel as f64 / p.duration as f64) * 100.0).clamp(0.0, 99.0) as i64;
+                if pct != last_pct {
+                    last_pct = pct;
+                    tick(pct as f64 / 100.0);
+                }
+            } else {
+                tick(-1.0);
+            }
+        } else if flags & MF_SOURCE_READERF_STREAMTICK.0 as u32 != 0 {
+            if let (Some(out), Some(b)) = (out_stream, base) {
+                let _ = unsafe { w.writer.SendStreamTick(out, (ts - b).max(0)) };
+            }
+        }
+        if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+            if is_video {
+                video_done = true;
+            } else if Some(index) == p.a_index {
+                audio_done = true;
+            }
+        }
+    }
+    if frames == 0 {
+        return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "el video no tiene cuadros legibles") });
+    }
+    streaming(unsafe { w.writer.Finalize() }, "cierre de la copia")?;
+    let has_audio = w.audio.is_some();
+    drop(w);
+    Ok(TranscodeReport { width: p.dw, height: p.dh, rotation: p.rotation, duration_100ns: p.duration, has_audio, hardware })
+}
+
+fn transcode_now(src: &Path, dst: &Path, opts: TranscodeOptions, cancel: &AtomicBool, tick: &dyn Fn(f64)) -> io::Result<TranscodeReport> {
+    let _mf = MfSession::start()?;
+    let attempts: &[(bool, bool)] = if opts.hardware { &[(true, true), (false, true), (false, false)] } else { &[(false, true), (false, false)] };
+    let mut last = io::Error::other("sin intentos");
+    for &(hw, audio) in attempts {
+        let _ = std::fs::remove_file(dst);
+        match run(src, dst, hw, audio, cancel, tick) {
+            Ok(r) => return Ok(r),
+            Err(f) => {
+                let _ = std::fs::remove_file(dst);
+                if !f.setup {
+                    return Err(f.error);
+                }
+                last = f.error;
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Convierte `src` en una copia H.264 + AAC en MP4 escrita en `dst` (que se sobrescribe; el
+/// llamador la escribe en un temporal y la renombra). `progress` recibe la fracción hecha
+/// (0..1, o negativo si no se conoce la duración). Se detiene con `cancel` y falla si pasa
+/// `opts.stall_timeout` sin avanzar. Nunca modifica `src`.
+pub fn transcode(
+    src: &Path,
+    dst: &Path,
+    opts: TranscodeOptions,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<dyn Fn(f64) + Send + Sync>,
+) -> io::Result<TranscodeReport> {
+    let start = Instant::now();
+    let beat = Arc::new(AtomicU64::new(0));
+    let (tx, rx) = mpsc::channel();
+    {
+        let (src, dst, cancel, beat) = (src.to_path_buf(), dst.to_path_buf(), cancel.clone(), beat.clone());
+        std::thread::Builder::new().name("acervo-conversion-video".into()).spawn(move || {
+            if opts.low_priority {
+                background_priority();
+            }
+            let tick = |f: f64| {
+                beat.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+                progress(f);
+            };
+            let r = catch_unwind(AssertUnwindSafe(|| transcode_now(&src, &dst, opts, &cancel, &tick)))
+                .unwrap_or_else(|_| Err(io::Error::other("fallo interno de Media Foundation")));
+            let _ = tx.send(r);
+        })?;
+    }
+    loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(r) => return r,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("la conversión terminó de forma inesperada")),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let idle = start.elapsed().saturating_sub(Duration::from_millis(beat.load(Ordering::Relaxed)));
+                if idle > opts.stall_timeout {
+                    cancel.store(true, Ordering::Relaxed);
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("la conversión no avanzó en {} s; el archivo puede estar dañado", opts.stall_timeout.as_secs()),
+                    ));
+                }
+                if cancel.load(Ordering::Relaxed) && idle > Duration::from_secs(5) {
+                    // Cancelada y Media Foundation no devuelve: no se espera más.
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "conversión cancelada"));
+                }
+            }
+        }
+    }
+}
+
+/// Baja la prioridad de E/S y de CPU del hilo actual (modo de segundo plano de Windows) para
+/// que una conversión en segundo plano no compita con la importación ni con la interfaz.
+pub fn background_priority() {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codecs_from_media_foundation_subtypes() {
+        assert_eq!(video_codec(&MFVideoFormat_H264), VideoCodec::H264);
+        assert_eq!(video_codec(&MFVideoFormat_HEVC), VideoCodec::Hevc);
+        assert_eq!(video_codec(&MFVideoFormat_MPEG2), VideoCodec::Mpeg2);
+        assert_eq!(video_codec(&MFVideoFormat_MJPG), VideoCodec::Mjpeg);
+        assert_eq!(video_codec(&MFVideoFormat_WVC1), VideoCodec::Wmv);
+        assert_eq!(video_codec(&MFVideoFormat_MP4V), VideoCodec::Mpeg4Part2);
+        assert_eq!(video_codec(&MFVideoFormat_DVSD), VideoCodec::Dv);
+        // Xvid por FourCC, sin constante propia.
+        let xvid = GUID::from_u128(0x44495658_0000_0010_8000_00aa00389b71);
+        assert_eq!(video_codec(&xvid), VideoCodec::Mpeg4Part2);
+        let raro = GUID::from_u128(0x5a595858_0000_0010_8000_00aa00389b71);
+        assert_eq!(video_codec(&raro), VideoCodec::Other("XXYZ".into()));
+        assert_eq!(audio_codec(&MFAudioFormat_AAC), AudioCodec::Aac);
+        assert_eq!(audio_codec(&MFAudioFormat_Dolby_AC3), AudioCodec::Ac3);
+        assert_eq!(audio_codec(&MFAudioFormat_LPCM), AudioCodec::Pcm);
+        assert_eq!(audio_codec(&MFAudioFormat_AMR_NB), AudioCodec::Amr);
+        assert_eq!(audio_codec(&MFAudioFormat_MPEG), AudioCodec::Mpeg);
+        assert_eq!(audio_codec(&GUID::from_u128(0x00001234_0000_0010_8000_00aa00389b71)), AudioCodec::Other("formato 0x1234".into()));
+    }
+
+    #[test]
+    fn nv12_frames_are_compacted() {
+        // 4x2 con paso 6: Y en dos filas y UV en una, con dos bytes de relleno por fila.
+        let data = b"abcd__efgh__UVuv__";
+        assert_eq!(compact_nv12(data, 4, 2, 6, 12), b"abcdefghUVuv");
+        // Con filas de alineación entre los planos.
+        let data = b"abcdefgh????UVuv";
+        assert_eq!(compact_nv12(data, 4, 2, 4, 12), b"abcdefghUVuv");
+    }
+
+    #[test]
+    fn nv12_layout_handles_padding() {
+        // Compacto.
+        assert_eq!(nv12_layout(4 * 2 * 3 / 2, 4, 2, 4), Some((4, 8)));
+        // Paso con relleno.
+        assert_eq!(nv12_layout(8 * 2 * 3 / 2, 4, 2, 8), Some((8, 16)));
+        // Filas de alineación: 1088 en vez de 1080.
+        assert_eq!(nv12_layout(1920 * 1088 * 3 / 2, 1920, 1080, 1920), Some((1920, 1920 * 1088)));
+        // Corto.
+        assert_eq!(nv12_layout(10, 4, 4, 4), None);
+        assert_eq!(nv12_layout(10, 0, 4, 4), None);
+    }
+}

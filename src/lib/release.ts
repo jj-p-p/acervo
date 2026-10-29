@@ -2,7 +2,7 @@
 // exigen revisión lado a lado antes de preparar, cuánto se libera por disco y cuándo se
 // habilita la eliminación definitiva.
 
-import type { ImportMode, ReleaseCandidate, ReleaseClass, ReleaseOverview } from "../api/types.ts";
+import type { ImportMode, ReleaseCandidate, ReleaseClass, ReleaseGroup, ReleaseOverview } from "../api/types.ts";
 
 /**
  * Clases que exigen revisión lado a lado antes de poder prepararse (ADR-0015). Todo lo que no
@@ -162,4 +162,25 @@ export function parseConfirmCount(text: string): number | null {
 export function deleteEnabled(text: string, staged: number): boolean {
   if (!Number.isSafeInteger(staged) || staged <= 0) return false;
   return parseConfirmCount(text) === staged;
+}
+
+/**
+ * Agrupa candidatos por el maestro que se conserva, como `group_by_keeper` del núcleo: grupos
+ * en el orden de la biblioteca (por ruta) y clones de cada grupo por ruta. `keeperRel` da la
+ * ruta en la biblioteca de cada maestro.
+ */
+export function groupByKeeper(candidates: ReleaseCandidate[], keeperRel: (itemId: number) => string): ReleaseGroup[] {
+  const m = new Map<number, ReleaseGroup>();
+  for (const c of candidates) {
+    let g = m.get(c.keeperItemId);
+    if (!g) {
+      g = { keeperItemId: c.keeperItemId, keeperHash: c.keeperHash, keeperRel: keeperRel(c.keeperItemId), clones: [] };
+      m.set(c.keeperItemId, g);
+    }
+    g.clones.push(c);
+  }
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const groups = [...m.values()];
+  for (const g of groups) g.clones.sort((a, b) => cmp(a.original, b.original));
+  return groups.sort((a, b) => cmp(a.keeperRel, b.keeperRel) || a.keeperItemId - b.keeperItemId);
 }

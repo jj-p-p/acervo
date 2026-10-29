@@ -473,6 +473,15 @@ export interface ReleaseCandidate {
   keeperHash: string;
 }
 
+/** Clones de un mismo maestro, para revisarlos juntos. */
+export interface ReleaseGroup {
+  keeperItemId: number;
+  keeperHash: string;
+  /** Ruta del maestro en la biblioteca (relativa, con `/`). */
+  keeperRel: string;
+  clones: ReleaseCandidate[];
+}
+
 export interface ReleaseReport {
   /** Lote de liberación (para deshacer la preparación o eliminar). */
   releaseBatchId: number;

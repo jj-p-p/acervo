@@ -37,6 +37,7 @@ import type {
 } from "./types.ts";
 import { formatCivil, fromSeconds, parseCivil, shiftText, toSeconds } from "../lib/datetime.ts";
 import { fold } from "../lib/view.ts";
+import { groupByKeeper } from "../lib/release.ts";
 import { DEFAULT_POLICY, evaluate, isValidPolicy, type VersionCandidate } from "../lib/retention.ts";
 
 // ------------------------------------------------------------------ utilidades
@@ -1007,10 +1008,11 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       if (!b) throw new Error("Lote de importación desconocido.");
       return releaseOverview(importBatchId);
     },
-    releaseCandidates: async (importBatchId, cls, offset, limit) => {
+    releaseGroups: async (importBatchId, cls, offset, limit) => {
       await sleep(80);
       const all = releaseCandidates(importBatchId, cls);
-      return { total: all.length, candidates: all.slice(offset, offset + limit) };
+      const groups = groupByKeeper(all, (id) => db.items.find((i) => i.id === id)?.relPath ?? "");
+      return { total: groups.length, clones: all.length, groups: groups.slice(offset, offset + limit) };
     },
     releaseStage: async (importBatchId, classes) => {
       const o = releaseOverview(importBatchId);
@@ -1154,6 +1156,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       const s = 1600 / Math.max(w, h);
       return svgUrl(landscapeSvg(it?.hash ?? "00".repeat(32), Math.round(w * s), Math.round(h * s), it?.kind ?? null));
     },
+    full: (id) => urls.preview(id),
     video: () => "",
     face: (id) => svgUrl(faceSvg(db.faces.find((f) => f.id === id)?.personId ?? id)),
   };

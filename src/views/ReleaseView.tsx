@@ -1,8 +1,8 @@
-// Eliminar clones (ADR-0014 y ADR-0015): elegir clases, revisar lado a lado las que lo
-// exigen, preparar (deshacible) y, en un paso aparte, eliminar con confirmación escrita.
+// Eliminar clones (ADR-0014 y ADR-0015): elegir clases, revisar lado a lado (cada maestro con sus
+// clones) las que lo exigen, preparar (deshacible) y, en un paso aparte, eliminar con confirmación escrita.
 
 import { useEffect, useState } from "react";
-import type { ImportMode, JobProgress, ReleaseCandidate, ReleaseClass, ReleaseOverview, ReleaseReport } from "../api/types.ts";
+import type { ImportMode, JobProgress, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleaseReport } from "../api/types.ts";
 import { media } from "../api/media.ts";
 import { errorText, useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
@@ -391,19 +391,20 @@ function Skipped({ report }: { report: ReleaseReport }) {
   );
 }
 
-const REVIEW_PAGE = 60;
+/** Grupos (maestros) por página de revisión. */
+const REVIEW_PAGE = 30;
 
-/** Revisión lado a lado: clon a eliminar frente al maestro que queda en la biblioteca. */
+/** Revisión lado a lado: cada maestro que queda en la biblioteca junto a los clones que se eliminarían. */
 function ReviewDialog(props: { importBatchId: number; cls: ReleaseClass; onClose: () => void; onReviewed: () => void }) {
   const { backend } = useApp();
   const [page, setPage] = useState(0);
-  const [data, setData] = useState<{ total: number; candidates: ReleaseCandidate[] } | null>(null);
+  const [data, setData] = useState<{ total: number; clones: number; groups: ReleaseGroup[] } | null>(null);
   const [seen, setSeen] = useState<Set<number>>(new Set());
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     setData(null);
-    backend.releaseCandidates(props.importBatchId, props.cls, page * REVIEW_PAGE, REVIEW_PAGE).then(
+    backend.releaseGroups(props.importBatchId, props.cls, page * REVIEW_PAGE, REVIEW_PAGE).then(
       (d) => {
         if (!alive) return;
         setData(d);
@@ -458,34 +459,44 @@ function ReviewDialog(props: { importBatchId: number; cls: ReleaseClass; onClose
       ) : (
         <div className="stack">
           <p className="muted">
-            A la izquierda, el clon que se eliminaría; a la derecha, el maestro que queda en la biblioteca. Si alguno no
-            corresponde, cancela y desmarca esta clase.
+            {plural(data.clones, "clon", "clones")} de {plural(data.total, "maestro", "maestros")}. A la izquierda, el maestro
+            que queda en la biblioteca; a la derecha, sus clones, que se eliminarían. Si alguno no corresponde, cancela y
+            desmarca esta clase.
           </p>
-          {data.candidates.map((c) => (
-            <div key={c.original} className="near-members" style={{ gridTemplateColumns: "1fr 1fr", marginTop: 0 }}>
-              <div className="near-member">
-                <img src={media.thumb(c.hash)} alt="" loading="lazy" />
-                <div className="info">
-                  <span className="badge badge-warn" style={{ alignSelf: "flex-start" }}>
-                    Clon: se elimina
-                  </span>
-                  <strong className="ellipsis" title={c.original}>
-                    {basename(c.original)}
-                  </strong>
-                  <span className="faint mono ellipsis" title={c.original}>
-                    {c.original}
-                  </span>
-                  <span className="muted">{formatBytes(c.size)}</span>
-                </div>
-              </div>
-              <div className="near-member">
-                <img src={media.thumb(c.keeperHash)} alt="" loading="lazy" />
+          {data.groups.map((g) => (
+            <div key={g.keeperItemId} className="release-group">
+              <div className="near-member keeper">
+                <img src={media.thumb(g.keeperHash)} alt="" loading="lazy" />
                 <div className="info">
                   <span className="badge badge-ok" style={{ alignSelf: "flex-start" }}>
                     Maestro: se conserva
                   </span>
-                  <span className="muted">En la biblioteca (elemento n.º {c.keeperItemId})</span>
+                  <strong className="ellipsis" title={g.keeperRel}>
+                    {basename(g.keeperRel)}
+                  </strong>
+                  <span className="faint mono ellipsis" title={g.keeperRel}>
+                    {g.keeperRel}
+                  </span>
                 </div>
+              </div>
+              <div className="near-members">
+                {g.clones.map((c) => (
+                  <div key={c.original} className="near-member">
+                    <img src={media.thumb(c.hash)} alt="" loading="lazy" />
+                    <div className="info">
+                      <span className="badge badge-warn" style={{ alignSelf: "flex-start" }}>
+                        Clon: se elimina
+                      </span>
+                      <strong className="ellipsis" title={c.original}>
+                        {basename(c.original)}
+                      </strong>
+                      <span className="faint mono ellipsis" title={c.original}>
+                        {c.original}
+                      </span>
+                      <span className="muted">{formatBytes(c.size)}</span>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           ))}

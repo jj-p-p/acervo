@@ -131,6 +131,34 @@ fn ser_hash<S: serde::Serializer>(h: &Hash32, s: S) -> std::result::Result<S::Ok
     s.serialize_str(&h.to_hex())
 }
 
+/// Clones de un mismo maestro, para revisarlos juntos.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseGroup {
+    pub keeper_item_id: i64,
+    #[serde(serialize_with = "ser_hash")]
+    pub keeper_hash: Hash32,
+    /// Ruta del maestro en la biblioteca (relativa, `/`).
+    pub keeper_rel: String,
+    pub clones: Vec<ReleaseCandidate>,
+}
+
+/// Agrupa los candidatos por el maestro que se conserva. Los grupos van en el orden de la
+/// biblioteca (por ruta, que empieza por la fecha) y los clones de cada grupo, por ruta.
+pub fn group_by_keeper(candidates: Vec<ReleaseCandidate>) -> Vec<ReleaseGroup> {
+    let mut by_keeper: BTreeMap<(String, i64), Vec<ReleaseCandidate>> = BTreeMap::new();
+    for c in candidates {
+        by_keeper.entry((c.keeper_rel.clone(), c.keeper_item_id)).or_default().push(c);
+    }
+    by_keeper
+        .into_iter()
+        .map(|((keeper_rel, keeper_item_id), mut clones)| {
+            clones.sort_by(|a, b| a.original.cmp(&b.original));
+            ReleaseGroup { keeper_item_id, keeper_hash: clones[0].keeper_hash, keeper_rel, clones }
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseClassSummary {
@@ -318,9 +346,7 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
                 })
             })?;
             for c in rows {
-                let mut c = c?;
-                c.size = std::fs::metadata(&c.original).map(|m| m.len()).unwrap_or(0);
-                out.push(c);
+                out.push(c?);
             }
         }
     }
@@ -339,6 +365,15 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
         }
         if busy.query_row([&c.original], |_| Ok(())).optional()?.is_none() {
             filtered.push(c);
+        }
+    }
+    // El tamaño de los clones sin operación en el diario se lee del disco, ya sin la base
+    // bloqueada: en discos mecánicos son miles de lecturas de metadatos.
+    drop(busy);
+    drop(conn);
+    for c in &mut filtered {
+        if !c.class.identical_in_library() {
+            c.size = std::fs::metadata(&c.original).map(|m| m.len()).unwrap_or(0);
         }
     }
     Ok(filtered)
@@ -769,6 +804,37 @@ mod tests {
         assert_eq!(under_root(Path::new(r"E:\Fotos\x.jpg"), Path::new(r"D:\")), None);
         assert_eq!(under_root(Path::new(r"D:\a\..\x.jpg"), Path::new(r"D:\")), None);
         assert_eq!(under_root(Path::new(r"D:\"), Path::new(r"D:\")), None);
+    }
+
+    fn cand(original: &str, keeper: i64, keeper_rel: &str) -> ReleaseCandidate {
+        ReleaseCandidate {
+            original: original.into(),
+            size: 1,
+            class: ReleaseClass::Duplicates,
+            hash: Hash32([1; 32]),
+            keeper_item_id: keeper,
+            keeper_hash: Hash32([keeper as u8; 32]),
+            keeper_rel: keeper_rel.into(),
+        }
+    }
+
+    #[test]
+    fn groups_clones_by_keeper_in_library_order() {
+        let groups = group_by_keeper(vec![
+            cand(r"E:\b\x.jpg", 2, "2020/01/2020-01-02 10.00.00.jpg"),
+            cand(r"H:\a\x.jpg", 1, "2019/05/2019-05-01 08.00.00.jpg"),
+            cand(r"D:\c\x.jpg", 2, "2020/01/2020-01-02 10.00.00.jpg"),
+            cand(r"G:\z\y.jpg", 3, "2020/01/2020-01-02 10.00.00_2.jpg"),
+        ]);
+        let shape: Vec<(i64, Vec<&str>)> =
+            groups.iter().map(|g| (g.keeper_item_id, g.clones.iter().map(|c| c.original.as_str()).collect())).collect();
+        assert_eq!(
+            shape,
+            vec![(1, vec![r"H:\a\x.jpg"]), (2, vec![r"D:\c\x.jpg", r"E:\b\x.jpg"]), (3, vec![r"G:\z\y.jpg"])]
+        );
+        assert_eq!(groups[1].keeper_hash, Hash32([2; 32]));
+        assert_eq!(groups[1].keeper_rel, "2020/01/2020-01-02 10.00.00.jpg");
+        assert!(group_by_keeper(Vec::new()).is_empty());
     }
 
     #[test]

@@ -84,7 +84,7 @@ pub fn run() {
             commands::batches_list,
             commands::batch_undo,
             commands::release_overview,
-            commands::release_candidates,
+            commands::release_groups,
             commands::release_stage,
             commands::release_delete,
             commands::people_list,

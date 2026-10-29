@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ReleaseOverview } from "../api/types.ts";
+import type { ReleaseCandidate, ReleaseOverview } from "../api/types.ts";
 import {
+  groupByKeeper,
   available,
   canStage,
   deleteEnabled,
@@ -142,4 +143,26 @@ test("gemelos JPG y RAW descartados vienen desmarcados y, si se marcan, exigen r
   assert.deepEqual(pendingReview(overview(), s), ["raw_twins", "raw_discarded", "exports", "resized"]);
   s = markReviewed(markReviewed(markReviewed(markReviewed(s, "raw_twins"), "raw_discarded"), "exports"), "resized");
   assert.equal(canStage(overview(), s, "move"), true);
+});
+
+test("groupByKeeper reúne los clones de cada maestro en el orden de la biblioteca", () => {
+  const c = (original: string, keeperItemId: number): ReleaseCandidate => ({
+    original,
+    size: 1,
+    class: "duplicates",
+    hash: "h",
+    keeperItemId,
+    keeperHash: `k${keeperItemId}`,
+  });
+  const rel: Record<number, string> = { 1: "2019/05/a.jpg", 2: "2020/01/b.jpg", 3: "2020/01/c.jpg" };
+  const groups = groupByKeeper([c("E:/b/x.jpg", 2), c("H:/a/x.jpg", 1), c("D:/c/x.jpg", 2), c("G:/y.jpg", 3)], (id) => rel[id]);
+  assert.deepEqual(
+    groups.map((g) => [g.keeperItemId, g.keeperRel, g.keeperHash, g.clones.map((x) => x.original)]),
+    [
+      [1, "2019/05/a.jpg", "k1", ["H:/a/x.jpg"]],
+      [2, "2020/01/b.jpg", "k2", ["D:/c/x.jpg", "E:/b/x.jpg"]],
+      [3, "2020/01/c.jpg", "k3", ["G:/y.jpg"]],
+    ],
+  );
+  assert.deepEqual(groupByKeeper([], () => ""), []);
 });

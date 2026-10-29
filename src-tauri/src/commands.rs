@@ -1,5 +1,9 @@
 //! Comandos Tauri: una función por comando del contrato (`src/api/backend.ts`), con los mismos
 //! nombres y argumentos. Son delgados: validan, llaman al núcleo y serializan.
+//!
+//! Todo comando que toque la base de la biblioteca es `async` y corre en [`blocking`]: un
+//! comando síncrono corre en el hilo de la ventana, y si la base está ocupada por un trabajo
+//! largo la ventana deja de responder y Windows la cierra.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +17,7 @@ use acervo_core::model::{ImportMode, RetentionPolicy};
 use acervo_core::pipeline::{self, AnalyzeContext};
 use acervo_core::platform::{FaceEngine, FsOps, Platform};
 use acervo_core::query::{self, Facets, ItemDetail, ItemPatch, MediaQuery, MonthBucket, QueryResult, TagCount};
-use acervo_core::release::{self, ReleaseCandidate, ReleaseClass, ReleaseOverview, ReleaseReport};
+use acervo_core::release::{self, ReleaseCandidate, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleaseReport};
 use acervo_core::scan::{self, ScanOptions};
 use acervo_core::xmp;
 use serde::Serialize;
@@ -66,13 +70,17 @@ pub fn checked_dir(p: &str) -> R<PathBuf> {
 // ------------------------------------------------------------------ aplicación y biblioteca
 
 #[tauri::command]
-pub fn app_state(state: St<'_>) -> Value {
-    let lib = state.library();
-    json!({
-        "library": lib.as_deref().map(info),
-        "recentLibraries": state.config().recent_libraries.clone(),
-        "version": env!("CARGO_PKG_VERSION"),
+pub async fn app_state(state: St<'_>) -> R<Value> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let lib = st.library();
+        Ok(json!({
+            "library": lib.as_deref().map(info),
+            "recentLibraries": st.config().recent_libraries.clone(),
+            "version": env!("CARGO_PKG_VERSION"),
+        }))
     })
+    .await
 }
 
 fn open_library(state: &AppState, root: &Path) -> R<LibraryInfo> {
@@ -207,20 +215,21 @@ fn item_path(lib: &Library, id: i64) -> R<PathBuf> {
 }
 
 #[tauri::command]
-pub fn item_reveal(state: St<'_>, id: i64) -> R<()> {
+pub async fn item_reveal(state: St<'_>, id: i64) -> R<()> {
     let lib = state.require_library()?;
-    tauri_plugin_opener::reveal_item_in_dir(item_path(&lib, id)?).map_err(err)
+    blocking(move || tauri_plugin_opener::reveal_item_in_dir(item_path(&lib, id)?).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn item_open_external(state: St<'_>, id: i64) -> R<()> {
+pub async fn item_open_external(state: St<'_>, id: i64) -> R<()> {
     let lib = state.require_library()?;
-    tauri_plugin_opener::open_path(item_path(&lib, id)?, None::<&str>).map_err(err)
+    blocking(move || tauri_plugin_opener::open_path(item_path(&lib, id)?, None::<&str>).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn tags_list(state: St<'_>) -> R<Vec<TagCount>> {
-    query::tags_list(&*state.require_library()?).map_err(err)
+pub async fn tags_list(state: St<'_>) -> R<Vec<TagCount>> {
+    let lib = state.require_library()?;
+    blocking(move || query::tags_list(&lib).map_err(err)).await
 }
 
 #[tauri::command]
@@ -467,8 +476,9 @@ pub fn import_discard(state: St<'_>) {
 }
 
 #[tauri::command]
-pub fn batches_list(state: St<'_>) -> R<Vec<BatchInfo>> {
-    execute::batches_list(&*state.require_library()?).map_err(err)
+pub async fn batches_list(state: St<'_>) -> R<Vec<BatchInfo>> {
+    let lib = state.require_library()?;
+    blocking(move || execute::batches_list(&lib).map_err(err)).await
 }
 
 #[tauri::command]
@@ -491,8 +501,10 @@ pub async fn release_overview(state: St<'_>, import_batch_id: i64) -> R<ReleaseO
     blocking(move || release::release_overview(&lib, import_batch_id).map_err(err)).await
 }
 
+/// Una página de clones de una clase, agrupados por el maestro que se conserva. `offset` y
+/// `limit` cuentan grupos.
 #[tauri::command]
-pub async fn release_candidates(
+pub async fn release_groups(
     state: St<'_>,
     import_batch_id: i64,
     class: ReleaseClass,
@@ -502,8 +514,10 @@ pub async fn release_candidates(
     let lib = state.require_library()?;
     blocking(move || {
         let all: Vec<ReleaseCandidate> = release::release_candidates(&lib, import_batch_id, &[class]).map_err(err)?;
-        let page: Vec<&ReleaseCandidate> = all.iter().skip(offset as usize).take(limit.clamp(1, 500) as usize).collect();
-        Ok(json!({ "total": all.len(), "candidates": page }))
+        let clones = all.len();
+        let groups = release::group_by_keeper(all);
+        let page: Vec<&ReleaseGroup> = groups.iter().skip(offset as usize).take(limit.clamp(1, 200) as usize).collect();
+        Ok(json!({ "total": groups.len(), "clones": clones, "groups": page }))
     })
     .await
 }
@@ -549,20 +563,25 @@ fn after_people_change(lib: &Library, items: &[i64]) -> R<()> {
 }
 
 #[tauri::command]
-pub fn people_list(state: St<'_>) -> R<Vec<Person>> {
-    state.require_library()?.db().people_list().map_err(err)
+pub async fn people_list(state: St<'_>) -> R<Vec<Person>> {
+    let lib = state.require_library()?;
+    blocking(move || lib.db().people_list().map_err(err)).await
 }
 
 #[tauri::command]
-pub fn person_create(state: St<'_>, name: String) -> R<i64> {
-    state.require_library()?.db().person_create(&name).map_err(err)
+pub async fn person_create(state: St<'_>, name: String) -> R<i64> {
+    let lib = state.require_library()?;
+    blocking(move || lib.db().person_create(&name).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn face_clusters(state: St<'_>, offset: u32, limit: u32) -> R<Value> {
-    let (total, clusters): (u64, Vec<Cluster>) =
-        state.require_library()?.db().face_clusters(offset, limit.clamp(1, 200)).map_err(err)?;
-    Ok(json!({ "total": total, "clusters": clusters }))
+pub async fn face_clusters(state: St<'_>, offset: u32, limit: u32) -> R<Value> {
+    let lib = state.require_library()?;
+    blocking(move || {
+        let (total, clusters): (u64, Vec<Cluster>) = lib.db().face_clusters(offset, limit.clamp(1, 200)).map_err(err)?;
+        Ok(json!({ "total": total, "clusters": clusters }))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -587,8 +606,9 @@ pub async fn cluster_assign(
 }
 
 #[tauri::command]
-pub fn cluster_dismiss(state: St<'_>, cluster_id: i64) -> R<()> {
-    state.require_library()?.db().cluster_dismiss(cluster_id).map_err(err)
+pub async fn cluster_dismiss(state: St<'_>, cluster_id: i64) -> R<()> {
+    let lib = state.require_library()?;
+    blocking(move || lib.db().cluster_dismiss(cluster_id).map_err(err)).await
 }
 
 #[tauri::command]
@@ -622,15 +642,19 @@ pub async fn person_delete(state: St<'_>, id: i64) -> R<()> {
 }
 
 #[tauri::command]
-pub fn person_faces(state: St<'_>, id: i64, offset: u32, limit: u32) -> R<Value> {
-    let (total, faces): (u64, Vec<FaceRef>) =
-        state.require_library()?.db().person_faces(id, offset, limit.clamp(1, 500)).map_err(err)?;
-    Ok(json!({ "total": total, "faces": faces }))
+pub async fn person_faces(state: St<'_>, id: i64, offset: u32, limit: u32) -> R<Value> {
+    let lib = state.require_library()?;
+    blocking(move || {
+        let (total, faces): (u64, Vec<FaceRef>) = lib.db().person_faces(id, offset, limit.clamp(1, 500)).map_err(err)?;
+        Ok(json!({ "total": total, "faces": faces }))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn person_suggestions(state: St<'_>, id: i64, limit: u32) -> R<Vec<FaceRef>> {
-    state.require_library()?.db().person_suggestions(id, limit.clamp(1, 500)).map_err(err)
+pub async fn person_suggestions(state: St<'_>, id: i64, limit: u32) -> R<Vec<FaceRef>> {
+    let lib = state.require_library()?;
+    blocking(move || lib.db().person_suggestions(id, limit.clamp(1, 500)).map_err(err)).await
 }
 
 #[tauri::command]
@@ -655,21 +679,25 @@ pub async fn faces_reject(state: St<'_>, face_ids: Vec<i64>, person_id: i64) -> 
 }
 
 #[tauri::command]
-pub fn faces_status(state: St<'_>) -> R<Value> {
+pub async fn faces_status(state: St<'_>) -> R<Value> {
+    let st = state.inner().clone();
     let lib = state.require_library()?;
-    let (pending, done) = lib.db().faces_progress().map_err(err)?;
-    let faces: i64 = lib.db().conn().query_row("SELECT COUNT(*) FROM faces", [], |r| r.get(0)).map_err(err)?;
-    let slot = state.faces.lock().unwrap_or_else(|e| e.into_inner());
-    let device = slot.engine.as_ref().map(|e| e.device()).unwrap_or_else(|| "sin iniciar".into());
-    Ok(json!({
-        "pending": pending,
-        "done": done,
-        "faces": faces,
-        "running": state.faces_running.load(std::sync::atomic::Ordering::Relaxed),
-        "paused": state.faces_paused.load(std::sync::atomic::Ordering::Relaxed),
-        "device": device,
-        "error": slot.error,
-    }))
+    blocking(move || {
+        let (pending, done) = lib.db().faces_progress().map_err(err)?;
+        let faces: i64 = lib.db().conn().query_row("SELECT COUNT(*) FROM faces", [], |r| r.get(0)).map_err(err)?;
+        let slot = st.faces.lock().unwrap_or_else(|e| e.into_inner());
+        let device = slot.engine.as_ref().map(|e| e.device()).unwrap_or_else(|| "sin iniciar".into());
+        Ok(json!({
+            "pending": pending,
+            "done": done,
+            "faces": faces,
+            "running": st.faces_running.load(std::sync::atomic::Ordering::Relaxed),
+            "paused": st.faces_paused.load(std::sync::atomic::Ordering::Relaxed),
+            "device": device,
+            "error": slot.error,
+        }))
+    })
+    .await
 }
 
 #[tauri::command]

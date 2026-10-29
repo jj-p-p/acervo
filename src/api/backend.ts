@@ -27,7 +27,7 @@ import type {
   PlanRow,
   PlanSection,
   PlanView,
-  ReleaseCandidate,
+  ReleaseGroup,
   RetentionPolicy,
   ReleaseClass,
   ReleaseOverview,
@@ -118,13 +118,14 @@ export interface Backend {
 
   // release_overview { importBatchId }  (ADR-0014)
   releaseOverview(importBatchId: number): Promise<ReleaseOverview>;
-  // release_candidates { importBatchId, class, offset, limit }
-  releaseCandidates(
+  // release_groups { importBatchId, class, offset, limit }: clones agrupados por el maestro que
+  // se conserva; `offset`, `limit` y `total` cuentan grupos, `clones` es el total de clones.
+  releaseGroups(
     importBatchId: number,
     cls: ReleaseClass,
     offset: number,
     limit: number,
-  ): Promise<{ total: number; candidates: ReleaseCandidate[] }>;
+  ): Promise<{ total: number; clones: number; groups: ReleaseGroup[] }>;
   // release_stage { importBatchId, classes }  -> emite `job-progress` con job "release".
   // Compara byte a byte y traslada a "<disco>\Acervo - clones por eliminar\<lote>". Deshacible
   // con batch_undo(releaseBatchId).
@@ -170,6 +171,8 @@ export interface Backend {
 export const thumbUrl = (hash: string) => `http://acervo.localhost/thumb/${hash}`;
 /** Vista previa grande (JPEG 2048 px) de un ítem de la biblioteca. */
 export const previewUrl = (id: number) => `http://acervo.localhost/preview/${id}`;
+// Resolución completa, para el zoom del visor.
+export const fullUrl = (id: number) => `http://acervo.localhost/full/${id}`;
 /** Archivo de video original con soporte de Range. */
 export const videoUrl = (id: number) => `http://acervo.localhost/video/${id}`;
 /** Recorte de una cara (JPEG 160 px). */

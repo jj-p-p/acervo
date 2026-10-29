@@ -148,8 +148,11 @@ pub fn not_cancelled() -> acervo_core::model::Cancel {
     acervo_core::model::Cancel::new(false)
 }
 
+/// Con un solo hilo: los dobles de `FsOps` fallan por número de llamada, y con varios hilos
+/// ese número no corresponde siempre al mismo archivo. Lo paralelo se prueba en `exec_parallel`.
 pub fn run(env: &Env, b: &PlanBuilder, mode: ImportMode, fs: &dyn FsOps) -> acervo_core::execute::ImportReport {
-    acervo_core::execute::execute(&env.lib, &b.plan, &b.analyzed, mode, std::slice::from_ref(&env.src), fs, &no_progress, &not_cancelled())
+    let src = std::slice::from_ref(&env.src);
+    acervo_core::execute::execute_with_workers(&env.lib, &b.plan, &b.analyzed, mode, src, fs, &no_progress, &not_cancelled(), 1)
         .unwrap()
 }
 

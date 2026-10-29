@@ -144,7 +144,16 @@ interface Db {
   items: ItemDetail[];
   tags: { id: number; name: string }[];
   people: { id: number; name: string }[];
-  faces: { id: number; itemId: number; personId: number | null; cluster: number | null; score: number; dismissed: boolean; rejected: Set<number> }[];
+  faces: {
+    id: number;
+    itemId: number;
+    personId: number | null;
+    cluster: number | null;
+    score: number;
+    dismissed: boolean;
+    rejected: Set<number>;
+    frameMs: number | null;
+  }[];
   batches: (BatchInfo & { itemIds: number[] })[];
   nextItem: number;
   nextFace: number;
@@ -241,7 +250,7 @@ function buildDb(): Db {
         tags: [...jpg.tags],
       });
     }
-    if (kind !== "video" && !screenshot && rng() < 0.3) {
+    if (!screenshot && rng() < 0.3) {
       const n = 1 + Math.floor(rng() * 3);
       for (let k = 0; k < n; k++) {
         const known = rng() < 0.6;
@@ -253,6 +262,7 @@ function buildDb(): Db {
           score: 0.85 + rng() * 0.14,
           dismissed: false,
           rejected: new Set(),
+          frameMs: kind === "video" ? Math.floor(rng() * 20_000) : null,
         });
       }
     }
@@ -331,6 +341,7 @@ function facesOf(db: Db, itemId: number): FaceBox[] {
       personId: person?.id ?? null,
       personName: person?.name ?? null,
       suggested: false,
+      frameMs: f.frameMs,
     };
   });
 }
@@ -686,7 +697,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     for (const f of db.faces) {
       if (f.personId !== null || f.cluster === null || f.dismissed) continue;
       const list = m.get(f.cluster) ?? [];
-      list.push({ id: f.id, itemId: f.itemId, score: f.score });
+      list.push({ id: f.id, itemId: f.itemId, score: f.score, frameMs: f.frameMs });
       m.set(f.cluster, list);
     }
     return [...m.entries()].map(([id, faces]) => ({ id, size: faces.length, faces: faces.slice(0, 12) })).sort((a, b) => b.size - a.size);
@@ -1099,14 +1110,14 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       db.people = db.people.filter((p) => p.id !== id);
     },
     personFaces: async (id, offset, limit) => {
-      const all = db.faces.filter((f) => f.personId === id).map((f) => ({ id: f.id, itemId: f.itemId, score: f.score }));
+      const all = db.faces.filter((f) => f.personId === id).map((f) => ({ id: f.id, itemId: f.itemId, score: f.score, frameMs: f.frameMs }));
       return { total: all.length, faces: all.slice(offset, offset + limit) };
     },
     personSuggestions: async (id, limit) =>
       db.faces
         .filter((f) => f.personId === null && !f.dismissed && !f.rejected.has(id) && f.cluster !== null && f.cluster % 5 === id % 5)
         .slice(0, limit)
-        .map((f) => ({ id: f.id, itemId: f.itemId, score: f.score })),
+        .map((f) => ({ id: f.id, itemId: f.itemId, score: f.score, frameMs: f.frameMs })),
     facesAssign: async (faceIds, personId) => {
       for (const f of db.faces) if (faceIds.includes(f.id)) f.personId = personId;
     },

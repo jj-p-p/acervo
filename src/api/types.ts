@@ -149,6 +149,8 @@ export interface FaceBox {
   personId: number | null;
   personName: string | null;
   suggested: boolean;
+  /** Instante del fotograma (ms) si la cara es de un video; la caja es relativa a ese fotograma. */
+  frameMs: number | null;
 }
 
 export interface Companion {
@@ -372,6 +374,8 @@ export interface FaceRef {
   id: number;
   itemId: number;
   score: number;
+  /** Instante del fotograma (ms) si la cara es de un video. */
+  frameMs: number | null;
 }
 
 export interface Cluster {

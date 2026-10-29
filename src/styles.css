@@ -1524,6 +1524,32 @@ table.rows td.thumb img {
   overflow: hidden;
 }
 
+.face-thumb {
+  position: relative;
+  flex: none;
+  display: block;
+}
+
+/* Marca de cara salida de un video (ADR-0020). */
+.face-video {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  pointer-events: none;
+}
+
+.face .face-video {
+  right: 12%;
+  bottom: 6%;
+}
+
 .cluster .faces-row img {
   width: 56px;
   height: 56px;

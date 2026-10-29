@@ -8,7 +8,7 @@ import { Icon } from "../components/Icon.tsx";
 import { Dialog, Empty, Loading, ProgressBar, useEta } from "../components/ui.tsx";
 import { facesProgress } from "../lib/eta.ts";
 import { fold } from "../lib/view.ts";
-import { formatCount, plural } from "../lib/format.ts";
+import { formatCount, formatDuration, plural } from "../lib/format.ts";
 
 const PAGE = 60;
 
@@ -73,10 +73,10 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
                 {status.error
                   ? `Error: ${status.error}`
                   : status.pending > 0
-                    ? `${status.paused ? "En pausa" : "Buscando caras"}: ${formatCount(status.done)} de ${formatCount(total)} fotos${
+                    ? `${status.paused ? "En pausa" : "Buscando caras"}: ${formatCount(status.done)} de ${formatCount(total)} fotos y videos${
                         facesEta ? ` · ${facesEta.percent} %${status.paused ? "" : ` · ${facesEta.remainingText}`}` : ""
                       } · ${status.device}`
-                    : `${formatCount(status.faces)} caras en ${formatCount(status.done)} fotos · ${status.device}`}
+                    : `${formatCount(status.faces)} caras en ${formatCount(status.done)} fotos y videos · ${status.device}`}
               </span>
               {status.pending > 0 && <ProgressBar ratio={facesEta ? facesEta.percent / 100 : null} label="Avance de caras" />}
             </div>
@@ -216,7 +216,10 @@ function ClusterCard({ cluster, people, onDone }: { cluster: Cluster; people: Pe
     <div className="cluster">
       <div className="faces-row">
         {cluster.faces.map((f) => (
-          <img key={f.id} src={media.face(f.id)} alt="" loading="lazy" />
+          <span key={f.id} className="face-thumb">
+            <img src={media.face(f.id)} alt="" loading="lazy" />
+            <VideoBadge frameMs={f.frameMs} />
+          </span>
         ))}
       </div>
       <div className="row wrap">
@@ -339,6 +342,7 @@ function PersonDetail({ person, people, onBack, onChanged }: { person: Person; p
             {suggestions.map((f) => (
               <button key={f.id} className="face" aria-pressed={pickedSug.has(f.id)} onClick={() => setPickedSug((s) => toggle(s, f.id))} aria-label={`Cara ${f.id}`}>
                 <img src={media.face(f.id)} alt="" loading="lazy" />
+                <VideoBadge frameMs={f.frameMs} />
               </button>
             ))}
           </div>
@@ -366,6 +370,7 @@ function PersonDetail({ person, people, onBack, onChanged }: { person: Person; p
             {faces.faces.map((f) => (
               <button key={f.id} className="face" aria-pressed={selected.has(f.id)} onClick={() => setSelected((s) => toggle(s, f.id))} aria-label={`Cara ${f.id}`}>
                 <img src={media.face(f.id)} alt="" loading="lazy" />
+                <VideoBadge frameMs={f.frameMs} />
               </button>
             ))}
           </div>
@@ -452,5 +457,16 @@ function PersonDetail({ person, people, onBack, onChanged }: { person: Person; p
         </Dialog>
       )}
     </div>
+  );
+}
+
+/** Marca de una cara que salió de un fotograma de video. */
+function VideoBadge({ frameMs }: { frameMs: number | null }) {
+  if (frameMs === null) return null;
+  const text = `De un video, en ${formatDuration(frameMs)}`;
+  return (
+    <span className="face-video" title={text}>
+      <Icon name="video" size={12} label={text} />
+    </span>
   );
 }

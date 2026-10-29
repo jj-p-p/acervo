@@ -17,6 +17,10 @@ pub struct Settings {
     pub face_device: String,
     pub faces_enabled: bool,
     pub import_threads: u32,
+    /// Preparar en segundo plano las copias compatibles de los videos que las necesitan
+    /// (ADR-0021). Desactivado por defecto: se preparan al abrir cada video.
+    #[serde(default)]
+    pub video_proxies_background: bool,
 }
 
 impl Default for Settings {
@@ -27,6 +31,7 @@ impl Default for Settings {
             face_device: "auto".into(),
             faces_enabled: true,
             import_threads: 4,
+            video_proxies_background: false,
         }
     }
 }
@@ -163,5 +168,24 @@ mod tests {
         let c = Config::load(&p);
         assert_eq!(c.recent_libraries, vec!["X".to_string()]);
         assert_eq!(c.settings, Settings::default());
+    }
+
+    #[test]
+    fn a_file_from_before_video_proxies_keeps_its_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        let mut c = Config::default();
+        c.settings.theme = "dark".into();
+        c.settings.import_threads = 2;
+        let mut v = serde_json::to_value(&c).unwrap();
+        v["settings"].as_object_mut().unwrap().remove("videoProxiesBackground");
+        std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
+        let loaded = Config::load(&p);
+        assert_eq!((loaded.settings.theme.as_str(), loaded.settings.import_threads), ("dark", 2));
+        assert!(!loaded.settings.video_proxies_background);
+        let mut on = c.clone();
+        on.settings.video_proxies_background = true;
+        on.save(&p).unwrap();
+        assert!(Config::load(&p).settings.video_proxies_background);
     }
 }

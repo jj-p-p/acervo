@@ -32,5 +32,6 @@ pub mod verify;
 pub mod faces;
 pub mod video_faces;
 pub mod geo;
+pub mod video;
 
 pub use model::*;

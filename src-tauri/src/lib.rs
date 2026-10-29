@@ -9,6 +9,7 @@ pub mod protocol;
 pub mod serve;
 pub mod session;
 pub mod state;
+pub mod video;
 pub mod worker;
 
 use std::sync::Arc;
@@ -103,6 +104,10 @@ pub fn run() {
             commands::faces_reject,
             commands::faces_status,
             commands::faces_set_paused,
+            video::video_playback,
+            video::video_prepare,
+            video::video_status,
+            video::video_cancel,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {

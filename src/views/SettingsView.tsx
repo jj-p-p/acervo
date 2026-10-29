@@ -110,6 +110,25 @@ export function SettingsView({ version }: { version: string }) {
           </select>
         </div>
 
+        <div className="setting">
+          <div className="text">
+            <strong>Copias de video compatibles en segundo plano</strong>
+            <span className="muted">
+              Los videos que no se reproducen dentro de Acervo (MTS, AVI, MPG y otros) se convierten al abrirlos. Activado, se
+              preparan con prioridad baja mientras no haya una importación en curso, hasta 8 GB en la caché. Los originales no
+              se modifican.
+            </span>
+          </div>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={s.videoProxiesBackground}
+              onChange={(e) => void save({ ...s, videoProxiesBackground: e.target.checked })}
+            />
+            Activado
+          </label>
+        </div>
+
         <div className="setting" style={{ borderBottom: 0 }}>
           <div className="text">
             <strong>Acerca de</strong>

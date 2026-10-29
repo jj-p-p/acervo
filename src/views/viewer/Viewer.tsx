@@ -22,6 +22,7 @@ import {
 import { TagEditor } from "../TagEditor.tsx";
 import { KIND_LABELS } from "../../lib/retention.ts";
 import { AdjustDateDialog } from "../AdjustDateDialog.tsx";
+import { VideoStage } from "./VideoStage.tsx";
 
 interface Props {
   index: number;
@@ -44,7 +45,6 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   const [loaded, setLoaded] = useState(false);
   // URL a resolución completa ya descargada: se usa en lugar de la vista previa al acercar.
   const [fullSrc, setFullSrc] = useState<string | null>(null);
-  const [videoError, setVideoError] = useState(false);
   const [faceOpen, setFaceOpen] = useState<number | null>(null);
   // Cara remarcada sobre la foto (clic en su fila del panel).
   const [marked, setMarked] = useState<number | null>(null);
@@ -71,7 +71,6 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
     setPan({ x: 0, y: 0 });
     setLoaded(false);
     setFullSrc(null);
-    setVideoError(false);
     setFaceOpen(null);
     setMarked(null);
     if (id !== null) void reloadDetail();
@@ -180,19 +179,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
         {!summary ? (
           <Loading />
         ) : isVideo ? (
-          detail?.playable && !videoError ? (
-            <video className="viewer-video" src={media.video(summary.id)} controls autoPlay onError={() => setVideoError(true)} />
-          ) : (
-            <div className="stack" style={{ alignItems: "center", gap: 16 }}>
-              <img className="viewer-img" style={{ maxHeight: "60vh" }} src={media.thumb(summary.hash)} alt="" />
-              <p style={{ color: "#a8a49c" }}>
-                {videoError ? "Este video no se pudo reproducir aquí." : "Este formato de video no se puede reproducir dentro de Acervo."}
-              </p>
-              <button className="btn" onClick={() => void call(() => backend.itemOpenExternal(summary.id))}>
-                <Icon name="external" size={16} /> Abrir con la app del sistema
-              </button>
-            </div>
-          )
+          <VideoStage key={id ?? summary.id} id={id ?? summary.id} thumb={media.thumb(summary.hash)} />
         ) : (
           <>
             <img

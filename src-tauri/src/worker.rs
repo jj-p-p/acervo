@@ -284,6 +284,9 @@ fn step(state: &AppState) -> bool {
         did |= place_pass(&lib, geo) > 0;
     }
     did |= thumb_pass(&lib, &state.platform, &state.thumbs_dir()) > 0;
+    // Copias compatibles de videos, solo si el usuario lo activó (ADR-0021). Empieza una
+    // conversión en su propio hilo y no cuenta como trabajo hecho: el bucle sigue a su ritmo.
+    crate::video::background_pass(state);
 
     let settings = state.settings();
     if !settings.faces_enabled || state.faces_paused.load(Ordering::Relaxed) {

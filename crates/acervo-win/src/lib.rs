@@ -9,6 +9,7 @@ pub mod ml;
 pub mod orient;
 pub mod platform;
 pub mod shell;
+pub mod transcode;
 pub mod tz;
 pub mod video;
 pub mod wic;

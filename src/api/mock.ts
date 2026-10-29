@@ -36,6 +36,7 @@ import type {
   ReleaseClass,
   ReleaseOverview,
   Settings,
+  ProxyStatus,
 } from "./types.ts";
 import { formatCivil, fromSeconds, parseCivil, shiftText, toSeconds } from "../lib/datetime.ts";
 import { fold } from "../lib/view.ts";
@@ -604,7 +605,16 @@ function planRow(v: PlanView, section: PlanSection, i: number): PlanRow {
 export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
   const db = buildDb();
   let library: AppState["library"] = null;
-  let settings: Settings = { retention: DEFAULT_POLICY, theme: "system", faceDevice: "auto", facesEnabled: true, importThreads: 4 };
+  let settings: Settings = {
+    retention: DEFAULT_POLICY,
+    theme: "system",
+    faceDevice: "auto",
+    facesEnabled: true,
+    importThreads: 4,
+    videoProxiesBackground: false,
+  };
+  // Copias compatibles simuladas: avanzan un 20 % por consulta (ADR-0021).
+  const proxies = new Map<number, ProxyStatus>();
   let plan: MockPlan | null = null;
   let cancel = false;
   // Pausa del trabajo en curso (ADR-0017): los bucles simulados esperan entre pasos.
@@ -848,6 +858,37 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     },
     itemReveal: async () => {},
     itemOpenExternal: async () => {},
+    videoPlayback: async (id) => {
+      const it = byId.get(id);
+      if (!it || it.kind !== "video") throw new Error("no es un video");
+      const proxy = proxies.get(id) ?? { state: "none", progress: 0, error: null };
+      return it.format === "MTS"
+        ? { mode: "proxy", reason: "el formato MTS no se reproduce dentro de la app", proxy }
+        : { mode: "direct", reason: null, proxy };
+    },
+    videoPrepare: async (id) => {
+      const cur = proxies.get(id);
+      if (cur && (cur.state === "running" || cur.state === "ready")) return cur;
+      const s: ProxyStatus = { state: "running", progress: 0, error: null };
+      proxies.set(id, s);
+      return s;
+    },
+    videoStatus: async (id) => {
+      const cur = proxies.get(id);
+      if (!cur) return { state: "none", progress: 0, error: null };
+      if (cur.state === "running") {
+        const progress = Math.min(1, cur.progress + 0.2);
+        // Sin archivo real que reproducir: la simulación termina en error para mostrar ese estado.
+        const next: ProxyStatus =
+          progress >= 1 ? { state: "failed", progress: 0, error: "no se pudo preparar una copia compatible: simulación" } : { ...cur, progress };
+        proxies.set(id, next);
+        return next;
+      }
+      return cur;
+    },
+    videoCancel: async (id) => {
+      proxies.delete(id);
+    },
     tagsList: async () =>
       db.tags.map((t) => ({ ...t, count: db.items.filter((i) => i.tags.some((x) => x.id === t.id)).length })),
     tagRename: async (id, name) => {
@@ -1220,6 +1261,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     },
     full: (id) => urls.preview(id),
     video: () => "",
+    proxy: () => "",
     face: (id) => svgUrl(faceSvg(db.faces.find((f) => f.id === id)?.personId ?? id)),
   };
 

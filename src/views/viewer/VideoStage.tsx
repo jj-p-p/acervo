@@ -1,0 +1,132 @@
+// Reproductor del visor (ADR-0021): el original si <video> lo reproduce; si no, una copia
+// compatible que se prepara al abrirlo (con avance, cancelada al cerrar o cambiar de video);
+// y si tampoco se puede, el motivo y "Abrir con la app de Windows".
+
+import { useEffect, useRef, useState } from "react";
+import { media } from "../../api/media.ts";
+import { useApp, useCall } from "../../context.tsx";
+import { Icon } from "../../components/Icon.tsx";
+import { Loading, ProgressBar } from "../../components/ui.tsx";
+import { fromPlayback, isConverting, needsPrepare, onMediaError, onStatus, progressLabel, type VideoView } from "../../lib/videoPlayback.ts";
+
+const POLL_MS = 500;
+
+export function VideoStage({ id, thumb }: { id: number; thumb: string }) {
+  const { backend } = useApp();
+  const call = useCall();
+  const [view, setViewState] = useState<VideoView>({ kind: "loading" });
+  // Copia de la vista para leerla fuera del render (sondeo y error de <video>).
+  const viewRef = useRef<VideoView>(view);
+  const setView = (v: VideoView) => {
+    viewRef.current = v;
+    setViewState(v);
+  };
+  // Acción del efecto en curso, para el manejador de error de <video>.
+  const prepareRef = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    let alive = true;
+    let waiting = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setView({ kind: "loading" });
+
+    const fail = (e: unknown) => {
+      if (alive) setView({ kind: "failed", message: e instanceof Error ? e.message : String(e) });
+    };
+    const poll = () => {
+      timer = setTimeout(async () => {
+        try {
+          const s = await backend.videoStatus(id);
+          if (!alive) return;
+          const next = onStatus(viewRef.current, s);
+          setView(next);
+          waiting = isConverting(next);
+          if (waiting) poll();
+        } catch (e) {
+          waiting = false;
+          fail(e);
+        }
+      }, POLL_MS);
+    };
+    const prepare = () => {
+      waiting = true;
+      backend.videoPrepare(id).then((s) => {
+        if (!alive) return;
+        const v = viewRef.current;
+        const next = onStatus(v.kind === "converting" ? v : { kind: "converting", progress: null, reason: null }, s);
+        setView(next);
+        waiting = isConverting(next);
+        if (waiting) poll();
+      }, (e) => {
+        waiting = false;
+        fail(e);
+      });
+    };
+    prepareRef.current = prepare;
+
+    backend.videoPlayback(id).then((p) => {
+      if (!alive) return;
+      setView(fromPlayback(p));
+      if (needsPrepare(p)) prepare();
+      else if (p.proxy.state === "running") {
+        waiting = true;
+        poll();
+      }
+    }, fail);
+
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      // Cerrar el visor o pasar a otro video cancela la copia que se esperaba.
+      if (waiting) void backend.videoCancel(id).catch(() => undefined);
+    };
+  }, [backend, id]);
+
+  const openExternal = (
+    <button className="btn" onClick={() => void call(() => backend.itemOpenExternal(id))}>
+      <Icon name="external" size={16} /> Abrir con la app de Windows
+    </button>
+  );
+
+  switch (view.kind) {
+    case "loading":
+      return <Loading />;
+    case "play":
+      return (
+        <video
+          key={view.source}
+          className="viewer-video"
+          src={view.source === "proxy" ? media.proxy(id) : media.video(id)}
+          controls
+          autoPlay
+          onError={() => {
+            const r = onMediaError(view);
+            setView(r.view);
+            if (r.prepare) prepareRef.current();
+          }}
+        />
+      );
+    case "converting":
+      return (
+        <div className="stack video-state" role="status" aria-live="polite">
+          <img className="viewer-img" style={{ maxHeight: "50vh" }} src={thumb} alt="" />
+          <p>{progressLabel(view.progress)}</p>
+          <div style={{ width: 280 }}>
+            <ProgressBar ratio={view.progress} label="Avance de la copia compatible" />
+          </div>
+          <p className="video-state-note">
+            {view.reason ? `${view.reason[0].toUpperCase()}${view.reason.slice(1)}. ` : ""}La copia se guarda para la próxima vez; el original no se modifica.
+          </p>
+          {openExternal}
+        </div>
+      );
+    case "failed":
+      return (
+        <div className="stack video-state" role="alert">
+          <img className="viewer-img" style={{ maxHeight: "50vh" }} src={thumb} alt="" />
+          <p>{view.message}</p>
+          {openExternal}
+        </div>
+      );
+  }
+}

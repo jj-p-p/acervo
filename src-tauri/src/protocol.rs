@@ -13,11 +13,13 @@ pub enum Route {
     /// Imagen a resolución completa (zoom del visor).
     Full(i64),
     Video(i64),
+    /// Copia compatible de un video (ADR-0021).
+    Proxy(i64),
     Face(i64),
 }
 
 /// Interpreta la ruta de la URL (`/thumb/<64 hex>`, `/preview/<id>`, `/full/<id>`, `/video/<id>`,
-/// `/face/<id>`). Rechaza todo lo demás, incluidos `..`, barras extra, mayúsculas en el hash
+/// `/proxy/<id>`, `/face/<id>`). Rechaza todo lo demás, incluidos `..`, barras extra, mayúsculas en el hash
 /// e ids no positivos.
 pub fn parse_route(path: &str) -> Option<Route> {
     let path = path.split(['?', '#']).next().unwrap_or("");
@@ -35,6 +37,7 @@ pub fn parse_route(path: &str) -> Option<Route> {
         "preview" => id().map(Route::Preview),
         "full" => id().map(Route::Full),
         "video" => id().map(Route::Video),
+        "proxy" => id().map(Route::Proxy),
         "face" => id().map(Route::Face),
         _ => None,
     }
@@ -102,16 +105,16 @@ pub fn parse_range(header: Option<&str>, len: u64) -> Result<Option<ByteRange>, 
     Ok(Some(r))
 }
 
-/// Tipo MIME de un video por su extensión.
+/// Tipo MIME de un video por su extensión. MOV y 3GP son la misma familia ISO BMFF que MP4
+/// y se anuncian como `video/mp4`: WebView2 rechaza `video/quicktime` aunque el contenido
+/// sea H.264 que sabe reproducir (ADR-0021).
 pub fn video_mime(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
-        Some("mp4" | "m4v") => "video/mp4",
-        Some("mov") => "video/quicktime",
+        Some("mp4" | "m4v" | "mov" | "3gp" | "3g2") => "video/mp4",
         Some("webm") => "video/webm",
         Some("mkv") => "video/x-matroska",
         Some("mts" | "m2ts") => "video/mp2t",
         Some("avi") => "video/x-msvideo",
-        Some("3gp") => "video/3gpp",
         _ => "application/octet-stream",
     }
 }
@@ -146,17 +149,26 @@ pub fn prune_selection(mut entries: Vec<CacheEntry>, cap: u64) -> Vec<PathBuf> {
 /// Recorta la caché de `dir` (solo archivos `.jpg` directamente dentro, que son de la app)
 /// hasta `cap` bytes. Nunca toca nada fuera de `dir`.
 pub fn prune_cache_dir(dir: &Path, cap: u64) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let entries: Vec<CacheEntry> = rd
-        .filter_map(|e| e.ok())
+    prune_cache_dir_ext(dir, cap, "jpg");
+}
+
+/// Archivos `.<ext>` directamente dentro de `dir`.
+pub fn cache_entries(dir: &Path, ext: &str) -> Vec<CacheEntry> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.filter_map(|e| e.ok())
         .filter_map(|e| {
             let m = e.metadata().ok()?;
             let p = e.path();
-            let is_jpg = p.extension().and_then(|x| x.to_str()) == Some("jpg");
+            let ok = p.extension().and_then(|x| x.to_str()) == Some(ext);
             let modified = m.modified().ok()?;
-            (m.is_file() && is_jpg).then_some(CacheEntry { path: p, size: m.len(), modified })
+            (m.is_file() && ok).then_some(CacheEntry { path: p, size: m.len(), modified })
         })
-        .collect();
+        .collect()
+}
+
+/// Como `prune_cache_dir`, para los archivos `.<ext>` de `dir`.
+pub fn prune_cache_dir_ext(dir: &Path, cap: u64, ext: &str) {
+    let entries = cache_entries(dir, ext);
     for p in prune_selection(entries, cap) {
         if p.parent() == Some(dir) {
             let _ = std::fs::remove_file(p);
@@ -201,6 +213,7 @@ mod tests {
         assert_eq!(parse_route("/full/0"), None);
         assert_eq!(parse_route("/full/12/x"), None);
         assert_eq!(parse_route("/video/3"), Some(Route::Video(3)));
+        assert_eq!(parse_route("/proxy/4"), Some(Route::Proxy(4)));
         assert_eq!(parse_route("/face/9"), Some(Route::Face(9)));
         for bad in [
             "/thumb/../../etc",
@@ -212,6 +225,8 @@ mod tests {
             "/preview/+5",
             "/preview/1e3",
             "/video/",
+            "/proxy/0",
+            "/proxy/x",
             "/file/C:/x.jpg",
             "preview/1",
             "/",
@@ -241,7 +256,11 @@ mod tests {
     #[test]
     fn video_types_by_extension() {
         assert_eq!(video_mime(Path::new("a.MP4")), "video/mp4");
-        assert_eq!(video_mime(Path::new("a.mov")), "video/quicktime");
+        // MOV y 3GP se anuncian como MP4: WebView2 no acepta video/quicktime.
+        assert_eq!(video_mime(Path::new("a.mov")), "video/mp4");
+        assert_eq!(video_mime(Path::new("a.MOV")), "video/mp4");
+        assert_eq!(video_mime(Path::new("a.3gp")), "video/mp4");
+        assert_eq!(video_mime(Path::new("a.webm")), "video/webm");
         assert_eq!(video_mime(Path::new("a.mts")), "video/mp2t");
         assert_eq!(video_mime(Path::new("a")), "application/octet-stream");
     }
@@ -274,6 +293,19 @@ mod tests {
         assert!(cache.join("nota.txt").exists());
         assert!(cache.join("sub").join("b.jpg").exists());
         assert!(dir.path().join("fuera.jpg").exists());
+    }
+
+    #[test]
+    fn pruning_by_extension_leaves_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.mp4"), vec![0u8; 100]).unwrap();
+        std::fs::write(dir.path().join("b.decision"), vec![0u8; 500]).unwrap();
+        std::fs::write(dir.path().join("c.jpg"), vec![0u8; 500]).unwrap();
+        prune_cache_dir_ext(dir.path(), 0, "mp4");
+        assert!(!dir.path().join("a.mp4").exists());
+        assert!(dir.path().join("b.decision").exists());
+        assert!(dir.path().join("c.jpg").exists());
+        assert_eq!(cache_entries(dir.path(), "jpg").len(), 1);
     }
 
     #[test]

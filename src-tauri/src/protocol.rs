@@ -10,11 +10,13 @@ use std::time::SystemTime;
 pub enum Route {
     Thumb(String),
     Preview(i64),
+    /// Imagen a resolución completa (zoom del visor).
+    Full(i64),
     Video(i64),
     Face(i64),
 }
 
-/// Interpreta la ruta de la URL (`/thumb/<64 hex>`, `/preview/<id>`, `/video/<id>`,
+/// Interpreta la ruta de la URL (`/thumb/<64 hex>`, `/preview/<id>`, `/full/<id>`, `/video/<id>`,
 /// `/face/<id>`). Rechaza todo lo demás, incluidos `..`, barras extra, mayúsculas en el hash
 /// e ids no positivos.
 pub fn parse_route(path: &str) -> Option<Route> {
@@ -31,8 +33,23 @@ pub fn parse_route(path: &str) -> Option<Route> {
             Some(Route::Thumb(arg.to_string()))
         }
         "preview" => id().map(Route::Preview),
+        "full" => id().map(Route::Full),
         "video" => id().map(Route::Video),
         "face" => id().map(Route::Face),
+        _ => None,
+    }
+}
+
+/// Tipo MIME de una imagen que WebView2 muestra tal cual, con su orientación EXIF; `None`
+/// si hay que decodificarla (RAW, HEIC, TIFF y demás).
+pub fn native_image_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "jpe" | "jfif" => Some("image/jpeg"),
+        "png" => Some("image/png"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "bmp" => Some("image/bmp"),
         _ => None,
     }
 }
@@ -180,6 +197,9 @@ mod tests {
         assert_eq!(parse_route(&format!("/thumb/{H}")), Some(Route::Thumb(H.into())));
         assert_eq!(parse_route(&format!("/thumb/{H}?v=1")), Some(Route::Thumb(H.into())));
         assert_eq!(parse_route("/preview/12"), Some(Route::Preview(12)));
+        assert_eq!(parse_route("/full/12"), Some(Route::Full(12)));
+        assert_eq!(parse_route("/full/0"), None);
+        assert_eq!(parse_route("/full/12/x"), None);
         assert_eq!(parse_route("/video/3"), Some(Route::Video(3)));
         assert_eq!(parse_route("/face/9"), Some(Route::Face(9)));
         for bad in [

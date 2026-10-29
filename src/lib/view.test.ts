@@ -1,38 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  containRect,
-  faceRect,
   fold,
   nextRating,
   nextZoom,
   normalizeTag,
-  orientedSize,
   splitTags,
   stepIndex,
   suggest,
 } from "./view.ts";
-
-test("containRect centra con la escala menor", () => {
-  assert.deepEqual(containRect(1000, 500, 4000, 3000), { x: 500 - 333.3333333333333, y: 0, w: 666.6666666666666, h: 500 });
-  assert.deepEqual(containRect(400, 800, 400, 200), { x: 0, y: 300, w: 400, h: 200 });
-  assert.deepEqual(containRect(0, 10, 10, 10), { x: 0, y: 0, w: 0, h: 0 });
-});
-
-test("faceRect escala la caja normalizada", () => {
-  const img = { x: 10, y: 20, w: 200, h: 100 };
-  assert.deepEqual(faceRect({ x: 0.5, y: 0.25, w: 0.1, h: 0.2 }, img), { x: 110, y: 45, w: 20, h: 20 });
-});
-
-test("orientación 5-8 intercambia lados", () => {
-  assert.deepEqual(orientedSize(6000, 4000, 6), [4000, 6000]);
-  assert.deepEqual(orientedSize(6000, 4000, 8), [4000, 6000]);
-  assert.deepEqual(orientedSize(6000, 4000, 5), [4000, 6000]);
-  assert.deepEqual(orientedSize(6000, 4000, 3), [6000, 4000]);
-  assert.deepEqual(orientedSize(6000, 4000, 4), [6000, 4000]);
-  assert.deepEqual(orientedSize(6000, 4000, null), [6000, 4000]);
-  assert.equal(orientedSize(null, 4000, 1), null);
-});
 
 test("zoom por pasos con topes", () => {
   assert.equal(nextZoom(1, 1), 1.5);

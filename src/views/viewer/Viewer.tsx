@@ -1,12 +1,13 @@
-// Visor a pantalla completa: vista previa grande o video, zoom, caras y panel de metadatos.
+// Visor a pantalla completa: vista previa grande o video, zoom y panel de metadatos (las caras
+// se listan en el panel, sin recuadros sobre la foto).
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ItemDetail, ItemSummary, Person } from "../../api/types.ts";
 import { media } from "../../api/media.ts";
 import { useApp, useCall } from "../../context.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { Loading, Stars } from "../../components/ui.tsx";
-import { containRect, faceRect, nextRating, nextZoom, orientedSize, stepIndex } from "../../lib/view.ts";
+import { nextRating, nextZoom, stepIndex } from "../../lib/view.ts";
 import {
   cameraLabel,
   companionLabel,
@@ -40,13 +41,13 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [stage, setStage] = useState({ w: 0, h: 0 });
   const [loaded, setLoaded] = useState(false);
+  // URL a resolución completa ya descargada: se usa en lugar de la vista previa al acercar.
+  const [fullSrc, setFullSrc] = useState<string | null>(null);
   const [videoError, setVideoError] = useState(false);
   const [faceOpen, setFaceOpen] = useState<number | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [adjusting, setAdjusting] = useState(false);
-  const stageRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
   useEffect(() => ensure(index), [index, ensure]);
@@ -65,6 +66,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setLoaded(false);
+    setFullSrc(null);
     setVideoError(false);
     setFaceOpen(null);
     if (id !== null) void reloadDetail();
@@ -73,14 +75,6 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   useEffect(() => {
     void backend.peopleList().then(setPeople, () => setPeople([]));
   }, [backend]);
-
-  useLayoutEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setStage({ w: el.clientWidth, h: el.clientHeight }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
 
   const update = async (patch: Parameters<typeof backend.itemsUpdate>[1]) => {
     if (!detail) return;
@@ -108,14 +102,26 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const dims = detail ? orientedSize(detail.width, detail.height, detail.orientation) : null;
-  const imgRect = dims ? containRect(stage.w, stage.h, dims[0], dims[1]) : null;
+  const isVideoItem = summary?.kind === "video";
+  // Al acercar por primera vez se carga la imagen completa en segundo plano; mientras tanto se
+  // ve la vista previa ampliada, y el cambio no mueve nada porque ocupa el mismo rectángulo.
+  useEffect(() => {
+    if (zoom <= 1 || fullSrc || isVideoItem || id === null) return;
+    let alive = true;
+    const url = media.full(id);
+    const img = new Image();
+    img.onload = () => alive && setFullSrc(url);
+    img.src = url;
+    return () => {
+      alive = false;
+    };
+  }, [zoom, fullSrc, isVideoItem, id]);
+
   const isVideo = summary?.kind === "video";
 
   return (
     <div className="viewer" role="dialog" aria-modal="true" aria-label="Visor">
       <div
-        ref={stageRef}
         className={`viewer-stage${zoom > 1 ? " zoomed" : ""}`}
         onWheel={(e) => {
           if (isVideo) return;
@@ -173,7 +179,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
             <img
               key={id ?? summary.id}
               className="viewer-img"
-              src={media.preview(id ?? summary.id)}
+              src={fullSrc ?? media.preview(id ?? summary.id)}
               alt={summary.name}
               draggable={false}
               onLoad={() => setLoaded(true)}
@@ -183,22 +189,6 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
                 backgroundSize: "contain",
               }}
             />
-            {zoom === 1 &&
-              imgRect &&
-              detail?.faces.map((f) => {
-                const r = faceRect(f, imgRect);
-                return (
-                  <button
-                    key={f.id}
-                    className={`face-box${faceOpen === f.id ? " selected" : ""}`}
-                    style={{ left: r.x, top: r.y, width: r.w, height: r.h, background: "transparent", cursor: "pointer" }}
-                    onClick={() => setFaceOpen(faceOpen === f.id ? null : f.id)}
-                    aria-label={f.personName ? `Cara de ${f.personName}` : "Cara sin nombre"}
-                  >
-                    <span>{f.personName ?? "¿Quién es?"}</span>
-                  </button>
-                );
-              })}
           </>
         )}
 

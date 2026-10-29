@@ -1,32 +1,5 @@
 // Geometría del visor y utilidades de edición (etiquetas, calificación).
 
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** Rectángulo que ocupa una imagen con `object-fit: contain` dentro de un contenedor. */
-export function containRect(cw: number, ch: number, iw: number, ih: number): Rect {
-  if (cw <= 0 || ch <= 0 || iw <= 0 || ih <= 0) return { x: 0, y: 0, w: 0, h: 0 };
-  const scale = Math.min(cw / iw, ch / ih);
-  const w = iw * scale;
-  const h = ih * scale;
-  return { x: (cw - w) / 2, y: (ch - h) / 2, w, h };
-}
-
-/** Caja normalizada (0-1) de una cara llevada a píxeles del contenedor. */
-export function faceRect(box: { x: number; y: number; w: number; h: number }, image: Rect): Rect {
-  return { x: image.x + box.x * image.w, y: image.y + box.y * image.h, w: box.w * image.w, h: box.h * image.h };
-}
-
-/** Las orientaciones EXIF 5-8 intercambian ancho y alto. */
-export function orientedSize(w: number | null, h: number | null, orientation: number | null): [number, number] | null {
-  if (!w || !h) return null;
-  return orientation !== null && orientation >= 5 && orientation <= 8 ? [h, w] : [w, h];
-}
-
 export const ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8];
 
 export function nextZoom(current: number, dir: 1 | -1): number {

@@ -11,12 +11,16 @@ use acervo_core::platform::Platform;
 use rusqlite::OptionalExtension;
 use tauri::http::{header, Request, Response, StatusCode};
 
-use crate::protocol::{face_crop, parse_range, parse_route, prune_cache_dir, video_mime, Route};
+use crate::protocol::{face_crop, native_image_mime, parse_range, parse_route, prune_cache_dir, video_mime, Route};
 use crate::state::AppState;
 
 /// Tope de la caché de vistas previas.
 pub const PREVIEW_CACHE_CAP: u64 = 2 << 30;
 pub const PREVIEW_PX: u32 = 2048;
+/// Tope de la caché de imágenes a resolución completa (RAW y formatos que WebView2 no muestra).
+pub const FULL_CACHE_CAP: u64 = 4 << 30;
+/// Lado mayor máximo a resolución completa: protege la memoria ante panorámicas enormes.
+pub const FULL_MAX_PX: u32 = 16384;
 pub const FACE_PX: u32 = 160;
 
 fn status(code: StatusCode, msg: &str) -> Response<Vec<u8>> {
@@ -117,6 +121,41 @@ fn preview(state: &AppState, id: i64) -> Response<Vec<u8>> {
     jpeg(&out)
 }
 
+/// Imagen a resolución completa para el zoom del visor. Los formatos que WebView2 muestra se
+/// sirven tal cual desde la biblioteca (sin recomprimir); el resto se decodifica completo una
+/// vez y se guarda en caché como JPEG de alta calidad.
+fn full(state: &AppState, id: i64) -> Response<Vec<u8>> {
+    let Some((path, kind, hash)) = item(state, id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+    if kind == MediaKind::Video {
+        return status(StatusCode::NOT_FOUND, "es un video");
+    }
+    if kind == MediaKind::Image {
+        if let Some(mime) = native_image_mime(&path) {
+            return match std::fs::read(&path) {
+                Ok(bytes) => Response::builder()
+                    .header(header::CONTENT_TYPE, mime)
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .body(bytes)
+                    .unwrap_or_default(),
+                Err(_) => status(StatusCode::NOT_FOUND, "no encontrado"),
+            };
+        }
+    }
+    let dir = state.cache.join("full");
+    let out = dir.join(format!("{}.jpg", hash.to_hex()));
+    if !out.is_file() {
+        let made = std::fs::create_dir_all(&dir).and_then(|_| {
+            let img = state.platform.decode(&path, kind, &previews_of(&path, kind), FULL_MAX_PX)?;
+            state.platform.encode_jpeg(&img, &out, 92)
+        });
+        if let Err(e) = made {
+            return status(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string());
+        }
+        prune_cache_dir(&dir, FULL_CACHE_CAP);
+    }
+    jpeg(&out)
+}
+
 fn face(state: &AppState, id: i64) -> Response<Vec<u8>> {
     let Some(lib) = state.library() else { return status(StatusCode::NOT_FOUND, "no encontrado") };
     let out = state.faces_dir().join(format!("{id}.jpg"));
@@ -186,6 +225,7 @@ pub fn handle(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     match parse_route(req.uri().path()) {
         Some(Route::Thumb(h)) => thumb(state, &h),
         Some(Route::Preview(id)) => preview(state, id),
+        Some(Route::Full(id)) => full(state, id),
         Some(Route::Face(id)) => face(state, id),
         Some(Route::Video(id)) => {
             let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());

@@ -336,10 +336,13 @@ pub fn remove_source_after_copy(
     fs.flush_file(&copy)
         .and_then(|()| copy.parent().map_or(Ok(()), |d| fs.flush_dir(d)))
         .map_err(|e| Error::Invalid(format!("no se pudo asegurar la copia en el disco ({e}); el origen se conserva")))?;
-    if fs.hash_file_uncached(&copy)? != hash {
+    // Una sola pasada (ADR-0018): la copia se relee del disco físico y a la vez se compara
+    // byte a byte con el origen.
+    let check = fs.check_copy(&copy, src)?;
+    if check.hash != hash {
         return Err(Error::Invalid("la copia en la biblioteca no coincide con el diario; el origen se conserva".into()));
     }
-    if !fs.files_equal(src, &copy)? {
+    if !check.equal {
         return Err(Error::Invalid("el origen no es idéntico byte a byte a la copia; se conserva".into()));
     }
     fs.remove_file(src)?;

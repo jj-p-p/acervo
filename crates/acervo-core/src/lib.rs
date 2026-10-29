@@ -29,6 +29,7 @@ pub mod xmp;
 pub mod release;
 
 pub mod faces;
+pub mod video_faces;
 pub mod geo;
 
 pub use model::*;

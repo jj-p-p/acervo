@@ -53,6 +53,28 @@ pub trait Platform: Send + Sync {
         let previews = meta.map(|m| m.previews.as_slice()).unwrap_or(&[]);
         self.thumbnail(path, kind, previews, out_jpeg, max_px)
     }
+
+    /// Fotogramas de un video para buscar caras (ADR-0020), orientados y con el lado mayor
+    /// limitado a `max_px`. `pick` recibe la duración (si se conoce) y devuelve los instantes
+    /// deseados en ms; cada fotograma entregado lleva su instante real, que puede diferir del
+    /// pedido (se toma el cuadro clave más cercano). Un video ilegible devuelve error, nunca
+    /// cuelga: las implementaciones acotan el tiempo total. Por defecto, no soportado.
+    fn video_frames(
+        &self,
+        path: &Path,
+        max_px: u32,
+        pick: &dyn Fn(Option<u64>) -> Vec<u64>,
+    ) -> io::Result<Vec<VideoFrame>> {
+        let _ = (path, max_px, pick);
+        Err(io::Error::new(io::ErrorKind::Unsupported, "esta plataforma no extrae fotogramas de video"))
+    }
+}
+
+/// Fotograma de un video y su instante real.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoFrame {
+    pub ms: u64,
+    pub image: RgbImage,
 }
 
 /// Operaciones de archivo seguras (ADR-0007). Ninguna reemplaza un destino existente.

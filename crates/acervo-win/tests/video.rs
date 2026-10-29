@@ -152,7 +152,7 @@ fn frames_of_a_real_mp4_come_at_the_requested_times_upright() {
     make_mp4_with(&video, 120, None, timed);
     let seen = std::sync::Mutex::new(None);
     let frames = WinPlatform
-        .video_frames(&video, 160, &|d| {
+        .video_frames(&video, 160, 1_000, &|d| {
             *seen.lock().unwrap() = Some(d);
             vec![500, 2_000, 3_500]
         })
@@ -176,11 +176,27 @@ fn frames_of_a_real_mp4_come_at_the_requested_times_upright() {
 }
 
 #[test]
+fn a_frame_seen_once_can_be_fetched_again_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("clip.mp4");
+    make_mp4_with(&video, 120, None, timed);
+    let first = WinPlatform.video_frames(&video, 160, 1_000, &|_| vec![2_500]).unwrap();
+    let ms = first[0].ms;
+    // Con tolerancia 0 se vuelve exactamente al mismo cuadro (así se regenera un recorte).
+    let again = WinPlatform.video_frames(&video, 160, 0, &|_| vec![ms]).unwrap();
+    assert_eq!(again[0].ms, ms);
+    assert_eq!(again[0].image, first[0].image);
+    // Y con tolerancia 0 nunca se entrega un cuadro anterior al pedido.
+    let later = WinPlatform.video_frames(&video, 160, 0, &|_| vec![3_100]).unwrap();
+    assert!(later[0].ms >= 3_100 && later[0].ms < 3_200, "{}", later[0].ms);
+}
+
+#[test]
 fn the_same_keyframe_is_not_returned_twice() {
     let dir = tempfile::tempdir().unwrap();
     let video = dir.path().join("clip.mp4");
     make_mp4_with(&video, 60, None, timed);
-    let frames = WinPlatform.video_frames(&video, 160, &|_| vec![1_000, 1_000, 1_010]).unwrap();
+    let frames = WinPlatform.video_frames(&video, 160, 1_000, &|_| vec![1_000, 1_000, 1_010]).unwrap();
     let mut ms: Vec<u64> = frames.iter().map(|f| f.ms).collect();
     ms.dedup();
     assert_eq!(ms.len(), frames.len(), "{ms:?}");
@@ -195,7 +211,7 @@ fn rotated_video_frames_match_the_shell_thumbnail() {
     let shell = WinPlatform
         .thumbnail(&video, MediaKind::Video, &[], &dir.path().join("t.jpg"), 160)
         .unwrap();
-    let frames = WinPlatform.video_frames(&video, 160, &|_| vec![500]).unwrap();
+    let frames = WinPlatform.video_frames(&video, 160, 1_000, &|_| vec![500]).unwrap();
     let f = &frames[0].image;
     // Si el contenedor guardó la rotación, el Shell entrega el video vertical; los
     // fotogramas deben verse igual que su miniatura (misma forma y la franja verde del mismo
@@ -238,7 +254,7 @@ fn garbage_and_truncated_videos_fail_fast() {
     let missing = dir.path().join("no-existe.mp4");
     for p in [&garbage, &cut, &empty, &missing] {
         let t = Instant::now();
-        let r = WinPlatform.video_frames(p, 160, &|_| vec![0, 1_000]);
+        let r = WinPlatform.video_frames(p, 160, 1_000, &|_| vec![0, 1_000]);
         assert!(r.is_err(), "{} debía fallar", p.display());
         assert!(t.elapsed() < Duration::from_secs(10), "{} tardó {:?}", p.display(), t.elapsed());
     }
@@ -253,6 +269,7 @@ fn a_tiny_timeout_gives_up_instead_of_waiting() {
     let r = acervo_win::video::video_frames_with_timeout(
         &video,
         160,
+        1_000,
         &|_| vec![0, 500, 1_000, 1_500],
         Duration::from_millis(1),
     );

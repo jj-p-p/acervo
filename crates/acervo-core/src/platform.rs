@@ -56,16 +56,19 @@ pub trait Platform: Send + Sync {
 
     /// Fotogramas de un video para buscar caras (ADR-0020), orientados y con el lado mayor
     /// limitado a `max_px`. `pick` recibe la duración (si se conoce) y devuelve los instantes
-    /// deseados en ms; cada fotograma entregado lleva su instante real, que puede diferir del
-    /// pedido (se toma el cuadro clave más cercano). Un video ilegible devuelve error, nunca
-    /// cuelga: las implementaciones acotan el tiempo total. Por defecto, no soportado.
+    /// deseados en ms; cada fotograma entregado lleva su instante real, que puede quedar hasta
+    /// `tolerance_ms` antes del pedido (para no decodificar de más tras un cuadro clave; con
+    /// 0 se entrega el primer cuadro en o después del instante, que sirve para volver a
+    /// obtener un fotograma ya visto). Un video ilegible devuelve error, nunca cuelga: las
+    /// implementaciones acotan el tiempo total. Por defecto, no soportado.
     fn video_frames(
         &self,
         path: &Path,
         max_px: u32,
+        tolerance_ms: u64,
         pick: &dyn Fn(Option<u64>) -> Vec<u64>,
     ) -> io::Result<Vec<VideoFrame>> {
-        let _ = (path, max_px, pick);
+        let _ = (path, max_px, tolerance_ms, pick);
         Err(io::Error::new(io::ErrorKind::Unsupported, "esta plataforma no extrae fotogramas de video"))
     }
 }

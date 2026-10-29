@@ -210,8 +210,9 @@ impl Platform for WinPlatform {
         &self,
         path: &Path,
         max_px: u32,
+        tolerance_ms: u64,
         pick: &dyn Fn(Option<u64>) -> Vec<u64>,
     ) -> io::Result<Vec<VideoFrame>> {
-        video::video_frames(path, max_px, pick)
+        video::video_frames(path, max_px, tolerance_ms, pick)
     }
 }

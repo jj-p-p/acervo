@@ -39,8 +39,9 @@ pub const VIDEO_TIMEOUT: Duration = Duration::from_secs(90);
 /// Muestras que se decodifican como máximo tras cada búsqueda para acercarse al instante
 /// pedido (la búsqueda cae en el cuadro clave anterior).
 const MAX_SAMPLES_PER_SEEK: u32 = 45;
-/// Se acepta un fotograma si está a lo sumo a esta distancia antes del instante pedido.
-const SEEK_TOLERANCE_MS: u64 = 1_000;
+/// Distancia antes del instante pedido que se acepta al muestrear un video para buscar
+/// caras: ahorra decodificar hasta un segundo de cuadros tras cada cuadro clave.
+pub const SAMPLE_TOLERANCE_MS: u64 = 1_000;
 
 const FIRST_VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 
@@ -187,6 +188,7 @@ impl Reader {
         &mut self,
         ms: u64,
         max_px: u32,
+        tolerance_ms: u64,
         taken: &[u64],
         cancel: &AtomicBool,
     ) -> io::Result<Option<VideoFrame>> {
@@ -221,7 +223,7 @@ impl Reader {
                 continue;
             };
             let at = (ts.max(0) / 10_000) as u64;
-            let close = at + SEEK_TOLERANCE_MS >= ms;
+            let close = at + tolerance_ms >= ms;
             let last = i + 1 == MAX_SAMPLES_PER_SEEK || flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0;
             if !taken.contains(&at) && (close || last) {
                 chosen = Some((at, sample));
@@ -278,8 +280,13 @@ enum Msg {
 
 /// Extrae los fotogramas que elija `pick` (según la duración) con el tope de
 /// [`VIDEO_TIMEOUT`].
-pub fn video_frames(path: &Path, max_px: u32, pick: &dyn Fn(Option<u64>) -> Vec<u64>) -> io::Result<Vec<VideoFrame>> {
-    video_frames_with_timeout(path, max_px, pick, VIDEO_TIMEOUT)
+pub fn video_frames(
+    path: &Path,
+    max_px: u32,
+    tolerance_ms: u64,
+    pick: &dyn Fn(Option<u64>) -> Vec<u64>,
+) -> io::Result<Vec<VideoFrame>> {
+    video_frames_with_timeout(path, max_px, tolerance_ms, pick, VIDEO_TIMEOUT)
 }
 
 /// Igual que [`video_frames`] con un tope de tiempo explícito. La extracción corre en un hilo
@@ -289,6 +296,7 @@ pub fn video_frames(path: &Path, max_px: u32, pick: &dyn Fn(Option<u64>) -> Vec<
 pub fn video_frames_with_timeout(
     path: &Path,
     max_px: u32,
+    tolerance_ms: u64,
     pick: &dyn Fn(Option<u64>) -> Vec<u64>,
     timeout: Duration,
 ) -> io::Result<Vec<VideoFrame>> {
@@ -313,7 +321,7 @@ pub fn video_frames_with_timeout(
                 if worker_cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                if let Some(frame) = unsafe { reader.frame_at(t, max_px, &taken, &worker_cancel)? } {
+                if let Some(frame) = unsafe { reader.frame_at(t, max_px, tolerance_ms, &taken, &worker_cancel)? } {
                     taken.push(frame.ms);
                     if to_main.send(Msg::Frame(frame)).is_err() {
                         break;

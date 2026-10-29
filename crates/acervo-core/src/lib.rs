@@ -30,5 +30,6 @@ pub mod release;
 
 pub mod faces;
 pub mod geo;
+pub mod video;
 
 pub use model::*;

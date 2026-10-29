@@ -41,9 +41,21 @@ pub struct FaceParams {
 
 impl Default for FaceParams {
     fn default() -> Self {
-        Self { score_threshold: 0.8, nms_threshold: 0.3, min_size: 24.0, max_faces: 64 }
+        Self { score_threshold: SCORE_THRESHOLD, nms_threshold: 0.3, min_size: 24.0, max_faces: 64 }
     }
 }
+
+/// Puntaje mínimo de YuNet (ADR-0010, ajustado en ADR-0020: 0,8 perdía caras de perfil,
+/// con poca luz o chicas; las detecciones falsas se descartan desde Personas).
+pub const SCORE_THRESHOLD: f32 = 0.75;
+/// Lado de cada mosaico de la segunda pasada, en píxeles de la imagen decodificada.
+pub const TILE_SIZE: u32 = 1024;
+/// Solape entre mosaicos: una cara de hasta este lado queda entera en alguno.
+pub const TILE_OVERLAP: u32 = 160;
+/// Versión del detector. Subirla vuelve a encolar todas las fotos y videos para buscar
+/// caras de nuevo, conservando los nombres ya puestos (`Db::replace_faces`).
+/// 1: una pasada a 1280 px, umbral 0,8. 2: 2048 px + mosaicos + umbral 0,75 (ADR-0020).
+pub const DETECTOR_VERSION: i64 = 2;
 
 /// Umbral de agrupamiento de caras sin persona (coseno).
 pub const CLUSTER_THRESHOLD: f32 = 0.40;
@@ -390,14 +402,95 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     dot / (na.sqrt() * nb.sqrt())
 }
 
-/// Detecta las caras de `img` y calcula el vector de cada una.
-pub fn detect_faces(img: &RgbImage, engine: &dyn FaceEngine, p: &FaceParams) -> io::Result<Vec<FoundFace>> {
+fn check_image(img: &RgbImage) -> io::Result<()> {
     if img.width == 0 || img.height == 0 || img.data.len() != (img.width * img.height * 3) as usize {
         return Err(invalid("imagen RGB inválida"));
     }
+    Ok(())
+}
+
+/// Cajas de las caras de `img` en una pasada de YuNet sobre la imagen entera.
+fn detect_boxes(img: &RgbImage, engine: &dyn FaceEngine, p: &FaceParams) -> io::Result<Vec<Detection>> {
     let (input, lb) = prepare_detector_input(img);
     let outputs = engine.detect(&input)?;
-    let dets = decode_yunet(&outputs, &lb, p)?;
+    decode_yunet(&outputs, &lb, p)
+}
+
+/// Detecta las caras de `img` en una sola pasada y calcula el vector de cada una.
+pub fn detect_faces(img: &RgbImage, engine: &dyn FaceEngine, p: &FaceParams) -> io::Result<Vec<FoundFace>> {
+    check_image(img)?;
+    let dets = detect_boxes(img, engine, p)?;
+    embed_detections(img, dets, engine)
+}
+
+/// Mosaicos `(x, y, ancho, alto)` de lado `tile` que cubren una imagen de `w`x`h` con al
+/// menos `overlap` píxeles de solape, repartidos de forma pareja (el último toca el borde).
+pub fn tile_grid(w: u32, h: u32, tile: u32, overlap: u32) -> Vec<(u32, u32, u32, u32)> {
+    let axis = |len: u32| -> Vec<(u32, u32)> {
+        if len <= tile || tile <= overlap {
+            return vec![(0, len)];
+        }
+        let n = (len - overlap).div_ceil(tile - overlap).max(2);
+        let last = len - tile;
+        (0..n).map(|i| ((last as u64 * i as u64 / (n - 1) as u64) as u32, tile)).collect()
+    };
+    let mut out = Vec::new();
+    for (y, th) in axis(h) {
+        for (x, tw) in axis(w) {
+            out.push((x, y, tw, th));
+        }
+    }
+    out
+}
+
+fn crop(img: &RgbImage, x: u32, y: u32, w: u32, h: u32) -> RgbImage {
+    let mut data = Vec::with_capacity((w * h * 3) as usize);
+    for row in y..y + h {
+        let start = ((row * img.width + x) * 3) as usize;
+        data.extend_from_slice(&img.data[start..start + (w * 3) as usize]);
+    }
+    RgbImage { width: w, height: h, data }
+}
+
+/// Detección con más alcance (ADR-0020): una pasada sobre la imagen entera (caras
+/// grandes) y, si la imagen es bastante mayor que un mosaico, otra por mosaicos solapados
+/// de [`TILE_SIZE`] (caras chicas, que en la pasada entera quedan por debajo de lo que YuNet
+/// ve). En un mosaico se descartan las caras cortadas por un borde interior (otro mosaico o
+/// la pasada entera las ve completas) y al final se unen todas con NMS.
+pub fn detect_faces_tiled(img: &RgbImage, engine: &dyn FaceEngine, p: &FaceParams) -> io::Result<Vec<FoundFace>> {
+    check_image(img)?;
+    let mut all = detect_boxes(img, engine, p)?;
+    if img.width.max(img.height) as f32 > TILE_SIZE as f32 * 1.25 {
+        const EDGE: f32 = 2.0;
+        for (tx, ty, tw, th) in tile_grid(img.width, img.height, TILE_SIZE, TILE_OVERLAP) {
+            let tile = crop(img, tx, ty, tw, th);
+            for mut d in detect_boxes(&tile, engine, p)? {
+                let cut = (tx > 0 && d.x <= EDGE)
+                    || (ty > 0 && d.y <= EDGE)
+                    || (tx + tw < img.width && d.x + d.w >= tw as f32 - EDGE)
+                    || (ty + th < img.height && d.y + d.h >= th as f32 - EDGE);
+                if cut {
+                    continue;
+                }
+                d.x += tx as f32;
+                d.y += ty as f32;
+                for lm in d.landmarks.iter_mut() {
+                    lm[0] += tx as f32;
+                    lm[1] += ty as f32;
+                }
+                all.push(d);
+            }
+        }
+    }
+    let mut dets = nms(all, p.nms_threshold);
+    dets.truncate(p.max_faces);
+    // Orden estable de izquierda a derecha y de arriba abajo.
+    dets.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    embed_detections(img, dets, engine)
+}
+
+/// Calcula el vector de cada detección (en píxeles de `img`).
+fn embed_detections(img: &RgbImage, dets: Vec<Detection>, engine: &dyn FaceEngine) -> io::Result<Vec<FoundFace>> {
     let mut found = Vec::with_capacity(dets.len());
     for d in dets {
         let Some(aligned) = align_face(img, &d.landmarks) else { continue };
@@ -838,6 +931,124 @@ mod tests {
         fn device(&self) -> String {
             "prueba".into()
         }
+    }
+
+    #[test]
+    fn tiles_cover_the_image_with_the_requested_overlap() {
+        assert_eq!(tile_grid(800, 600, 1024, 160), vec![(0, 0, 800, 600)], "imagen chica: un solo mosaico");
+        let g = tile_grid(2048, 1365, 1024, 160);
+        assert_eq!(g.len(), 6, "3 columnas x 2 filas: {g:?}");
+        let xs: Vec<u32> = g.iter().filter(|t| t.1 == 0).map(|t| t.0).collect();
+        assert_eq!(xs, vec![0, 512, 1024]);
+        let ys: Vec<u32> = g.iter().filter(|t| t.0 == 0).map(|t| t.1).collect();
+        assert_eq!(ys, vec![0, 341]);
+        for (w, h) in [(2048u32, 1365u32), (1365, 2048), (4000, 3000), (1300, 1300)] {
+            let g = tile_grid(w, h, 1024, 160);
+            for &(x, y, tw, th) in &g {
+                assert!(x + tw <= w && y + th <= h, "{w}x{h}: {g:?}");
+            }
+            for px in (0..w).step_by(37) {
+                for py in (0..h).step_by(37) {
+                    assert!(g.iter().any(|&(x, y, tw, th)| px >= x && px < x + tw && py >= y && py < y + th));
+                }
+            }
+            let mut xs: Vec<u32> = g.iter().map(|t| t.0).collect();
+            xs.sort();
+            xs.dedup();
+            for pair in xs.windows(2) {
+                assert!(pair[0] + 1024 >= pair[1] + 160, "solape horizontal en {w}x{h}: {xs:?}");
+            }
+        }
+    }
+
+    /// Motor que "ve" un cuadrado blanco del tensor solo si mide al menos `MIN_SEEN` píxeles
+    /// del tensor, como YuNet con caras chicas.
+    struct SquareEngine;
+    const MIN_SEEN: usize = 12;
+
+    impl FaceEngine for SquareEngine {
+        fn detect(&self, input: &[f32]) -> io::Result<Vec<Vec<f32>>> {
+            let side = DET_SIZE as usize;
+            let plane = side * side;
+            let white = |o: usize| input[o] > 200.0 && input[plane + o] > 200.0 && input[2 * plane + o] > 200.0;
+            let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+            for y in 0..side {
+                for x in 0..side {
+                    if white(y * side + x) {
+                        x0 = x0.min(x);
+                        y0 = y0.min(y);
+                        x1 = x1.max(x);
+                        y1 = y1.max(y);
+                    }
+                }
+            }
+            let mut out = empty_outputs();
+            if x0 == usize::MAX || (x1 - x0 + 1).min(y1 - y0 + 1) < MIN_SEEN {
+                return Ok(out);
+            }
+            let (cx, cy) = ((x0 + x1 + 1) as f32 / 2.0, (y0 + y1 + 1) as f32 / 2.0);
+            let w = (x1 - x0 + 1) as f32;
+            let (c, r) = ((cx / 8.0).floor(), (cy / 8.0).floor());
+            let mut kps = [0f32; 10];
+            for k in 0..5 {
+                kps[2 * k] = cx / 8.0 - c + (ARCFACE_REF[k][0] - 56.0) / 112.0 * w / 8.0;
+                kps[2 * k + 1] = cy / 8.0 - r + (ARCFACE_REF[k][1] - 56.0) / 112.0 * w / 8.0;
+            }
+            let bbox = [cx / 8.0 - c, cy / 8.0 - r, (w / 8.0).ln(), (w / 8.0).ln()];
+            set_anchor(&mut out, 0, r as usize * 80 + c as usize, 0.99, 0.99, bbox, kps);
+            Ok(out)
+        }
+
+        fn embed(&self, _input: &[f32]) -> io::Result<Vec<f32>> {
+            let mut v = vec![0f32; 128];
+            v[0] = 1.0;
+            Ok(v)
+        }
+
+        fn device(&self) -> String {
+            "prueba".into()
+        }
+    }
+
+    fn photo_with_square(w: u32, h: u32, sx: u32, sy: u32, side: u32) -> RgbImage {
+        img_from_fn(w, h, |x, y| {
+            if x >= sx && x < sx + side && y >= sy && y < sy + side {
+                [255, 255, 255]
+            } else {
+                [40, 60, 80]
+            }
+        })
+    }
+
+    #[test]
+    fn small_faces_missed_by_the_whole_image_pass_are_found_in_tiles() {
+        // Cara de 30 px en una foto de 2048: en la pasada entera mide 9 px del tensor.
+        let img = photo_with_square(2048, 1365, 1500, 900, 30);
+        let p = FaceParams { min_size: 10.0, ..FaceParams::default() };
+        assert!(detect_faces(&img, &SquareEngine, &p).unwrap().is_empty(), "una sola pasada no la ve");
+        let found = detect_faces_tiled(&img, &SquareEngine, &p).unwrap();
+        assert_eq!(found.len(), 1, "la ve un mosaico y no se duplica entre mosaicos solapados");
+        let d = found[0].detection;
+        assert!((d.x - 1500.0).abs() < 4.0 && (d.y - 900.0).abs() < 4.0, "{d:?}");
+        assert!((d.w - 30.0).abs() < 4.0, "{d:?}");
+        assert!((found[0].bbox[0] - 1500.0 / 2048.0).abs() < 0.002);
+    }
+
+    #[test]
+    fn a_big_face_is_reported_once_even_if_tiles_cut_it() {
+        // 300 px: más grande que el solape, cruza el borde entre mosaicos.
+        let img = photo_with_square(2048, 1365, 900, 500, 300);
+        let found = detect_faces_tiled(&img, &SquareEngine, &FaceParams::default()).unwrap();
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|f| f.detection).collect::<Vec<_>>());
+        assert!((found[0].detection.w - 300.0).abs() < 12.0);
+    }
+
+    #[test]
+    fn small_images_are_not_tiled() {
+        let img = photo_with_square(1200, 900, 600, 400, 40);
+        let a = detect_faces(&img, &SquareEngine, &FaceParams::default()).unwrap();
+        let b = detect_faces_tiled(&img, &SquareEngine, &FaceParams::default()).unwrap();
+        assert_eq!(a, b);
     }
 
     #[test]

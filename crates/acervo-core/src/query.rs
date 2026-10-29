@@ -114,6 +114,8 @@ pub struct FaceBox {
     pub person_id: Option<i64>,
     pub person_name: Option<String>,
     pub suggested: bool,
+    /// Instante del fotograma si la cara es de un video (la caja es relativa a ese fotograma).
+    pub frame_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -523,10 +525,11 @@ pub fn item_detail(lib: &Library, id: i64) -> Result<ItemDetail> {
     }
     {
         let mut stmt = conn.prepare(
-            "SELECT f.id, f.x, f.y, f.w, f.h, f.person_id, COALESCE(p.name, s.name), f.person_id IS NULL AND s.id IS NOT NULL
+            "SELECT f.id, f.x, f.y, f.w, f.h, f.person_id, COALESCE(p.name, s.name), f.person_id IS NULL AND s.id IS NOT NULL,
+                    f.frame_ms
              FROM faces f LEFT JOIN people p ON p.id = f.person_id
              LEFT JOIN people s ON s.id = f.suggested_person_id
-             WHERE f.item_id = ?1 AND f.dismissed = 0 ORDER BY f.x",
+             WHERE f.item_id = ?1 AND f.dismissed = 0 ORDER BY f.frame_ms, f.x",
         )?;
         detail.faces = stmt
             .query_map([id], |r| {
@@ -539,6 +542,7 @@ pub fn item_detail(lib: &Library, id: i64) -> Result<ItemDetail> {
                     person_id: r.get(5)?,
                     person_name: r.get(6)?,
                     suggested: r.get::<_, i64>(7)? != 0,
+                    frame_ms: r.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u64),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

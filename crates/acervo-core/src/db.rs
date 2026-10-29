@@ -33,7 +33,7 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Versión del esquema que entiende este código.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// v2: lo que el plan necesita para reconocer clones de un maestro que ya está en la
 /// biblioteca en una importación posterior (ADR-0015): captura EXIF con subsegundo y medidas
@@ -47,6 +47,16 @@ UPDATE items SET exif_capture = capture WHERE date_source IN ('exif', 'exif_digi
 UPDATE items SET thumb_w = CASE WHEN orientation BETWEEN 5 AND 8 THEN height ELSE width END,
                  thumb_h = CASE WHEN orientation BETWEEN 5 AND 8 THEN width ELSE height END
  WHERE width IS NOT NULL AND height IS NOT NULL;
+"#;
+
+/// v4: caras en videos (ADR-0020). `frame_ms` es el instante del fotograma de donde salió la
+/// cara (NULL en fotos). Las versiones anteriores marcaban los videos como procesados sin
+/// mirarlos: vuelven a la cola los que no tienen caras.
+const MIGRATION_4: &str = r#"
+ALTER TABLE faces ADD COLUMN frame_ms INTEGER;
+UPDATE items SET faces_state = 0
+ WHERE kind = 'video' AND faces_state != 0
+   AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.item_id = items.id);
 "#;
 
 const MIGRATION_1: &str = r#"
@@ -265,7 +275,8 @@ impl Db {
         Ok(n as u64)
     }
 
-    /// Ítems cuyo estado de caras es `state` (0 = pendiente), por id ascendente.
+    /// Ítems cuyo estado de caras es `state` (0 = pendiente): primero las fotos y después los
+    /// videos (cuestan una docena de fotos cada uno, ADR-0020), por id ascendente.
     pub fn items_by_faces_state(&self, state: i64, limit: u32) -> Result<Vec<WorkItem>> {
         self.work_items(WorkColumn::Faces, state, limit)
     }
@@ -278,8 +289,9 @@ impl Db {
     fn work_items(&self, column: WorkColumn, state: i64, limit: u32) -> Result<Vec<WorkItem>> {
         let sql = format!(
             "SELECT id, rel_path, hash, kind FROM items
-             WHERE pending = 0 AND {} = ?1 ORDER BY id LIMIT ?2",
-            column.name()
+             WHERE pending = 0 AND {} = ?1 ORDER BY {} LIMIT ?2",
+            column.name(),
+            column.order()
         );
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
@@ -298,7 +310,7 @@ impl Db {
     pub fn faces_progress(&self) -> Result<(u64, u64)> {
         let conn = self.conn();
         let pending: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM items WHERE pending = 0 AND faces_state = 0 AND kind != 'video'",
+            "SELECT COUNT(*) FROM items WHERE pending = 0 AND faces_state = 0",
             [],
             |r| r.get(0),
         )?;
@@ -359,6 +371,13 @@ impl WorkColumn {
             WorkColumn::Thumb => "thumb_state",
         }
     }
+
+    fn order(self) -> &'static str {
+        match self {
+            WorkColumn::Faces => "(kind = 'video'), id",
+            WorkColumn::Thumb => "id",
+        }
+    }
 }
 
 /// Ítem para los trabajos en segundo plano (miniaturas, caras).
@@ -387,6 +406,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         let tx = conn.transaction()?;
         tx.execute_batch(MIGRATION_2)?;
         tx.pragma_update(None, "user_version", 2)?;
+        tx.commit()?;
+    }
+    if version < 4 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_4)?;
+        tx.pragma_update(None, "user_version", 4)?;
         tx.commit()?;
     }
     Ok(())
@@ -638,7 +663,7 @@ mod tests {
         let db = Db::open(&path).unwrap();
         let conn = db.conn();
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, SCHEMA_VERSION);
         let row = |rel: &str| -> (Option<String>, Option<i64>, Option<i64>) {
             conn.query_row("SELECT exif_capture, thumb_w, thumb_h FROM items WHERE rel_path = ?1", [rel], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -647,6 +672,74 @@ mod tests {
         };
         assert_eq!(row("a.arw"), (Some("2019-03-12 18:42:07".into()), Some(4000), Some(6000)), "orientación 6: girada");
         assert_eq!(row("b.jpg"), (None, Some(6000), Some(4000)), "la fecha del nombre no es EXIF");
+    }
+
+    fn insert_item(conn: &Connection, rel: &str, kind: &str, faces_state: i64) -> i64 {
+        conn.execute(
+            "INSERT INTO items (rel_path, hash, size, kind, format, category, capture, date_source,
+                                width, height, orientation, original_path, original_name, added_at, faces_state)
+             VALUES (?1, ?2, 1, ?3, 'mp4', 'dated', NULL, NULL, 10, 10, 1, 'x', 'x', 'now', ?4)",
+            rusqlite::params![rel, rel.as_bytes().iter().copied().chain(std::iter::repeat(0)).take(32).collect::<Vec<u8>>(), kind, faces_state],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn migration_4_adds_frame_time_and_requeues_videos_never_analyzed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v2.db");
+        let (photo, video, video_with_face, failed_video) = {
+            let mut conn = Connection::open(&path).unwrap();
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(MIGRATION_1).unwrap();
+            tx.execute_batch(MIGRATION_2).unwrap();
+            tx.pragma_update(None, "user_version", 2).unwrap();
+            tx.commit().unwrap();
+            let photo = insert_item(&conn, "a.jpg", "image", 1);
+            let video = insert_item(&conn, "b.mp4", "video", 1);
+            let with_face = insert_item(&conn, "c.mp4", "video", 1);
+            let failed = insert_item(&conn, "d.mp4", "video", 2);
+            conn.execute(
+                "INSERT INTO faces (item_id, x, y, w, h, score, landmarks, embedding) VALUES (?1, 0, 0, 1, 1, 1, x'', x'')",
+                [with_face],
+            )
+            .unwrap();
+            (photo, video, with_face, failed)
+        };
+        let db = Db::open(&path).unwrap();
+        let conn = db.conn();
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 4);
+        let state = |id: i64| -> i64 { conn.query_row("SELECT faces_state FROM items WHERE id = ?1", [id], |r| r.get(0)).unwrap() };
+        assert_eq!(state(photo), 1, "las fotos ya analizadas no se tocan");
+        assert_eq!(state(video), 0, "el video que se saltó vuelve a la cola");
+        assert_eq!(state(failed_video), 0);
+        assert_eq!(state(video_with_face), 1, "un video con caras ya se analizó");
+        let frame: Option<i64> = conn.query_row("SELECT frame_ms FROM faces", [], |r| r.get(0)).unwrap();
+        assert_eq!(frame, None, "las caras existentes son de fotos");
+    }
+
+    #[test]
+    fn faces_queue_serves_photos_before_videos_and_counts_both() {
+        let db = Db::open_in_memory().unwrap();
+        let ids: Vec<i64> = {
+            let conn = db.conn();
+            vec![
+                insert_item(&conn, "1.mp4", "video", 0),
+                insert_item(&conn, "2.jpg", "image", 0),
+                insert_item(&conn, "3.mp4", "video", 0),
+                insert_item(&conn, "4.arw", "raw", 0),
+                insert_item(&conn, "5.jpg", "image", 1),
+            ]
+        };
+        let order: Vec<i64> = db.items_by_faces_state(0, 10).unwrap().iter().map(|w| w.id).collect();
+        assert_eq!(order, vec![ids[1], ids[3], ids[0], ids[2]]);
+        let first: Vec<i64> = db.items_by_faces_state(0, 1).unwrap().iter().map(|w| w.id).collect();
+        assert_eq!(first, vec![ids[1]]);
+        assert_eq!(db.faces_progress().unwrap(), (4, 1), "los videos pendientes cuentan");
+        let thumbs: Vec<i64> = db.items_by_thumb_state(0, 10).unwrap().iter().map(|w| w.id).collect();
+        assert_eq!(thumbs, ids, "las miniaturas siguen por id");
     }
 
     #[test]

@@ -8,6 +8,7 @@ use rusqlite::{params, params_from_iter, OptionalExtension, Transaction};
 use serde::Serialize;
 
 use super::{blob_hash, kind_from_str, now_iso, Db, Error, Result};
+use crate::faces::FoundFace;
 use crate::model::{Hash32, MediaKind};
 
 /// Cara nueva detectada en un ítem. Coordenadas normalizadas 0-1 sobre la imagen orientada.
@@ -22,6 +23,29 @@ pub struct NewFace {
     pub landmarks: [f32; 10],
     /// Vector de 128 valores normalizado.
     pub embedding: Vec<f32>,
+    /// Instante del fotograma (ms) si la cara salió de un video (ADR-0020).
+    pub frame_ms: Option<u64>,
+}
+
+impl NewFace {
+    /// Cara para guardar a partir de una detección. Caja y puntos ya vienen normalizados.
+    pub fn from_found(f: &FoundFace, frame_ms: Option<u64>) -> Self {
+        let mut landmarks = [0f32; 10];
+        for (k, p) in f.landmarks.iter().enumerate() {
+            landmarks[2 * k] = p[0];
+            landmarks[2 * k + 1] = p[1];
+        }
+        Self {
+            x: f.bbox[0],
+            y: f.bbox[1],
+            w: f.bbox[2],
+            h: f.bbox[3],
+            score: f.detection.score,
+            landmarks,
+            embedding: f.embedding.clone(),
+            frame_ms,
+        }
+    }
 }
 
 /// Cara para el agrupamiento.
@@ -47,6 +71,8 @@ pub struct FaceInfo {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// Instante del fotograma si la cara es de un video.
+    pub frame_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -64,6 +90,8 @@ pub struct FaceRef {
     pub id: i64,
     pub item_id: i64,
     pub score: f64,
+    /// Instante del fotograma si la cara es de un video (la interfaz lo marca).
+    pub frame_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -148,9 +176,19 @@ impl Db {
         for f in faces {
             let lm: Vec<u8> = f.landmarks.iter().flat_map(|v| v.to_le_bytes()).collect();
             tx.execute(
-                "INSERT INTO faces (item_id, x, y, w, h, score, landmarks, embedding)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![item_id, f.x, f.y, f.w, f.h, f.score, lm, embedding_to_blob(&f.embedding)],
+                "INSERT INTO faces (item_id, x, y, w, h, score, landmarks, embedding, frame_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    item_id,
+                    f.x,
+                    f.y,
+                    f.w,
+                    f.h,
+                    f.score,
+                    lm,
+                    embedding_to_blob(&f.embedding),
+                    f.frame_ms.map(|v| v.min(i64::MAX as u64) as i64)
+                ],
             )?;
             ids.push(tx.last_insert_rowid());
         }
@@ -229,7 +267,7 @@ impl Db {
             .query_map(params![limit, offset], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut sample = conn.prepare(
-            "SELECT id, item_id, score FROM faces
+            "SELECT id, item_id, score, frame_ms FROM faces
              WHERE cluster_id = ?1 AND person_id IS NULL AND dismissed = 0
              ORDER BY score DESC, id LIMIT ?2",
         )?;
@@ -367,7 +405,7 @@ impl Db {
         let total: i64 =
             conn.query_row("SELECT COUNT(*) FROM faces WHERE person_id = ?1", [id], |r| r.get(0))?;
         let mut stmt = conn.prepare(
-            "SELECT id, item_id, score FROM faces WHERE person_id = ?1
+            "SELECT id, item_id, score, frame_ms FROM faces WHERE person_id = ?1
              ORDER BY score DESC, id LIMIT ?2 OFFSET ?3",
         )?;
         let rows = stmt.query_map(params![id, limit, offset], face_ref)?;
@@ -377,7 +415,7 @@ impl Db {
     pub fn person_suggestions(&self, id: i64, limit: u32) -> Result<Vec<FaceRef>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT f.id, f.item_id, f.score FROM faces f
+            "SELECT f.id, f.item_id, f.score, f.frame_ms FROM faces f
              WHERE f.suggested_person_id = ?1 AND f.person_id IS NULL AND f.dismissed = 0
                AND NOT EXISTS (SELECT 1 FROM face_rejections r WHERE r.face_id = f.id AND r.person_id = ?1)
              ORDER BY f.score DESC, f.id LIMIT ?2",
@@ -455,7 +493,7 @@ impl Db {
         Ok(self
             .conn()
             .query_row(
-                "SELECT f.id, f.item_id, i.rel_path, i.hash, i.kind, f.x, f.y, f.w, f.h
+                "SELECT f.id, f.item_id, i.rel_path, i.hash, i.kind, f.x, f.y, f.w, f.h, f.frame_ms
                  FROM faces f JOIN items i ON i.id = f.item_id WHERE f.id = ?1",
                 [face_id],
                 |r| {
@@ -469,6 +507,7 @@ impl Db {
                         y: r.get(6)?,
                         w: r.get(7)?,
                         h: r.get(8)?,
+                        frame_ms: r.get::<_, Option<i64>>(9)?.map(|v| v.max(0) as u64),
                     })
                 },
             )
@@ -495,7 +534,12 @@ fn person_items(tx: &Transaction<'_>, person: i64) -> Result<Vec<i64>> {
 }
 
 fn face_ref(r: &rusqlite::Row<'_>) -> rusqlite::Result<FaceRef> {
-    Ok(FaceRef { id: r.get(0)?, item_id: r.get(1)?, score: r.get(2)? })
+    Ok(FaceRef {
+        id: r.get(0)?,
+        item_id: r.get(1)?,
+        score: r.get(2)?,
+        frame_ms: r.get::<_, Option<i64>>(3)?.map(|v| v.max(0) as u64),
+    })
 }
 
 fn unique_to_invalid(e: rusqlite::Error, name: &str) -> Error {
@@ -533,7 +577,7 @@ mod tests {
     fn face(score: f32, e0: f32) -> NewFace {
         let mut embedding = vec![0.0; 128];
         embedding[0] = e0;
-        NewFace { x: 0.1, y: 0.2, w: 0.3, h: 0.4, score, landmarks: [0.5; 10], embedding }
+        NewFace { x: 0.1, y: 0.2, w: 0.3, h: 0.4, score, landmarks: [0.5; 10], embedding, frame_ms: None }
     }
 
     #[test]
@@ -548,6 +592,39 @@ mod tests {
         assert_eq!(rows[0].embedding[0], 0.25);
         assert_eq!(db.items_by_faces_state(1, 10).unwrap().len(), 1);
         assert!(matches!(db.insert_faces(9999, &[face(0.9, 1.0)]), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn video_faces_keep_their_frame_time_everywhere() {
+        let (db, items) = db_with_items(1);
+        let mut v = face(0.9, 1.0);
+        v.frame_ms = Some(12_345);
+        let ids = db.insert_faces(items[0], &[v, face(0.8, 0.5)]).unwrap();
+        assert_eq!(db.face_info(ids[0]).unwrap().unwrap().frame_ms, Some(12_345));
+        assert_eq!(db.face_info(ids[1]).unwrap().unwrap().frame_ms, None);
+        let p = db.person_create("Ana").unwrap();
+        db.faces_assign(&ids, Some(p)).unwrap();
+        let (_, refs) = db.person_faces(p, 0, 10).unwrap();
+        let by_id: std::collections::HashMap<i64, Option<u64>> = refs.iter().map(|r| (r.id, r.frame_ms)).collect();
+        assert_eq!(by_id[&ids[0]], Some(12_345));
+        assert_eq!(by_id[&ids[1]], None);
+    }
+
+    #[test]
+    fn new_face_from_a_detection_keeps_normalized_points() {
+        use crate::faces::Detection;
+        let lm = [[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8], [0.9, 0.95]];
+        let found = FoundFace {
+            detection: Detection { x: 100.0, y: 50.0, w: 40.0, h: 40.0, landmarks: [[100.0; 2]; 5], score: 0.93 },
+            bbox: [0.25, 0.125, 0.1, 0.2],
+            landmarks: lm,
+            embedding: vec![0.5; 128],
+        };
+        let n = NewFace::from_found(&found, Some(7));
+        assert_eq!((n.x, n.y, n.w, n.h, n.score), (0.25, 0.125, 0.1, 0.2, 0.93));
+        assert_eq!(n.landmarks, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95], "sin volver a dividir");
+        assert_eq!(n.frame_ms, Some(7));
+        assert_eq!(n.embedding, found.embedding);
     }
 
     #[test]

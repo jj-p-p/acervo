@@ -33,11 +33,19 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Versión del esquema que entiende este código.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// v2: lo que el plan necesita para reconocer clones de un maestro que ya está en la
 /// biblioteca en una importación posterior (ADR-0015): captura EXIF con subsegundo y medidas
 /// de la miniatura. Los ítems anteriores se completan con lo que ya se sabe.
+/// Índices de las consultas de Eliminar clones: sin ellos, una importación grande tardaba
+/// minutos en armar la lista con la base bloqueada.
+const MIGRATION_3: &str = r#"
+CREATE INDEX IF NOT EXISTS items_batch_original ON items (batch_id, original_path);
+CREATE INDEX IF NOT EXISTS ops_src ON ops (src);
+CREATE INDEX IF NOT EXISTS excluded_batch_reason ON excluded (batch_id, reason);
+"#;
+
 const MIGRATION_2: &str = r#"
 ALTER TABLE items ADD COLUMN exif_capture TEXT;
 ALTER TABLE items ADD COLUMN exif_subsec INTEGER;
@@ -389,6 +397,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", 2)?;
         tx.commit()?;
     }
+    if version < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_3)?;
+        tx.pragma_update(None, "user_version", 3)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -638,7 +652,7 @@ mod tests {
         let db = Db::open(&path).unwrap();
         let conn = db.conn();
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, SCHEMA_VERSION);
         let row = |rel: &str| -> (Option<String>, Option<i64>, Option<i64>) {
             conn.query_row("SELECT exif_capture, thumb_w, thumb_h FROM items WHERE rel_path = ?1", [rel], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -647,6 +661,23 @@ mod tests {
         };
         assert_eq!(row("a.arw"), (Some("2019-03-12 18:42:07".into()), Some(4000), Some(6000)), "orientación 6: girada");
         assert_eq!(row("b.jpg"), (None, Some(6000), Some(4000)), "la fecha del nombre no es EXIF");
+    }
+
+    #[test]
+    fn clone_queries_use_their_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("a.db")).unwrap();
+        let conn = db.conn();
+        let plan = |sql: &str| -> String {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+        let p = plan("SELECT i.id FROM excluded e JOIN items i ON i.batch_id = e.batch_id AND i.original_path = e.keeper WHERE e.batch_id = 1 AND e.reason = 'raw_twin'");
+        assert!(p.contains("items_batch_original"), "{p}");
+        assert!(p.contains("excluded_batch_reason"), "{p}");
+        let p = plan("SELECT 1 FROM ops WHERE src = 'x'");
+        assert!(p.contains("ops_src"), "{p}");
     }
 
     #[test]

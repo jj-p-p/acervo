@@ -93,8 +93,10 @@ implementaciones falsas en las pruebas. `acervo-win` implementa esos traits con 
    (uno si es mecánico) para copiar y releer (ADR-0018).
    - Copiar: `origen → destino.acervo-parcial` (falla si existe), releer y comparar hash,
      renombrar sin reemplazo al destino final.
-   - Mover en el mismo volumen: renombrar sin reemplazo (el contenido no cambia) y comprobar
-     tamaño y hash del destino.
+   - Mover en el mismo volumen: renombrar sin reemplazo (el contenido no cambia), comprobando
+     antes y después que tamaño y fecha de modificación son los del análisis; si el análisis
+     no tiene la fecha, se relee y se compara el hash (ADR-0019). La relectura completa queda
+     disponible a pedido con Verificar biblioteca (Historial).
    - Mover con el origen en otro disco: se copia con verificación y el original **no se
      toca**. Acervo nunca elimina un original.
    - Lo que no entra (duplicados, JPG gemelos, parecidas descartadas) en modo mover va a
@@ -146,7 +148,8 @@ Los tipos compartidos viven en `crates/acervo-core/src/model.rs` y
   `create_dir_all`, `same_volume`, `free_space`, `hash_file`, `files_equal`, y con
   implementación por defecto `flush_file`, `flush_dir`, `hash_file_uncached`,
   `copy_no_replace_unflushed`, `check_copy` (relectura sin caché y comparación en una pasada,
-  ADR-0018), `read_all`, `device_key`, `is_rotational`.
+  ADR-0018), `file_stamp` (tamaño y fecha sin leer, ADR-0019), `read_all`, `device_key`,
+  `is_rotational`.
 - `FaceEngine` (core, implementado en win): `detect(&RgbImage) -> Vec<f32 outputs>`,
   `embed(&RgbImage 112x112) -> [f32; 128]`. La matemática (entrada, decodificación de
   YuNet, NMS, alineación, similitud, agrupamiento) es pura y está en `core::faces`.

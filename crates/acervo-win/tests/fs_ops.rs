@@ -239,3 +239,32 @@ fn remove_file_refuses_reparse_points() {
     set_custom_reparse_point(&p, false);
     WinFs.remove_file(&p).unwrap();
 }
+
+#[test]
+fn copy_of_a_read_only_source_can_be_flushed_and_checked_without_cache() {
+    // Las cámaras marcan como solo lectura las fotos protegidas. La copia propia (ADR-0018)
+    // no hereda ese atributo, así que se puede llevar al disco; la relectura sin caché ve el
+    // mismo contenido y la comparación detecta cualquier diferencia con el original.
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("DSC00001.ARW");
+    let data: Vec<u8> = (0..9_000_001u32).map(|i| (i % 251) as u8).collect();
+    write(&src, &data);
+    let mut perm = std::fs::metadata(&src).unwrap().permissions();
+    perm.set_readonly(true);
+    std::fs::set_permissions(&src, perm.clone()).unwrap();
+    let dst = dir.path().join("copia.arw.acervo-parcial");
+    WinFs.copy_no_replace_unflushed(&src, &dst).unwrap();
+    WinFs.flush_file(&dst).unwrap();
+    let c = WinFs.check_copy(&dst, &src).unwrap();
+    assert!(c.equal);
+    assert_eq!(c.hash, acervo_core::hash::hash_bytes(&data));
+    assert_eq!(c.hash, WinFs.hash_file_uncached(&dst).unwrap());
+    let other = dir.path().join("otro.arw");
+    let mut changed = data.clone();
+    changed[4_500_000] ^= 1;
+    write(&other, &changed);
+    assert!(!WinFs.check_copy(&dst, &other).unwrap().equal);
+    #[allow(clippy::permissions_set_readonly_false)]
+    perm.set_readonly(false);
+    std::fs::set_permissions(&src, perm).unwrap();
+}

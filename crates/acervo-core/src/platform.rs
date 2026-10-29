@@ -6,6 +6,7 @@
 use std::io;
 use std::path::Path;
 
+pub use crate::hash::CopyCheck;
 use crate::model::{DateTime, Hash32, MediaKind, MediaMeta, RgbImage};
 use acervo_meta::Preview;
 
@@ -93,6 +94,22 @@ pub trait FsOps: Send + Sync {
         crate::hash::hash_file_uncached(path)
     }
 
+    /// Como [`FsOps::copy_no_replace`], pero sin llevar los datos al disco: quien llama DEBE
+    /// llamar a [`FsOps::flush_file`] sobre `dst` antes de verificar la copia. Sirve para que
+    /// la importación suelte el disco de origen mientras el de destino termina de escribir
+    /// (ADR-0018). Por defecto, `copy_no_replace` (que ya los lleva).
+    fn copy_no_replace_unflushed(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        self.copy_no_replace(src, dst)
+    }
+
+    /// Relee `copy` del disco físico (sin caché) y la compara byte a byte con `original`.
+    /// Por defecto, `hash_file_uncached(copy)` más `files_equal(original, copy)`; las
+    /// implementaciones reales lo hacen en una sola pasada
+    /// ([`crate::hash::check_copy_uncached`]).
+    fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<CopyCheck> {
+        Ok(CopyCheck { hash: self.hash_file_uncached(copy)?, equal: self.files_equal(original, copy)? })
+    }
+
     /// Lee el archivo completo a memoria (el análisis lo hace una sola vez por archivo y de
     /// ese búfer saca hash, metadatos y miniatura). Por defecto, `std::fs::read`.
     fn read_all(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -133,14 +150,15 @@ pub struct StdFs;
 
 impl FsOps for StdFs {
     fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
-        let mut input = std::fs::File::open(src)?;
-        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
-        io::copy(&mut input, &mut output)?;
-        output.sync_all()?;
-        if let Ok(m) = std::fs::metadata(src).and_then(|m| m.modified()) {
-            let _ = output.set_modified(m);
-        }
-        Ok(())
+        crate::hash::copy_new_file(src, dst, true)
+    }
+
+    fn copy_no_replace_unflushed(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        crate::hash::copy_new_file(src, dst, false)
+    }
+
+    fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<CopyCheck> {
+        crate::hash::check_copy_uncached(copy, original)
     }
 
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {

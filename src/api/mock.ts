@@ -5,11 +5,13 @@
 import type { Backend } from "./backend.ts";
 import type { MediaUrls } from "./media.ts";
 import type {
+  AdjustPreview,
   AppState,
   BatchInfo,
   Category,
   Cluster,
   DateAdjustment,
+  DateSource,
   FaceBox,
   FaceRef,
   Facet,
@@ -674,6 +676,24 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     if (!facesPaused && settings.facesEnabled && facesPending > 0) facesPending = Math.max(0, facesPending - 7);
   }, 1000);
 
+  /** Ajuste de fecha del simulador; el real (y su lectura de nombres) está en Rust. */
+  const mockAdjust = (
+    capture: string | null,
+    originalPath: string,
+    adj: DateAdjustment,
+  ): { date: string | null; source: DateSource; error: string | null } => {
+    if (adj.kind === "set") return { date: parseCivil(adj.date) ? adj.date : null, source: "manual", error: "fecha inválida" };
+    if (adj.kind === "shift") {
+      const date = capture ? shiftText(capture, adj.seconds) : null;
+      return { date, source: "manual", error: date ? null : "no tiene fecha; usa una fecha fija" };
+    }
+    const name = originalPath.split(/[\\/]/).pop() ?? "";
+    const m = /(?:^|\D)((?:19|20)\d{2})[-_]?(\d{2})[-_]?(\d{2})(?:[_ -](\d{2})[.-]?(\d{2})[.-]?(\d{2}))?(?!\d)/.exec(name);
+    const date = m ? `${m[1]}-${m[2]}-${m[3]} ${m[4] ? `${m[4]}:${m[5]}:${m[6]}` : "00:00:00"}` : null;
+    if (!date || !parseCivil(date) || date > "2026-12-31") return { date: null, source: "manual", error: "el nombre original no trae una fecha válida" };
+    return { date, source: m![4] ? "file_name" : "file_name_date_only", error: null };
+  };
+
   const get = (id: number) => {
     const it = byId.get(id);
     if (!it) throw new Error(`No existe el ítem ${id}.`);
@@ -785,6 +805,12 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
         }
       }
     },
+    itemsAdjustPreview: async (ids, adj: DateAdjustment) =>
+      ids.map((id): AdjustPreview => {
+        const it = get(id);
+        const r = mockAdjust(it.capture, it.originalPath, adj);
+        return { id, relPath: it.relPath, current: it.capture, newCapture: r.date, error: r.error };
+      }),
     itemsAdjustDate: async (ids, adj: DateAdjustment) => {
       for (let i = 0; i < ids.length; i++) {
         emit({ job: "adjust", stage: "adjust", done: i, total: ids.length, detail: null, bytesDone: 0, bytesTotal: 0 });
@@ -794,13 +820,13 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       const problems = [];
       for (const id of ids) {
         const it = get(id);
-        const next = adj.kind === "set" ? (parseCivil(adj.date) ? adj.date : null) : it.capture ? shiftText(it.capture, adj.seconds) : null;
-        if (!next) {
-          problems.push({ path: it.relPath, error: "El ítem no tiene fecha: usa una fecha fija." });
+        const r = mockAdjust(it.capture, it.originalPath, adj);
+        if (!r.date) {
+          problems.push({ path: it.relPath, error: r.error ?? "no se pudo ajustar" });
           continue;
         }
-        it.capture = next;
-        it.dateSource = "manual";
+        it.capture = r.date;
+        it.dateSource = r.source;
         if (it.category === "undated") it.category = "dated";
         renamed++;
       }

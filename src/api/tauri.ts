@@ -24,6 +24,7 @@ export function createTauriBackend(): Backend {
     itemDetail: (id) => invoke("item_detail", { id }),
     itemsUpdate: (ids, patch) => invoke("items_update", { ids, patch }),
     itemsAdjustDate: (ids, adjustment) => invoke("items_adjust_date", { ids, adjustment }),
+    itemsAdjustPreview: (ids, adjustment) => invoke("items_adjust_preview", { ids, adjustment }),
     itemReveal: (id) => invoke("item_reveal", { id }),
     itemOpenExternal: (id) => invoke("item_open_external", { id }),
     tagsList: () => invoke("tags_list"),

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use acervo_core::adjust::{adjust_dates, AdjustReport, DateAdjustment};
+use acervo_core::adjust::{adjust_dates, AdjustPreview, AdjustReport, DateAdjustment};
 use acervo_core::analysis_cache::AnalysisCache;
 use acervo_core::db::faces::{Cluster, FaceRef, Person, PersonTarget};
 use acervo_core::execute::{self, BatchInfo, ImportReport, UndoReport};
@@ -199,6 +199,12 @@ pub async fn items_adjust_date(state: St<'_>, ids: Vec<i64>, adjustment: DateAdj
         adjust_dates(&lib, &ids, &adjustment, &st.fs).map_err(err)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn items_adjust_preview(state: St<'_>, ids: Vec<i64>, adjustment: DateAdjustment) -> R<Vec<AdjustPreview>> {
+    let lib = state.require_library()?;
+    blocking(move || acervo_core::adjust::preview(&lib, &ids, &adjustment).map_err(err)).await
 }
 
 fn item_path(lib: &Library, id: i64) -> R<PathBuf> {

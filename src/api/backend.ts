@@ -6,6 +6,7 @@
 // los argumentos se pasan como objeto con las claves indicadas (camelCase).
 
 import type {
+  AdjustPreview,
   AdjustReport,
   AppState,
   BatchInfo,
@@ -67,6 +68,8 @@ export interface Backend {
   itemsUpdate(ids: number[], patch: ItemPatch): Promise<void>;
   // items_adjust_date { ids, adjustment }
   itemsAdjustDate(ids: number[], adjustment: DateAdjustment): Promise<AdjustReport>;
+  // items_adjust_preview { ids, adjustment }  (fecha actual y nueva, sin tocar nada)
+  itemsAdjustPreview(ids: number[], adjustment: DateAdjustment): Promise<AdjustPreview[]>;
   // item_reveal { id }  (abre el Explorador con el archivo seleccionado)
   itemReveal(id: number): Promise<void>;
   // item_open_external { id }  (abre con la app predeterminada del sistema)

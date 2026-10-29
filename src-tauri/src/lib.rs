@@ -60,6 +60,7 @@ pub fn run() {
             commands::item_detail,
             commands::items_update,
             commands::items_adjust_date,
+            commands::items_adjust_preview,
             commands::item_reveal,
             commands::item_open_external,
             commands::tags_list,

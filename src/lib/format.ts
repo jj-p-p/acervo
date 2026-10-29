@@ -90,6 +90,7 @@ const DATE_SOURCE_LABELS: Record<string, string> = {
   sony_xml: "XML de Sony",
   file_name: "nombre del archivo",
   file_name_and_mtime: "nombre del archivo y hora de modificación",
+  file_name_date_only: "día del nombre del archivo (sin hora)",
   manual: "ajustada a mano",
 };
 

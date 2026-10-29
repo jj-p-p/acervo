@@ -67,6 +67,7 @@ test("etiquetas y rutas", () => {
   assert.equal(dirname("C:\\Fotos\\viaje\\IMG_1.JPG"), "C:\\Fotos\\viaje");
   assert.equal(dateSourceLabel(null), "sin fecha confiable");
   assert.equal(dateSourceLabel("exif"), "EXIF de la cámara");
+  assert.equal(dateSourceLabel("file_name_date_only"), "día del nombre del archivo (sin hora)");
   assert.equal(reasonLabel("raw_twin"), "JPG gemelo de un RAW");
   assert.equal(reasonLabel(null), "");
 });

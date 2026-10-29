@@ -94,3 +94,12 @@ test("applyAdjustment: desfase sobre la captura y fecha fija", async () => {
   assert.equal(fromDatetimeLocal("2021-07-01T10:20:33"), "2021-07-01 10:20:33");
   assert.equal(fromDatetimeLocal(""), null);
 });
+
+test("countAdjustable: separa los que cambian de los que quedan como están", async () => {
+  const { countAdjustable } = await import("./datetime.ts");
+  assert.deepEqual(countAdjustable([]), { ok: 0, failed: 0 });
+  assert.deepEqual(
+    countAdjustable([{ newCapture: "2020-11-20 00:00:00" }, { newCapture: null }, { newCapture: "2019-03-12 18:42:07" }]),
+    { ok: 2, failed: 1 },
+  );
+});

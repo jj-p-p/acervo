@@ -204,7 +204,7 @@ fn disk_groups(work: &[SourceFile], fs: &dyn FsOps) -> Vec<DiskGroup> {
 }
 
 /// Unidad de una ruta (`c:`), o la ruta entera en minúsculas si no tiene.
-fn drive_of(p: &Path) -> String {
+pub(crate) fn drive_of(p: &Path) -> String {
     match p.components().next() {
         Some(std::path::Component::Prefix(pre)) => pre.as_os_str().to_string_lossy().to_lowercase(),
         _ => String::from("?"),

@@ -8,7 +8,8 @@ Estado: aceptada. Fecha: 2026-10-27.
   pasan a la biblioteca y lo que no entra va a `.acervo/cuarentena/<lote>/<ruta original>`.
   Acervo **no borra** archivos del usuario en ningún modo; la cuarentena la vacía el usuario
   cuando quiera.
-- **Sin reemplazo, nunca.** Copias con `CopyFileExW` + `COPY_FILE_FAIL_IF_EXISTS`, renombres
+- **Sin reemplazo, nunca.** Copias que abren el destino con `CREATE_NEW` (antes `CopyFileExW` +
+  `COPY_FILE_FAIL_IF_EXISTS`; ver ADR-0018), renombres
   con `MoveFileExW` sin `MOVEFILE_REPLACE_EXISTING`. `std::fs::rename` no se usa porque en
   Windows reemplaza el destino.
 - **Copia verificada.** Se copia a `destino.acervo-parcial`, se relee y se compara el BLAKE3
@@ -49,7 +50,7 @@ Estado: aceptada. Fecha: 2026-10-27.
   movido desde otro disco no se pudo devolver, la copia se conserva y se informa. La
   salvaguarda vive en `remove_own_file`, el único camino de eliminación de copias.
 - **Durabilidad antes de eliminar un origen.** La copia se vacía al disco físico
-  (`FlushFileBuffers` tras `CopyFileExW`), el renombre final se vacía con la carpeta, y antes
+  (`FlushFileBuffers` tras copiarla), el renombre final se vacía con la carpeta, y antes
   de eliminar el origen la copia se relee sin caché (`FILE_FLAG_NO_BUFFERING`). Si algo de
   esto falla, el origen se conserva. Lo mismo al devolver un origen a su disco al deshacer.
 - **Recuperación.** Un `remove_source` pendiente cuyo origen ya no existe solo se da por

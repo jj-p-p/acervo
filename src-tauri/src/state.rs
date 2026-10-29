@@ -81,6 +81,8 @@ pub struct AppState {
     pub faces: Mutex<FaceSlot>,
     pub faces_paused: AtomicBool,
     pub faces_running: AtomicBool,
+    /// Reproducción de videos: decisiones y copias compatibles (ADR-0021).
+    pub videos: Arc<crate::video::Videos>,
     geo: OnceLock<Option<GeoIndex>>,
     pub app: OnceLock<AppHandle>,
 }
@@ -127,6 +129,7 @@ impl AppState {
             faces: Mutex::new(FaceSlot::default()),
             faces_paused: AtomicBool::new(false),
             faces_running: AtomicBool::new(false),
+            videos: Arc::new(crate::video::Videos::default()),
             geo: OnceLock::new(),
             app: OnceLock::new(),
         }
@@ -142,6 +145,16 @@ impl AppState {
 
     pub fn faces_dir(&self) -> PathBuf {
         self.cache.join("faces")
+    }
+
+    /// Copias compatibles de videos y decisiones de reproducción (ADR-0021).
+    pub fn videos_dir(&self) -> PathBuf {
+        self.cache.join("videos")
+    }
+
+    /// Hay un trabajo largo en curso (análisis, importación, deshacer, liberar).
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
     }
 
     /// Caché persistente del análisis (ADR-0017).

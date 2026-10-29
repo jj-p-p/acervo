@@ -39,7 +39,7 @@ fn jpeg(path: &Path) -> Response<Vec<u8>> {
 }
 
 /// Ítem por id: (ruta relativa, tipo, hash).
-fn item(state: &AppState, id: i64) -> Option<(PathBuf, MediaKind, Hash32)> {
+pub(crate) fn item(state: &AppState, id: i64) -> Option<(PathBuf, MediaKind, Hash32)> {
     let lib = state.library()?;
     let row: Option<(String, String, Vec<u8>)> = lib
         .db()
@@ -149,7 +149,22 @@ fn video(state: &AppState, id: i64, range: Option<&str>) -> Response<Vec<u8>> {
     if kind != MediaKind::Video {
         return status(StatusCode::NOT_FOUND, "no es un video");
     }
-    let Ok(mut f) = std::fs::File::open(&path) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+    file_range(&path, video_mime(&path), range)
+}
+
+/// Copia compatible de un video (ADR-0021); 404 si todavía no existe.
+fn proxy(state: &AppState, id: i64, range: Option<&str>) -> Response<Vec<u8>> {
+    let Some((_, kind, hash)) = item(state, id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+    if kind != MediaKind::Video {
+        return status(StatusCode::NOT_FOUND, "no es un video");
+    }
+    let path = crate::video::proxy_path(&state.videos_dir(), &hash);
+    file_range(&path, "video/mp4", range)
+}
+
+/// Sirve un rango de bytes de un archivo.
+fn file_range(path: &Path, mime: &str, range: Option<&str>) -> Response<Vec<u8>> {
+    let Ok(mut f) = std::fs::File::open(path) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     // Sin encabezado Range se responde igual con el primer bloque (206): un video puede pesar
     // gigas y no se carga entero en memoria.
@@ -170,7 +185,7 @@ fn video(state: &AppState, id: i64, range: Option<&str>) -> Response<Vec<u8>> {
     }
     Response::builder()
         .status(StatusCode::PARTIAL_CONTENT)
-        .header(header::CONTENT_TYPE, video_mime(&path))
+        .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_RANGE, format!("bytes {}-{}/{len}", r.start, r.end))
         .header(header::CACHE_CONTROL, "no-store")
@@ -190,6 +205,10 @@ pub fn handle(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         Some(Route::Video(id)) => {
             let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
             video(state, id, range)
+        }
+        Some(Route::Proxy(id)) => {
+            let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
+            proxy(state, id, range)
         }
         None => status(StatusCode::NOT_FOUND, "ruta desconocida"),
     }

@@ -27,6 +27,7 @@ pub mod execute;
 pub mod adjust;
 pub mod xmp;
 pub mod release;
+pub mod verify;
 
 pub mod faces;
 pub mod geo;

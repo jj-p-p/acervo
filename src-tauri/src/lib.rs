@@ -88,6 +88,7 @@ pub fn run() {
             commands::release_groups,
             commands::release_stage,
             commands::release_delete,
+            commands::library_verify,
             commands::people_list,
             commands::person_create,
             commands::face_clusters,

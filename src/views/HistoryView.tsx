@@ -6,6 +6,7 @@ import { useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { Dialog, Empty, JobProgressView, Loading, Notice } from "../components/ui.tsx";
 import { formatInstant, plural } from "../lib/format.ts";
+import { VerifyLibrary } from "./VerifyLibrary.tsx";
 
 const KIND: Record<BatchInfo["kind"], string> = {
   import: "Importación",
@@ -75,6 +76,7 @@ export function HistoryView({ revision, onChanged, onRelease }: Props) {
         <div className="page-head">
           <h1>Historial</h1>
         </div>
+        <VerifyLibrary />
         {result && (
           <div style={{ marginBottom: 14 }}>
             <Notice kind={result.problems.length ? "warn" : "ok"}>

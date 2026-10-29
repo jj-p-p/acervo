@@ -19,6 +19,7 @@ use acervo_core::platform::{FaceEngine, FsOps, Platform};
 use acervo_core::query::{self, Facets, ItemDetail, ItemPatch, MediaQuery, MonthBucket, QueryResult, TagCount};
 use acervo_core::release::{self, ReleaseCandidate, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleaseReport};
 use acervo_core::scan::{self, ScanOptions};
+use acervo_core::verify::{self, VerifyReport};
 use acervo_core::xmp;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -555,6 +556,22 @@ pub async fn release_delete(state: St<'_>, release_batch_id: i64, confirm_count:
         let _log = st.start_log("release");
         let emit = |p| st.emit_progress(JobProgress::from_core("release", p));
         release::release_delete(&lib, release_batch_id, confirm_count, &st.fs, &emit, &st.cancel).map_err(err)
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ verificar biblioteca (ADR-0019)
+
+/// Relee cada archivo de la biblioteca y lo compara con la base. Solo lee.
+#[tauri::command]
+pub async fn library_verify(state: St<'_>) -> R<VerifyReport> {
+    let st = state.inner().clone();
+    let lib = state.require_library()?;
+    blocking(move || {
+        let _job = st.begin_job()?;
+        let _log = st.start_log("verify");
+        let emit = |p| st.emit_progress(JobProgress::from_core("verify", p));
+        verify::verify_library(&lib, &st.fs, &emit, &st.cancel).map_err(err)
     })
     .await
 }

@@ -55,6 +55,14 @@ pub trait Platform: Send + Sync {
     }
 }
 
+/// Tamaño y fecha de modificación (segundos Unix, como [`crate::model::SourceFile`]) de un
+/// archivo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    pub size: u64,
+    pub mtime: Option<i64>,
+}
+
 /// Operaciones de archivo seguras (ADR-0007). Ninguna reemplaza un destino existente.
 pub trait FsOps: Send + Sync {
     /// Copia preservando la fecha de modificación. Falla con `AlreadyExists` si `dst` existe.
@@ -108,6 +116,12 @@ pub trait FsOps: Send + Sync {
     /// ([`crate::hash::check_copy_uncached`]).
     fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<CopyCheck> {
         Ok(CopyCheck { hash: self.hash_file_uncached(copy)?, equal: self.files_equal(original, copy)? })
+    }
+
+    /// Tamaño y fecha de modificación de un archivo regular, sin leer su contenido (mover en
+    /// el mismo volumen, ADR-0019). Por defecto, [`crate::scan::file_stamp`].
+    fn file_stamp(&self, path: &Path) -> io::Result<FileStamp> {
+        crate::scan::file_stamp(path)
     }
 
     /// Lee el archivo completo a memoria (el análisis lo hace una sola vez por archivo y de

@@ -4,7 +4,10 @@
 //! - Ningún destino existente se reemplaza (`copy_no_replace`, `rename_no_replace`).
 //! - Toda copia se verifica releyendo el destino y comparando el BLAKE3 antes de darla por
 //!   buena; el destino final solo aparece por renombre desde `.acervo-parcial`.
-//! - Mover en el mismo volumen es un renombre verificado. Mover entre volúmenes es copia
+//! - Mover en el mismo volumen es un renombre, que no toca los datos: antes y después se
+//!   comprueba que tamaño y fecha de modificación son los del análisis (o, si el análisis no
+//!   tiene la fecha, se relee el archivo y se compara el BLAKE3); si no, el archivo queda en
+//!   su lugar (ADR-0019). Mover entre volúmenes es copia
 //!   verificada, comparación byte a byte contra el origen y, solo si coincide, eliminación
 //!   del origen (operación `remove_source`, por la salvaguarda
 //!   [`crate::library::remove_source_after_copy`]). Deshacer lo devuelve a su disco con la
@@ -16,9 +19,10 @@
 //! Paralelismo (ADR-0018): varios hilos importan a la vez, cada uno una unidad (un principal
 //! y después sus compañeros). Cada disco físico tiene turnos para las operaciones pesadas
 //! (uno si es mecánico): el de origen mientras se copia, el de la biblioteca mientras se
-//! relee. El diario se escribe en transacciones cortas, nunca con la base tomada durante una
-//! operación de disco, y el `seq` de cada entrada es el de una ejecución de un solo hilo. Las
-//! garantías de arriba valen igual para cada archivo.
+//! relee (un renombre en el mismo volumen no toma turno: solo toca metadatos). El diario se
+//! escribe en transacciones cortas, nunca con la base tomada durante una operación de disco,
+//! y el `seq` de cada entrada es el de una ejecución de un solo hilo. Las garantías de arriba
+//! valen igual para cada archivo.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -40,7 +44,7 @@ use crate::model::{
     Analyzed, Cancel, Format, Hash32, ImportMode, MediaKind, Plan, PlanAction,
     Progress,
 };
-use crate::platform::FsOps;
+use crate::platform::{FileStamp, FsOps};
 
 /// Margen de espacio libre que se exige además de lo que se va a escribir.
 pub const SPACE_MARGIN: u64 = 1 << 30;
@@ -414,8 +418,22 @@ fn verified_copy(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()>
     result
 }
 
-/// Renombre de un original del mismo volumen hacia la biblioteca, con verificación. Si el
-/// contenido no es el analizado, se devuelve a su lugar.
+const CHANGED_LEFT_IN_PLACE: &str = "el archivo cambió desde el análisis; se dejó en su lugar";
+
+/// Tamaño y fecha que el análisis registró para el origen de la entrada `i`, si sirven para
+/// comprobarlo sin leerlo: hace falta la fecha y que el análisis sea de ese mismo archivo.
+fn analysed_stamp(ctx: &Ctx, i: usize) -> Option<FileStamp> {
+    let e = &ctx.plan.entries[i];
+    let file = &ctx.analyzed.get(e.source_index)?.file;
+    let mtime = file.mtime?;
+    (file.path == e.source && file.size == e.size).then_some(FileStamp { size: e.size, mtime: Some(mtime) })
+}
+
+/// Renombre de un original del mismo volumen hacia la biblioteca (ADR-0019). El renombre no
+/// toca los datos, así que basta comprobar que el archivo es el analizado: si el análisis
+/// registró su fecha, se comparan tamaño y fecha de modificación antes y después de renombrar
+/// (sin leerlo); si no, se relee el archivo movido y se compara su BLAKE3. Si no es el
+/// analizado, no se mueve o se devuelve a su lugar.
 fn verified_move(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()> {
     let (lib, fs) = (ctx.lib, ctx.fs);
     let src = &ctx.plan.entries[i].source;
@@ -423,13 +441,28 @@ fn verified_move(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()>
     if let Some(parent) = dst.parent() {
         fs.create_dir_all(parent)?;
     }
-    // La relectura del archivo movido es la operación pesada, en el disco de la biblioteca.
-    let _slot = ctx.disks.slots[ctx.disks.library].enter();
-    fs.rename_no_replace(src, &dst)?;
-    let ok = fs.hash_file(&dst).map(|h| h == hash).unwrap_or(false);
+    let ok = match analysed_stamp(ctx, i) {
+        Some(expected) => {
+            // Solo metadatos: no hace falta turno de disco.
+            if fs.file_stamp(src)? != expected {
+                return Err(Error::Invalid(CHANGED_LEFT_IN_PLACE.into()));
+            }
+            fs.rename_no_replace(src, &dst)?;
+            // Otra vez sobre el archivo ya movido: cierra la ventana entre la comprobación y el
+            // renombre (el renombre conserva la fecha de modificación).
+            fs.file_stamp(&dst).map(|s| s == expected).unwrap_or(false)
+        }
+        None => {
+            // Sin fecha del análisis, relectura completa: la operación pesada, en el disco de
+            // la biblioteca.
+            let _slot = ctx.disks.slots[ctx.disks.library].enter();
+            fs.rename_no_replace(src, &dst)?;
+            fs.hash_file(&dst).map(|h| h == hash).unwrap_or(false)
+        }
+    };
     if !ok {
         return match fs.rename_no_replace(&dst, src) {
-            Ok(()) => Err(Error::Invalid("el archivo cambió desde el análisis; se dejó en su lugar".into())),
+            Ok(()) => Err(Error::Invalid(CHANGED_LEFT_IN_PLACE.into())),
             Err(e) => Err(Error::Invalid(format!(
                 "el archivo cambió desde el análisis y no se pudo devolver a su lugar ({e}); quedó en {}",
                 dst.display()

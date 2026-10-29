@@ -416,11 +416,12 @@ export type JobStage =
   | "adjust"
   | "recover"
   | "stage"
-  | "delete";
+  | "delete"
+  | "verify";
 
 /** Evento `job-progress`. */
 export interface JobProgress {
-  job: "analyze" | "execute" | "undo" | "faces" | "thumbs" | "adjust" | "release";
+  job: "analyze" | "execute" | "undo" | "faces" | "thumbs" | "adjust" | "release" | "verify";
   stage: JobStage;
   done: number;
   total: number;
@@ -500,5 +501,27 @@ export interface ReleaseReport {
   deleted: number;
   bytes: number;
   skipped: Problem[];
+  cancelled: boolean;
+}
+
+// ---------------------------------------------------------------- verificar biblioteca (ADR-0019)
+
+/** missing: no está en su ruta; mismatch: su contenido no es el importado; unreadable: no se pudo leer. */
+export type VerifyIssue = "missing" | "mismatch" | "unreadable";
+
+export interface VerifyProblem {
+  /** Ruta relativa a la biblioteca (separador `/`). */
+  relPath: string;
+  issue: VerifyIssue;
+  companion: boolean;
+  detail: string | null;
+}
+
+export interface VerifyReport {
+  total: number;
+  checked: number;
+  ok: number;
+  bytes: number;
+  problems: VerifyProblem[];
   cancelled: boolean;
 }

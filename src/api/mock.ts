@@ -1081,6 +1081,31 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       return { releaseBatchId, staged, deleted: staged, bytes: staged * 8_700_000, skipped: [], cancelled: false };
     },
 
+    libraryVerify: async () => {
+      // Simulación: todo coincide salvo el primer ítem, cuyo contenido cambió.
+      cancel = false;
+      jobPaused = false;
+      lastProgress = null;
+      const items = db.items.slice(0, 200);
+      const total = items.length;
+      const sizeOf = 8_700_000;
+      log("verify", "info", `Verificar biblioteca: ${total} archivos; solo lectura`);
+      let checked = 0;
+      for (const it of items) {
+        await waitWhilePaused();
+        if (cancel) break;
+        checked++;
+        if (checked % 10 === 0 || checked === total) {
+          emit({ job: "verify", stage: "verify", done: checked, total, detail: it.relPath, bytesDone: checked * sizeOf, bytesTotal: total * sizeOf });
+          await sleep(30);
+        }
+      }
+      const problems =
+        checked > 0 && items[0] ? [{ relPath: items[0].relPath, issue: "mismatch" as const, companion: false, detail: null }] : [];
+      for (const p of problems) log("verify", "error", `${p.relPath}: su contenido no coincide con el importado`);
+      return { total, checked, ok: checked - problems.length, bytes: checked * sizeOf, problems, cancelled: cancel };
+    },
+
     peopleList: async () =>
       db.people.map((p) => {
         const faces = db.faces.filter((f) => f.personId === p.id);

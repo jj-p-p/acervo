@@ -126,6 +126,7 @@ pub fn file_name(job: &str, local: DateTime) -> String {
         "analyze" => "analisis",
         "execute" => "importacion",
         "release" => "eliminar-clones",
+        "verify" => "verificar-biblioteca",
         other => other,
     };
     format!(

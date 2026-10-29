@@ -443,7 +443,7 @@ pub struct Plan {
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     /// Etapa: "scan", "analyze", "dedupe", "near", "plan", "execute", "undo", "faces",
-    /// "thumbs", "adjust", "recover".
+    /// "thumbs", "adjust", "recover", "verify".
     pub stage: &'static str,
     pub done: u64,
     pub total: u64,

@@ -63,7 +63,7 @@ pub fn classify(ext: &str) -> FileClass {
     }
 }
 
-/// Nombres de carpeta que nunca se recorren (comparación sin distinguir mayúsculas).
+/// Nombres de carpeta que nunca se recorren, estén donde estén (sin distinguir mayúsculas).
 const EXCLUDED_NAMES: &[&str] = &[
     "$recycle.bin",
     "system volume information",
@@ -71,17 +71,25 @@ const EXCLUDED_NAMES: &[&str] = &[
     "appdata",
     "node_modules",
     ".git",
-    "windows",
-    "programdata",
     // Preparación de "Eliminar clones" (y su nombre anterior): lo que hay ahí ya se decidió
     // eliminar y no debe volver a entrar a la biblioteca (revisión, hallazgo 10).
     "acervo - clones por eliminar",
     "acervo - para liberar",
 ];
 
-fn excluded_by_name(name: &str) -> bool {
+/// Carpetas del sistema: se saltan solo en la raíz de un disco (`C:\Windows`). Más abajo son
+/// carpetas del usuario, como un respaldo de fondos de pantalla en `...\Fondos\windows`.
+const SYSTEM_ROOT_NAMES: &[&str] = &["windows", "programdata"];
+
+/// `true` si la carpeta `dir` no se recorre por su nombre.
+fn excluded_dir(dir: &Path) -> bool {
+    let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { return false };
     let n = name.to_lowercase();
-    EXCLUDED_NAMES.contains(&n.as_str()) || n.starts_with("program files")
+    if EXCLUDED_NAMES.contains(&n.as_str()) {
+        return true;
+    }
+    let at_volume_root = dir.parent().is_some_and(|p| p.parent().is_none());
+    at_volume_root && (SYSTEM_ROOT_NAMES.contains(&n.as_str()) || n.starts_with("program files"))
 }
 
 /// Clave de comparación de rutas: absoluta, separador `\`, minúsculas, sin separador final.
@@ -162,10 +170,8 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
                     continue;
                 }
             }
-        } else if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {
-            if excluded_by_name(name) {
-                continue;
-            }
+        } else if excluded_dir(&dir) {
+            continue;
         }
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
@@ -295,16 +301,27 @@ mod tests {
         touch(&r.join("node_modules/x.png"));
         touch(&r.join("AppData/y.png"));
         touch(&r.join(".acervo/z.jpg"));
-        touch(&r.join("Program Files (x86)/w.jpg"));
         touch(&r.join("$RECYCLE.BIN/v.jpg"));
         touch(&r.join("c/notes.txt"));
+        // Debajo de una carpeta del usuario, "windows" es una carpeta más.
+        touch(&r.join("Fondos/windows/w.png"));
         let res = run(&[r.to_path_buf()], &ScanOptions::default());
-        assert_eq!(names(&res, r), vec!["a/1.jpg", "a/b/2.ARW", "c/notes.txt"]);
-        assert_eq!(res.files[1].ext, "arw");
-        assert_eq!(res.files[1].class, FileClass::Media(MediaKind::Raw));
-        assert_eq!(res.files[2].class, FileClass::Other);
-        assert!(res.files[0].mtime.is_some());
-        assert_eq!(res.files[0].size, 1);
+        assert_eq!(names(&res, r), vec!["Fondos/windows/w.png", "a/1.jpg", "a/b/2.ARW", "c/notes.txt"]);
+        assert_eq!(res.files[2].ext, "arw");
+        assert_eq!(res.files[2].class, FileClass::Media(MediaKind::Raw));
+        assert_eq!(res.files[3].class, FileClass::Other);
+        assert!(res.files[1].mtime.is_some());
+        assert_eq!(res.files[1].size, 1);
+    }
+
+    #[test]
+    fn system_folders_are_skipped_only_at_a_volume_root() {
+        for p in [r"C:\Windows", r"D:\Program Files", r"D:\Program Files (x86)", r"E:\ProgramData", r"E:\x\AppData"] {
+            assert!(excluded_dir(Path::new(p)), "{p}");
+        }
+        for p in [r"E:\RESP\Fondos\windows", r"E:\Respaldo\Program Files", r"E:\a\programdata", r"E:\Fotos"] {
+            assert!(!excluded_dir(Path::new(p)), "{p}");
+        }
     }
 
     #[test]

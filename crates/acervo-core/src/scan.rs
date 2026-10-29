@@ -126,6 +126,17 @@ fn mtime_unix(meta: &std::fs::Metadata) -> Option<i64> {
     }
 }
 
+/// Tamaño y fecha de modificación de un archivo regular, sin leer su contenido y con la misma
+/// fecha (segundos Unix) que guarda el escaneo. No sigue enlaces: un enlace o una carpeta es
+/// un error (ADR-0019).
+pub fn file_stamp(path: &Path) -> std::io::Result<crate::platform::FileStamp> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no es un archivo regular"));
+    }
+    Ok(crate::platform::FileStamp { size: meta.len(), mtime: mtime_unix(&meta) })
+}
+
 /// Recorre las raíces. Raíces superpuestas no duplican archivos. Las raíces mismas no se
 /// descartan por oculto ni por nombre (el usuario las eligió), pero sí si están debajo de la
 /// biblioteca o de una carpeta excluida.

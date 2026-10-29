@@ -91,6 +91,13 @@ pub fn analyzed(path: &Path, kind: MediaKind, meta: Option<MediaMeta>) -> Analyz
     }
 }
 
+/// Con la fecha de modificación que registra el escaneo (sin ella, mover en el mismo volumen
+/// relee el archivo; ADR-0019).
+pub fn stamped(mut a: Analyzed) -> Analyzed {
+    a.file.mtime = acervo_core::scan::file_stamp(&a.file.path).unwrap().mtime;
+    a
+}
+
 pub fn companion(path: &Path, kind: CompanionKind) -> Analyzed {
     let mut a = analyzed(path, MediaKind::Image, None);
     a.file.class = FileClass::Companion(kind);
@@ -199,9 +206,14 @@ pub struct TestFs {
     pub stale_cache: bool,
     /// Vaciar una carpeta al disco falla.
     pub fail_flush_dir: bool,
+    /// Tras el N-ésimo renombre (desde 1) se agrega un byte al DESTINO (simula que el usuario
+    /// editó el archivo justo cuando se movía).
+    pub edit_after_rename: Option<usize>,
     pub copies: AtomicUsize,
     pub renames: AtomicUsize,
     pub removed: Mutex<Vec<PathBuf>>,
+    /// Archivos que se leyeron completos con `hash_file`, en orden.
+    pub hashed: Mutex<Vec<PathBuf>>,
 }
 
 impl Default for TestFs {
@@ -216,9 +228,11 @@ impl Default for TestFs {
             free: u64::MAX / 2,
             stale_cache: false,
             fail_flush_dir: false,
+            edit_after_rename: None,
             copies: AtomicUsize::new(0),
             renames: AtomicUsize::new(0),
             removed: Mutex::new(Vec::new()),
+            hashed: Mutex::new(Vec::new()),
         }
     }
 }
@@ -261,7 +275,13 @@ impl FsOps for TestFs {
         if self.volume(src) != self.volume(dst) {
             return Err(io::Error::other("no se puede renombrar entre volúmenes"));
         }
-        StdFs.rename_no_replace(src, dst)
+        StdFs.rename_no_replace(src, dst)?;
+        if self.edit_after_rename == Some(n) {
+            let mut b = std::fs::read(dst)?;
+            b.push(b'!');
+            std::fs::write(dst, b)?;
+        }
+        Ok(())
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
@@ -286,6 +306,7 @@ impl FsOps for TestFs {
     }
 
     fn hash_file(&self, path: &Path) -> io::Result<Hash32> {
+        self.hashed.lock().unwrap().push(path.to_path_buf());
         hash_file(path)
     }
 

@@ -6,12 +6,12 @@ use std::path::Path;
 
 use acervo_core::faces::resize;
 use acervo_core::model::{DateTime, MediaKind, MediaMeta, RgbImage};
-use acervo_core::platform::Platform;
+use acervo_core::platform::{Platform, VideoFrame};
 use acervo_meta::Preview;
 
 use crate::orient::{already_rotated, apply_orientation};
 use crate::wic::{self, fit};
-use crate::{shell, tz};
+use crate::{shell, tz, video};
 
 /// Tope de lectura de una vista previa incrustada.
 const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
@@ -204,5 +204,14 @@ impl Platform for WinPlatform {
 
     fn encode_jpeg(&self, img: &RgbImage, out: &Path, quality: u8) -> io::Result<()> {
         wic::encode_jpeg(img, out, quality)
+    }
+
+    fn video_frames(
+        &self,
+        path: &Path,
+        max_px: u32,
+        pick: &dyn Fn(Option<u64>) -> Vec<u64>,
+    ) -> io::Result<Vec<VideoFrame>> {
+        video::video_frames(path, max_px, pick)
     }
 }

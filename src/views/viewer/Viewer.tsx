@@ -1,13 +1,13 @@
-// Visor a pantalla completa: vista previa grande o video, zoom y panel de metadatos (las caras
-// se listan en el panel, sin recuadros sobre la foto).
+// Visor a pantalla completa: vista previa grande o video, zoom y panel de metadatos. Las caras
+// se listan en el panel; solo la que se elige ahí se remarca sobre la foto.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ItemDetail, ItemSummary, Person } from "../../api/types.ts";
 import { media } from "../../api/media.ts";
 import { useApp, useCall } from "../../context.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { Loading, Stars } from "../../components/ui.tsx";
-import { nextRating, nextZoom, stepIndex } from "../../lib/view.ts";
+import { containRect, faceRect, nextRating, nextZoom, orientedSize, stepIndex } from "../../lib/view.ts";
 import {
   cameraLabel,
   companionLabel,
@@ -46,9 +46,13 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   const [fullSrc, setFullSrc] = useState<string | null>(null);
   const [videoError, setVideoError] = useState(false);
   const [faceOpen, setFaceOpen] = useState<number | null>(null);
+  // Cara remarcada sobre la foto (clic en su fila del panel).
+  const [marked, setMarked] = useState<number | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [adjusting, setAdjusting] = useState(false);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const [stage, setStage] = useState({ w: 0, h: 0 });
+  const stageRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => ensure(index), [index, ensure]);
 
@@ -69,12 +73,21 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
     setFullSrc(null);
     setVideoError(false);
     setFaceOpen(null);
+    setMarked(null);
     if (id !== null) void reloadDetail();
   }, [id]);
 
   useEffect(() => {
     void backend.peopleList().then(setPeople, () => setPeople([]));
   }, [backend]);
+
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setStage({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const update = async (patch: Parameters<typeof backend.itemsUpdate>[1]) => {
     if (!detail) return;
@@ -118,10 +131,16 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   }, [zoom, fullSrc, isVideoItem, id]);
 
   const isVideo = summary?.kind === "video";
+  // Cara elegida en el panel, remarcada sobre la foto con el mismo zoom y desplazamiento.
+  const dims = detail ? orientedSize(detail.width, detail.height, detail.orientation) : null;
+  const imgRect = dims ? containRect(stage.w, stage.h, dims[0], dims[1]) : null;
+  const markedId = marked ?? faceOpen;
+  const highlighted = markedId !== null && !isVideo ? detail?.faces.find((f) => f.id === markedId) : undefined;
 
   return (
     <div className="viewer" role="dialog" aria-modal="true" aria-label="Visor">
       <div
+        ref={stageRef}
         className={`viewer-stage${zoom > 1 ? " zoomed" : ""}`}
         onWheel={(e) => {
           if (isVideo) return;
@@ -189,6 +208,14 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
                 backgroundSize: "contain",
               }}
             />
+            {highlighted && imgRect && (
+              <div className="face-layer" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }} aria-hidden="true">
+                {(() => {
+                  const r = faceRect(highlighted, imgRect);
+                  return <div className="face-box" style={{ left: r.x, top: r.y, width: r.w, height: r.h, borderWidth: 2 / zoom }} />;
+                })()}
+              </div>
+            )}
           </>
         )}
 
@@ -339,6 +366,8 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
                       personName={f.personName}
                       people={people}
                       open={faceOpen === f.id}
+                      marked={markedId === f.id}
+                      onMark={() => setMarked(marked === f.id ? null : f.id)}
                       onOpen={() => setFaceOpen(faceOpen === f.id ? null : f.id)}
                       onDone={async () => {
                         setFaceOpen(null);
@@ -408,6 +437,8 @@ function FaceRow(props: {
   personName: string | null;
   people: Person[];
   open: boolean;
+  marked: boolean;
+  onMark: () => void;
   onOpen: () => void;
   onDone: () => void | Promise<void>;
 }) {
@@ -429,8 +460,15 @@ function FaceRow(props: {
   return (
     <div className="stack" style={{ gap: 6 }}>
       <div className="row">
-        <img src={media.face(props.faceId)} alt="" width={36} height={36} style={{ borderRadius: 18 }} />
-        <span className="ellipsis">{props.personName ?? <span className="faint">Sin nombre</span>}</span>
+        <button
+          className={`face-row-mark${props.marked ? " marked" : ""}`}
+          onClick={props.onMark}
+          aria-pressed={props.marked}
+          title="Remarcar en la foto"
+        >
+          <img src={media.face(props.faceId)} alt="" width={36} height={36} />
+          <span className="ellipsis">{props.personName ?? <span className="faint">Sin nombre</span>}</span>
+        </button>
         <span className="spacer" />
         <button className="btn btn-sm" onClick={props.onOpen} aria-expanded={props.open}>
           {props.personId === null ? "Nombrar" : "Cambiar"}

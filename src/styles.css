@@ -1018,6 +1018,48 @@ label.check input {
   -webkit-user-drag: none;
 }
 
+/* Fila de cara del panel: clic para remarcarla en la foto. */
+.face-row-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 6px 2px 2px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.face-row-mark img {
+  border-radius: 18px;
+  flex: none;
+}
+
+.face-row-mark:hover {
+  border-color: var(--border);
+}
+
+.face-row-mark.marked {
+  border-color: var(--accent);
+}
+
+/* Cara elegida en el panel: capa con el mismo zoom y desplazamiento que la foto. */
+.face-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.face-box {
+  position: absolute;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+}
+
 .viewer-video {
   max-width: 100%;
   max-height: 100%;

@@ -49,11 +49,13 @@ UPDATE items SET thumb_w = CASE WHEN orientation BETWEEN 5 AND 8 THEN height ELS
  WHERE width IS NOT NULL AND height IS NOT NULL;
 "#;
 
-/// v4: caras en videos (ADR-0020). `frame_ms` es el instante del fotograma de donde salió la
-/// cara (NULL en fotos). Las versiones anteriores marcaban los videos como procesados sin
-/// mirarlos: vuelven a la cola los que no tienen caras.
+/// v4: caras en videos y asignación automática (ADR-0020). `frame_ms` es el instante del
+/// fotograma de donde salió la cara (NULL en fotos); `auto_assigned` marca las caras que el
+/// trabajador asignó solo a una persona. Las versiones anteriores marcaban los videos como
+/// procesados sin mirarlos: vuelven a la cola los que no tienen caras.
 const MIGRATION_4: &str = r#"
 ALTER TABLE faces ADD COLUMN frame_ms INTEGER;
+ALTER TABLE faces ADD COLUMN auto_assigned INTEGER NOT NULL DEFAULT 0;
 UPDATE items SET faces_state = 0
  WHERE kind = 'video' AND faces_state != 0
    AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.item_id = items.id);

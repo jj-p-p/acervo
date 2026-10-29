@@ -12,9 +12,18 @@
 //! - Los clones y lo excluido no se tocan durante la importación, en ningún modo.
 //! - Cada operación queda en el diario (`ops`) como `pending` antes de tocar el disco y como
 //!   `done` después, junto con el ítem en la misma transacción.
+//!
+//! Paralelismo (ADR-0018): varios hilos importan a la vez, cada uno una unidad (un principal
+//! y después sus compañeros). Cada disco físico tiene turnos para las operaciones pesadas
+//! (uno si es mecánico): el de origen mientras se copia, el de la biblioteca mientras se
+//! relee. El diario se escribe en transacciones cortas, nunca con la base tomada durante una
+//! operación de disco, y el `seq` de cada entrada es el de una ejecución de un solo hilo. Las
+//! garantías de arriba valen igual para cada archivo.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Condvar, Mutex};
 
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -208,9 +217,160 @@ fn same_volume(fs: &dyn FsOps, a: &Path, b: &Path) -> bool {
     fs.same_volume(a, b).unwrap_or(false)
 }
 
+/// Hilos de la importación (ADR-0018). Con discos mecánicos, uno copia mientras otro verifica
+/// y los demás escriben en el diario; con SSD, todos trabajan a la vez.
+pub const EXEC_WORKERS: usize = 4;
+/// Operaciones de disco pesadas (copiar, releer) a la vez en un disco sin penalización por
+/// búsqueda. En uno mecánico o desconocido, una sola: dos lecturas a la vez obligan al
+/// cabezal a saltar y rinden menos que una.
+const SSD_SLOTS: usize = 4;
+
+/// Turnos de un disco físico: cuántas operaciones pesadas puede haber a la vez en él.
+struct DiskSlots {
+    free: Mutex<usize>,
+    freed: Condvar,
+}
+
+/// Turno tomado; se devuelve al soltarlo (también si el hilo entra en pánico).
+struct Slot<'a>(&'a DiskSlots);
+
+impl DiskSlots {
+    fn new(n: usize) -> Self {
+        Self { free: Mutex::new(n.max(1)), freed: Condvar::new() }
+    }
+
+    /// Espera un turno. Nunca se espera un turno teniendo otro ni con la base tomada, así que
+    /// no hay ciclos: quien tiene un turno siempre termina su operación y lo devuelve.
+    fn enter(&self) -> Slot<'_> {
+        let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        while *free == 0 {
+            free = self.freed.wait(free).unwrap_or_else(|e| e.into_inner());
+        }
+        *free -= 1;
+        Slot(self)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.0.freed.notify_one();
+    }
+}
+
+/// Discos físicos que toca la importación: el de cada origen y el de la biblioteca.
+struct Disks {
+    slots: Vec<DiskSlots>,
+    /// Clave y si es mecánico (o desconocido), por disco, para el registro.
+    info: Vec<(String, bool)>,
+    /// Disco del origen de cada entrada del plan.
+    of_entry: Vec<usize>,
+    library: usize,
+}
+
+impl Disks {
+    /// La identidad del disco se consulta una vez por carpeta, como en el análisis.
+    fn new(fs: &dyn FsOps, plan: &Plan, actions: &[Option<(Action, String)>], root: &Path) -> Self {
+        let mut d = Disks { slots: Vec::new(), info: Vec::new(), of_entry: vec![0; plan.entries.len()], library: 0 };
+        let mut by_key: HashMap<String, usize> = HashMap::new();
+        let mut by_dir: HashMap<PathBuf, usize> = HashMap::new();
+        let mut disk_of = |dir: &Path, d: &mut Disks| -> usize {
+            if let Some(&n) = by_dir.get(dir) {
+                return n;
+            }
+            let key = fs.device_key(dir).unwrap_or_else(|| crate::pipeline::drive_of(dir));
+            let n = *by_key.entry(key.clone()).or_insert_with(|| {
+                // Desconocido cuenta como mecánico: un turno nunca rinde peor que varios.
+                let rotational = fs.is_rotational(dir).unwrap_or(true);
+                d.slots.push(DiskSlots::new(if rotational { 1 } else { SSD_SLOTS }));
+                d.info.push((key, rotational));
+                d.slots.len() - 1
+            });
+            by_dir.insert(dir.to_path_buf(), n);
+            n
+        };
+        d.library = disk_of(root, &mut d);
+        for (i, e) in plan.entries.iter().enumerate() {
+            if actions[i].is_some() {
+                let dir = e.source.parent().unwrap_or(&e.source);
+                d.of_entry[i] = disk_of(dir, &mut d);
+            }
+        }
+        d
+    }
+
+    fn describe(&self) -> String {
+        self.info
+            .iter()
+            .map(|(k, rot)| format!("{k} ({})", if *rot { "mecánico o desconocido, 1 a la vez" } else { "SSD, 4 a la vez" }))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Lo que comparten los hilos de una importación.
+struct Ctx<'a> {
+    lib: &'a Library,
+    plan: &'a Plan,
+    analyzed: &'a [Analyzed],
+    actions: &'a [Option<(Action, String)>],
+    family_of: &'a HashMap<u32, i64>,
+    /// Posición de cada entrada en el orden secuencial (principales y luego compañeros): es
+    /// el `seq` del diario, el mismo que tendría una ejecución de un solo hilo.
+    seq_of: &'a [usize],
+    batch: i64,
+    added_at: &'a str,
+    fs: &'a dyn FsOps,
+    cancel: &'a Cancel,
+    disks: &'a Disks,
+    /// Unidades de trabajo: un principal seguido de sus compañeros (o un compañero huérfano).
+    units: &'a [Vec<usize>],
+    next: AtomicUsize,
+    /// Un error grave (la base no responde) o un pánico: nadie empieza otra unidad.
+    stop: AtomicBool,
+}
+
+/// Cómo terminó una entrada.
+enum Outcome {
+    Imported,
+    Companion,
+    Failed(String),
+}
+
+struct EntryResult {
+    seq: usize,
+    size: u64,
+    path: String,
+    outcome: Outcome,
+    /// Ítem creado (principal importado), para sus compañeros.
+    item: Option<i64>,
+    /// Bytes nuevos escritos en la biblioteca.
+    bytes: u64,
+    /// Mover entre volúmenes: origen eliminado (`Ok`) o conservado con el motivo.
+    source: Option<std::result::Result<(), String>>,
+}
+
+enum Msg {
+    Done(EntryResult),
+    Fatal(Error),
+}
+
+/// Si el hilo termina en pánico, los demás no empiezan otra unidad (como un corte).
+struct StopOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Copia verificada `src → <dst>.acervo-parcial → <dst>`. Si algo falla, limpia el parcial
 /// propio (por la salvaguarda) y devuelve el error.
-fn verified_copy(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Path, dst_rel: &str, hash: Hash32) -> Result<()> {
+fn verified_copy(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()> {
+    let (lib, fs) = (ctx.lib, ctx.fs);
+    let src = &ctx.plan.entries[i].source;
     let dst = lib.abs(dst_rel);
     let tmp = partial_path(lib, dst_rel);
     if let Some(parent) = dst.parent() {
@@ -219,8 +379,21 @@ fn verified_copy(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Path, dst_rel:
     if fs.exists(&dst) {
         return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "el destino ya existe")));
     }
-    fs.copy_no_replace(src, &tmp)?;
+    // Turno del disco de origen solo mientras se leen sus datos.
+    let copied = {
+        let _slot = ctx.disks.slots[ctx.disks.of_entry[i]].enter();
+        fs.copy_no_replace_unflushed(src, &tmp)
+    };
+    if let Err(e) = copied {
+        // Un parcial que ya estaba (AlreadyExists) no es de esta copia: no se toca.
+        if e.kind() != std::io::ErrorKind::AlreadyExists && fs.exists(&tmp) {
+            let _ = remove_own_file(lib, fs, ctx.batch, dst_rel, OwnFile::Partial);
+        }
+        return Err(e.into());
+    }
     let result = (|| -> Result<()> {
+        // Los datos al disco físico antes de verificar (revisión, hallazgo 2).
+        fs.flush_file(&tmp)?;
         let got = fs.hash_file(&tmp)?;
         if got != hash {
             return Err(Error::Invalid(
@@ -236,18 +409,22 @@ fn verified_copy(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Path, dst_rel:
         Ok(())
     })();
     if result.is_err() && fs.exists(&tmp) {
-        let _ = remove_own_file(lib, fs, batch, dst_rel, OwnFile::Partial);
+        let _ = remove_own_file(lib, fs, ctx.batch, dst_rel, OwnFile::Partial);
     }
     result
 }
 
 /// Renombre de un original del mismo volumen hacia la biblioteca, con verificación. Si el
 /// contenido no es el analizado, se devuelve a su lugar.
-fn verified_move(lib: &Library, fs: &dyn FsOps, src: &Path, dst_rel: &str, hash: Hash32) -> Result<()> {
+fn verified_move(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()> {
+    let (lib, fs) = (ctx.lib, ctx.fs);
+    let src = &ctx.plan.entries[i].source;
     let dst = lib.abs(dst_rel);
     if let Some(parent) = dst.parent() {
         fs.create_dir_all(parent)?;
     }
+    // La relectura del archivo movido es la operación pesada, en el disco de la biblioteca.
+    let _slot = ctx.disks.slots[ctx.disks.library].enter();
     fs.rename_no_replace(src, &dst)?;
     let ok = fs.hash_file(&dst).map(|h| h == hash).unwrap_or(false);
     if !ok {
@@ -262,7 +439,7 @@ fn verified_move(lib: &Library, fs: &dyn FsOps, src: &Path, dst_rel: &str, hash:
     Ok(())
 }
 
-/// Ejecuta el plan. Ver las garantías del módulo.
+/// Ejecuta el plan con [`EXEC_WORKERS`] hilos. Ver las garantías del módulo.
 #[allow(clippy::too_many_arguments)]
 pub fn execute(
     lib: &Library,
@@ -273,6 +450,25 @@ pub fn execute(
     fs: &dyn FsOps,
     progress: &dyn Fn(Progress),
     cancel: &Cancel,
+) -> Result<ImportReport> {
+    execute_with_workers(lib, plan, analyzed, mode, sources, fs, progress, cancel, EXEC_WORKERS)
+}
+
+/// [`execute`] con un número de hilos dado (1 = de a un archivo). El resultado (ítems,
+/// rutas, familias, estados y `seq` del diario, informe) no depende del número de hilos;
+/// solo cambian el orden de los identificadores de fila y el de las líneas del registro.
+/// `progress` se llama siempre desde el hilo que llama a esta función.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_with_workers(
+    lib: &Library,
+    plan: &Plan,
+    analyzed: &[Analyzed],
+    mode: ImportMode,
+    sources: &[PathBuf],
+    fs: &dyn FsOps,
+    progress: &dyn Fn(Progress),
+    cancel: &Cancel,
+    workers: usize,
 ) -> Result<ImportReport> {
     let _job = lib.begin_job("importar")?;
     let root = lib.root().to_path_buf();
@@ -355,7 +551,9 @@ pub fn execute(
     };
     report.batch_id = batch;
 
-    // 4. Orden: principales y luego compañeros.
+    // 4. Orden del diario: principales y luego compañeros (`seq`). Para trabajar, cada
+    //    principal forma una unidad con sus compañeros, que van después de él en el mismo
+    //    hilo; un compañero cuyo principal no se importa forma una unidad sola (y falla).
     let mut order: Vec<usize> = Vec::new();
     for pass in 0..2 {
         for (i, e) in plan.entries.iter().enumerate() {
@@ -369,182 +567,108 @@ pub fn execute(
             }
         }
     }
+    let mut seq_of = vec![usize::MAX; plan.entries.len()];
+    let mut unit_of: HashMap<usize, usize> = HashMap::new();
+    let mut units: Vec<Vec<usize>> = Vec::new();
+    for (seq, &i) in order.iter().enumerate() {
+        seq_of[i] = seq;
+        match &plan.entries[i].action {
+            PlanAction::Companion { primary, .. } if unit_of.contains_key(primary) => units[unit_of[primary]].push(i),
+            PlanAction::Import { .. } => {
+                unit_of.insert(i, units.len());
+                units.push(vec![i]);
+            }
+            _ => units.push(vec![i]),
+        }
+    }
 
     let total = order.len() as u64;
     let bytes_total: u64 = order.iter().map(|&i| plan.entries[i].size).sum();
-    let mut bytes_done = 0u64;
-    let mut item_of_entry: HashMap<usize, i64> = HashMap::new();
     let added_at = now_iso();
+    let disks = Disks::new(fs, plan, &actions, &root);
+    let workers = workers.clamp(1, units.len().max(1));
     cancel.info(&format!(
         "Importación: {total} archivos por {}, {} en total",
         if mode == ImportMode::Copy { "copiar" } else { "mover" },
         crate::pipeline::human_bytes(bytes_total)
     ));
-    for (seq, &i) in order.iter().enumerate() {
-        // Pausa y cancelación solo entre archivos: el que está en curso termina con su
-        // verificación y su registro en el diario.
-        if !cancel.wait_if_paused() {
+    cancel.info(&format!("Importación con {workers} hilos; discos: {}", disks.describe()));
+
+    // 5. Los hilos copian, verifican y escriben el diario; este hilo junta los resultados e
+    //    informa el avance (siempre desde aquí, en orden y sin retroceder).
+    let ctx = Ctx {
+        lib,
+        plan,
+        analyzed,
+        actions: &actions,
+        family_of: &family_of,
+        seq_of: &seq_of,
+        batch,
+        added_at: &added_at,
+        fs,
+        cancel,
+        disks: &disks,
+        units: &units,
+        next: AtomicUsize::new(0),
+        stop: AtomicBool::new(false),
+    };
+    let mut results: Vec<Option<EntryResult>> = (0..order.len()).map(|_| None).collect();
+    let mut fatal: Option<Error> = None;
+    progress(Progress { stage: "execute", done: 0, total, detail: None, bytes_done: 0, bytes_total });
+    std::thread::scope(|s| {
+        let _guard = StopOnPanic(&ctx.stop);
+        let (tx, rx) = mpsc::channel::<Msg>();
+        for _ in 0..workers {
+            let tx = tx.clone();
+            let ctx = &ctx;
+            s.spawn(move || worker(ctx, tx));
+        }
+        drop(tx);
+        let (mut done, mut bytes_done) = (0u64, 0u64);
+        for msg in rx {
+            match msg {
+                Msg::Done(r) => {
+                    done += 1;
+                    bytes_done += r.size;
+                    progress(Progress {
+                        stage: "execute",
+                        done,
+                        total,
+                        detail: Some(r.path.clone()),
+                        bytes_done,
+                        bytes_total,
+                    });
+                    let seq = r.seq;
+                    results[seq] = Some(r);
+                }
+                Msg::Fatal(e) => {
+                    fatal.get_or_insert(e);
+                }
+            }
+        }
+    });
+    if let Some(e) = fatal {
+        // Como antes: el lote queda "en curso" y la recuperación lo cierra al reabrir.
+        return Err(e);
+    }
+
+    // 6. Informe en el orden del diario, idéntico al de una ejecución de un solo hilo.
+    for r in &results {
+        let Some(r) = r else {
+            // Solo una cancelación deja unidades sin empezar.
             report.cancelled = true;
-            break;
-        }
-        let e = &plan.entries[i];
-        let (action, dst_rel) = actions[i].clone().expect("solo entradas con acción");
-        progress(Progress {
-            stage: "execute",
-            done: seq as u64,
-            total,
-            detail: Some(e.source.display().to_string()),
-            bytes_done,
-            bytes_total,
-        });
-        bytes_done += e.size;
-
-        // Compañero cuyo principal no entró: no se trae solo.
-        if let PlanAction::Companion { primary, .. } = &e.action {
-            if !item_of_entry.contains_key(primary) {
-                report.failed.push(Problem {
-                    path: e.source.display().to_string(),
-                    error: "no se importó porque su archivo principal falló".into(),
-                });
-                continue;
-            }
-        }
-
-        // 4a. Diario: operación pendiente + fila pendiente, en una transacción.
-        let op_kind = if action == Action::Move { "move" } else { "copy" };
-        let pending = (|| -> Result<(i64, Option<i64>, Option<i64>)> {
-            let mut conn = lib.db().conn();
-            let tx = conn.transaction()?;
-            let (item_id, companion_id) = match &e.action {
-                PlanAction::Import { category, date, .. } => {
-                    let a = &analyzed[e.source_index];
-                    let family = e.family.and_then(|f| family_of.get(&f.id).map(|id| (*id, f)));
-                    insert_item_row(&tx, a, &dst_rel, *category, date.as_ref(), e, batch, &added_at)?;
-                    if let Some((fid, f)) = family {
-                        tx.execute(
-                            "UPDATE items SET family_id = ?1, version_kind = ?2, is_master = ?3 WHERE id = ?4",
-                            params![fid, version_str(f.kind), f.master as i64, tx.last_insert_rowid()],
-                        )?;
-                    }
-                    (Some(tx.last_insert_rowid()), None)
-                }
-                PlanAction::Companion { primary, kind, .. } => {
-                    let item = item_of_entry[primary];
-                    tx.execute(
-                        "INSERT INTO companions (item_id, rel_path, kind, hash, size, pending)
-                         VALUES (?1, ?2, ?3, ?4, ?5, 1)",
-                        params![item, dst_rel, companion_str(*kind), e.hash.0.to_vec(), e.size as i64],
-                    )?;
-                    (Some(item), Some(tx.last_insert_rowid()))
-                }
-                PlanAction::Exclude { .. } => unreachable!("lo excluido no tiene acción"),
-            };
-            tx.execute(
-                "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, companion_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9)",
-                params![
-                    batch,
-                    seq as i64,
-                    op_kind,
-                    e.source.display().to_string(),
-                    dst_rel,
-                    e.size as i64,
-                    e.hash.0.to_vec(),
-                    item_id,
-                    companion_id
-                ],
-            )?;
-            let op = tx.last_insert_rowid();
-            tx.commit()?;
-            Ok((op, item_id, companion_id))
-        })();
-        let (op_id, item_id, companion_id) = match pending {
-            Ok(v) => v,
-            Err(err) => {
-                report.failed.push(Problem { path: e.source.display().to_string(), error: describe(&err) });
-                continue;
-            }
+            continue;
         };
-
-        // 4b. Disco.
-        let disk = match action {
-            Action::Copy | Action::CrossMove => verified_copy(lib, fs, batch, &e.source, &dst_rel, e.hash),
-            Action::Move => verified_move(lib, fs, &e.source, &dst_rel, e.hash),
-        };
-
-        // 4c. Cierre en el diario.
-        {
-            let mut conn = lib.db().conn();
-            let tx = conn.transaction()?;
-            match &disk {
-                Ok(()) => {
-                    tx.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op_id])?;
-                    if let Some(c) = companion_id {
-                        tx.execute("UPDATE companions SET pending = 0 WHERE id = ?1", [c])?;
-                        report.companions += 1;
-                    } else if let Some(it) = item_id {
-                        tx.execute("UPDATE items SET pending = 0 WHERE id = ?1", [it])?;
-                        item_of_entry.insert(i, it);
-                        report.imported += 1;
-                    }
-                    if action != Action::Move {
-                        report.bytes += e.size;
-                    }
-                    cancel.info(&format!(
-                        "{} y verificado: {} -> {dst_rel}",
-                        if action == Action::Move { "Movido" } else { "Copiado" },
-                        e.source.display()
-                    ));
-                }
-                Err(err) => {
-                    tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(err), op_id])?;
-                    if let Some(c) = companion_id {
-                        tx.execute("DELETE FROM companions WHERE id = ?1", [c])?;
-                    } else if let Some(it) = item_id {
-                        tx.execute("DELETE FROM items WHERE id = ?1", [it])?;
-                    }
-                    report.failed.push(Problem { path: e.source.display().to_string(), error: describe(err) });
-                    cancel.error(&format!("No se pudo importar {}: {}", e.source.display(), describe(err)));
-                }
-            }
-            tx.commit()?;
+        match &r.outcome {
+            Outcome::Imported => report.imported += 1,
+            Outcome::Companion => report.companions += 1,
+            Outcome::Failed(error) => report.failed.push(Problem { path: r.path.clone(), error: error.clone() }),
         }
-
-        // 4d. Mover entre volúmenes: con la copia ya verificada y registrada, se elimina el
-        //     origen solo si sigue siendo idéntico byte a byte a la copia.
-        if action == Action::CrossMove && disk.is_ok() {
-            let rs = {
-                let conn = lib.db().conn();
-                conn.execute(
-                    "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, companion_id)
-                     VALUES (?1, ?2, 'remove_source', ?3, ?4, ?5, ?6, 'pending', ?7, ?8)",
-                    params![
-                        batch,
-                        seq as i64,
-                        e.source.display().to_string(),
-                        dst_rel,
-                        e.size as i64,
-                        e.hash.0.to_vec(),
-                        item_id,
-                        companion_id
-                    ],
-                )?;
-                conn.last_insert_rowid()
-            };
-            let removed = remove_source_after_copy(lib, fs, batch, &e.source, &dst_rel, e.hash);
-            let conn = lib.db().conn();
-            match removed {
-                Ok(()) => {
-                    conn.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [rs])?;
-                    report.sources_removed += 1;
-                    cancel.info(&format!("Original quitado de su disco tras comparar byte a byte: {}", e.source.display()));
-                }
-                Err(err) => {
-                    cancel.warn(&format!("El original queda en su lugar: {}: {}", e.source.display(), describe(&err)));
-                    conn.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(&err), rs])?;
-                    report.sources_kept.push(Problem { path: e.source.display().to_string(), error: describe(&err) });
-                }
-            }
+        report.bytes += r.bytes;
+        match &r.source {
+            Some(Ok(())) => report.sources_removed += 1,
+            Some(Err(error)) => report.sources_kept.push(Problem { path: r.path.clone(), error: error.clone() }),
+            None => {}
         }
     }
     progress(Progress { stage: "execute", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });
@@ -568,6 +692,214 @@ pub fn execute(
         params![state, now_iso(), batch],
     )?;
     Ok(report)
+}
+
+/// Un hilo de la importación: toma unidades hasta que no quedan, se cancela o hay que parar.
+fn worker(ctx: &Ctx, tx: mpsc::Sender<Msg>) {
+    let _guard = StopOnPanic(&ctx.stop);
+    loop {
+        // Pausa y cancelación solo entre unidades: la que está en curso termina con la
+        // verificación y el registro en el diario de cada uno de sus archivos.
+        if ctx.stop.load(Ordering::SeqCst) || !ctx.cancel.wait_if_paused() || ctx.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(unit) = ctx.units.get(ctx.next.fetch_add(1, Ordering::SeqCst)) else { return };
+        let mut primary_item = None;
+        for &i in unit {
+            match import_entry(ctx, i, primary_item) {
+                Ok(r) => {
+                    if matches!(ctx.plan.entries[i].action, PlanAction::Import { .. }) {
+                        primary_item = r.item;
+                    }
+                    let _ = tx.send(Msg::Done(r));
+                }
+                Err(e) => {
+                    ctx.stop.store(true, Ordering::SeqCst);
+                    let _ = tx.send(Msg::Fatal(e));
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Importa una entrada: diario pendiente, disco, cierre del diario y, al mover entre
+/// volúmenes, eliminación verificada del origen. `primary_item` es el ítem del principal de
+/// un compañero (`None` si el principal falló). Un `Err` es grave (la base no responde).
+fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryResult> {
+    let e = &ctx.plan.entries[i];
+    let (action, dst_rel) = ctx.actions[i].clone().expect("solo entradas con acción");
+    let mut r = EntryResult {
+        seq: ctx.seq_of[i],
+        size: e.size,
+        path: e.source.display().to_string(),
+        outcome: Outcome::Failed(String::new()),
+        item: None,
+        bytes: 0,
+        source: None,
+    };
+
+    // Compañero cuyo principal no entró: no se trae solo.
+    if matches!(e.action, PlanAction::Companion { .. }) && primary_item.is_none() {
+        r.outcome = Outcome::Failed("no se importó porque su archivo principal falló".into());
+        return Ok(r);
+    }
+
+    // a. Diario: operación pendiente + fila pendiente, en una transacción.
+    let op_kind = if action == Action::Move { "move" } else { "copy" };
+    let pending = (|| -> Result<(i64, Option<i64>, Option<i64>)> {
+        let mut conn = ctx.lib.db().conn();
+        let tx = conn.transaction()?;
+        let (item_id, companion_id) = match &e.action {
+            PlanAction::Import { category, date, .. } => {
+                let a = &ctx.analyzed[e.source_index];
+                let family = e.family.and_then(|f| ctx.family_of.get(&f.id).map(|id| (*id, f)));
+                insert_item_row(&tx, a, &dst_rel, *category, date.as_ref(), e, ctx.batch, ctx.added_at)?;
+                if let Some((fid, f)) = family {
+                    tx.execute(
+                        "UPDATE items SET family_id = ?1, version_kind = ?2, is_master = ?3 WHERE id = ?4",
+                        params![fid, version_str(f.kind), f.master as i64, tx.last_insert_rowid()],
+                    )?;
+                }
+                (Some(tx.last_insert_rowid()), None)
+            }
+            PlanAction::Companion { kind, .. } => {
+                let item = primary_item.expect("comprobado arriba");
+                tx.execute(
+                    "INSERT INTO companions (item_id, rel_path, kind, hash, size, pending)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+                    params![item, dst_rel, companion_str(*kind), e.hash.0.to_vec(), e.size as i64],
+                )?;
+                (Some(item), Some(tx.last_insert_rowid()))
+            }
+            PlanAction::Exclude { .. } => unreachable!("lo excluido no tiene acción"),
+        };
+        tx.execute(
+            "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, companion_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9)",
+            params![
+                ctx.batch,
+                r.seq as i64,
+                op_kind,
+                r.path,
+                dst_rel,
+                e.size as i64,
+                e.hash.0.to_vec(),
+                item_id,
+                companion_id
+            ],
+        )?;
+        let op = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok((op, item_id, companion_id))
+    })();
+    let (op_id, item_id, companion_id) = match pending {
+        Ok(v) => v,
+        Err(err) => {
+            r.outcome = Outcome::Failed(describe(&err));
+            return Ok(r);
+        }
+    };
+
+    // b. Disco.
+    let disk = match action {
+        Action::Copy | Action::CrossMove => verified_copy(ctx, i, &dst_rel, e.hash),
+        Action::Move => verified_move(ctx, i, &dst_rel, e.hash),
+    };
+
+    // c. Cierre en el diario. Al mover entre volúmenes, en la misma transacción queda
+    //    pendiente la eliminación del origen: se registra antes de tocarlo.
+    let remove_op = {
+        let mut conn = ctx.lib.db().conn();
+        let tx = conn.transaction()?;
+        let mut remove_op = None;
+        match &disk {
+            Ok(()) => {
+                tx.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op_id])?;
+                if let Some(c) = companion_id {
+                    tx.execute("UPDATE companions SET pending = 0 WHERE id = ?1", [c])?;
+                } else if let Some(it) = item_id {
+                    tx.execute("UPDATE items SET pending = 0 WHERE id = ?1", [it])?;
+                }
+                if action == Action::CrossMove {
+                    tx.execute(
+                        "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, companion_id)
+                         VALUES (?1, ?2, 'remove_source', ?3, ?4, ?5, ?6, 'pending', ?7, ?8)",
+                        params![
+                            ctx.batch,
+                            r.seq as i64,
+                            r.path,
+                            dst_rel,
+                            e.size as i64,
+                            e.hash.0.to_vec(),
+                            item_id,
+                            companion_id
+                        ],
+                    )?;
+                    remove_op = Some(tx.last_insert_rowid());
+                }
+            }
+            Err(err) => {
+                tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(err), op_id])?;
+                if let Some(c) = companion_id {
+                    tx.execute("DELETE FROM companions WHERE id = ?1", [c])?;
+                } else if let Some(it) = item_id {
+                    tx.execute("DELETE FROM items WHERE id = ?1", [it])?;
+                }
+            }
+        }
+        tx.commit()?;
+        remove_op
+    };
+    match &disk {
+        Ok(()) => {
+            if companion_id.is_some() {
+                r.outcome = Outcome::Companion;
+            } else {
+                r.outcome = Outcome::Imported;
+                r.item = item_id;
+            }
+            if action != Action::Move {
+                r.bytes = e.size;
+            }
+            ctx.cancel.info(&format!(
+                "{} y verificado: {} -> {dst_rel}",
+                if action == Action::Move { "Movido" } else { "Copiado" },
+                r.path
+            ));
+        }
+        Err(err) => {
+            r.outcome = Outcome::Failed(describe(err));
+            ctx.cancel.error(&format!("No se pudo importar {}: {}", r.path, describe(err)));
+        }
+    }
+
+    // d. Mover entre volúmenes: con la copia ya verificada y registrada, la salvaguarda
+    //    elimina el origen solo si la copia, releída del disco físico, tiene el hash del
+    //    diario y es idéntica byte a byte al origen. La relectura usa el turno del disco de
+    //    la biblioteca.
+    if let Some(rs) = remove_op {
+        let removed = {
+            let _slot = ctx.disks.slots[ctx.disks.library].enter();
+            remove_source_after_copy(ctx.lib, ctx.fs, ctx.batch, &e.source, &dst_rel, e.hash)
+        };
+        match removed {
+            Ok(()) => {
+                ctx.lib.db().conn().execute("UPDATE ops SET state = 'done' WHERE id = ?1", [rs])?;
+                r.source = Some(Ok(()));
+                ctx.cancel.info(&format!("Original quitado de su disco tras comparar byte a byte: {}", r.path));
+            }
+            Err(err) => {
+                ctx.lib.db().conn().execute(
+                    "UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2",
+                    params![describe(&err), rs],
+                )?;
+                r.source = Some(Err(describe(&err)));
+                ctx.cancel.warn(&format!("El original queda en su lugar: {}: {}", r.path, describe(&err)));
+            }
+        }
+    }
+    Ok(r)
 }
 
 /// Asigna a cada familia del plan un `family_id` estable de la biblioteca. Si algún miembro

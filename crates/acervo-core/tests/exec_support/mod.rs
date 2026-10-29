@@ -303,6 +303,15 @@ impl FsOps for TestFs {
         }
         StdFs.hash_file_uncached(path)
     }
+
+    fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<acervo_core::platform::CopyCheck> {
+        // La verificación real de una pasada; con `stale_cache`, el disco ve otro contenido.
+        let mut c = StdFs.check_copy(copy, original)?;
+        if self.stale_cache {
+            c.hash = Hash32([0; 32]);
+        }
+        Ok(c)
+    }
 }
 
 pub fn gps_meta(mut m: MediaMeta, lat: f64, lon: f64) -> MediaMeta {
@@ -322,4 +331,226 @@ pub fn video_meta(capture: Option<DateTime>) -> MediaMeta {
     let mut m = meta(MFormat::Mts, capture);
     m.duration_ms = Some(12_000);
     m
+}
+
+/// Tope de toda espera de las pruebas de concurrencia: una regresión hace fallar la prueba
+/// en vez de colgarla.
+pub const LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Compuerta: mientras está cerrada, las copias esperan (como mucho [`LIMIT`]; después
+/// fallan, para que la prueba no se cuelgue).
+pub struct Gate {
+    open: Mutex<bool>,
+    cv: std::sync::Condvar,
+}
+
+impl Gate {
+    pub fn new(open: bool) -> Gate {
+        Gate { open: Mutex::new(open), cv: std::sync::Condvar::new() }
+    }
+
+    pub fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.cv.notify_all();
+    }
+
+    fn wait(&self) -> io::Result<()> {
+        let g = self.open.lock().unwrap();
+        let (g, _) = self.cv.wait_timeout_while(g, LIMIT, |open| !*open).unwrap();
+        if *g {
+            Ok(())
+        } else {
+            Err(io::Error::other("la compuerta de la prueba no se abrió a tiempo"))
+        }
+    }
+}
+
+/// `FsOps` para la importación en paralelo: delega en `StdFs` y permite, por NOMBRE del
+/// archivo de origen (no por orden, que con varios hilos no es fijo), hacer fallar la copia,
+/// dañarla, hacer que la relectura del disco físico vea otro contenido o entrar en pánico al
+/// verificar. Registra los eventos y cuántas operaciones pesadas hubo a la vez.
+pub struct ParFs {
+    pub other_volumes: Vec<PathBuf>,
+    /// Lo que informa `is_rotational` (y por lo tanto los turnos por disco).
+    pub rotational: Option<bool>,
+    pub fail_copy: Vec<String>,
+    /// La copia queda escrita con un byte cambiado.
+    pub corrupt_copy: Vec<String>,
+    /// La relectura del disco físico ve un byte cambiado en la copia (se cambia de verdad
+    /// justo antes de releerla).
+    pub corrupt_on_disk: Vec<String>,
+    /// Pánico al releer la copia (simula un corte a mitad de una unidad).
+    pub panic_on_check: Vec<String>,
+    /// Espera dentro de cada copia, para que las operaciones se superpongan.
+    pub copy_delay: std::time::Duration,
+    pub gate: Gate,
+    /// Eventos en orden real: `copia+ N`, `copia- N`, `relee N`, `elimina N`.
+    pub events: Mutex<Vec<String>>,
+    pub in_flight: AtomicUsize,
+    pub max_in_flight: AtomicUsize,
+    pub removed: Mutex<Vec<PathBuf>>,
+}
+
+impl Default for ParFs {
+    fn default() -> Self {
+        ParFs {
+            other_volumes: Vec::new(),
+            rotational: Some(false),
+            fail_copy: Vec::new(),
+            corrupt_copy: Vec::new(),
+            corrupt_on_disk: Vec::new(),
+            panic_on_check: Vec::new(),
+            copy_delay: std::time::Duration::ZERO,
+            gate: Gate::new(true),
+            events: Mutex::new(Vec::new()),
+            in_flight: AtomicUsize::new(0),
+            max_in_flight: AtomicUsize::new(0),
+            removed: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+/// Cuenta una operación pesada mientras vive.
+struct Heavy<'a>(&'a ParFs);
+
+impl<'a> Heavy<'a> {
+    fn new(fs: &'a ParFs) -> Self {
+        let n = fs.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        fs.max_in_flight.fetch_max(n, Ordering::SeqCst);
+        Heavy(fs)
+    }
+}
+
+impl Drop for Heavy<'_> {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub fn name_of(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn flip_last_byte(p: &Path) -> io::Result<()> {
+    let mut b = std::fs::read(p)?;
+    match b.last_mut() {
+        Some(x) => *x ^= 0xff,
+        None => b.push(1),
+    }
+    std::fs::write(p, b)
+}
+
+impl ParFs {
+    fn volume(&self, p: &Path) -> usize {
+        self.other_volumes.iter().position(|v| p.starts_with(v)).map(|i| i + 1).unwrap_or(0)
+    }
+
+    fn event(&self, e: String) {
+        self.events.lock().unwrap().push(e);
+    }
+
+    pub fn events(&self) -> Vec<String> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+impl FsOps for ParFs {
+    fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        let name = name_of(src);
+        let _h = Heavy::new(self);
+        self.event(format!("copia+ {name}"));
+        self.gate.wait()?;
+        std::thread::sleep(self.copy_delay);
+        let r = if self.fail_copy.contains(&name) {
+            Err(io::Error::other("falla inyectada en la copia"))
+        } else {
+            StdFs.copy_no_replace(src, dst).and_then(|()| {
+                if self.corrupt_copy.contains(&name) {
+                    flip_last_byte(dst)
+                } else {
+                    Ok(())
+                }
+            })
+        };
+        self.event(format!("copia- {name}"));
+        r
+    }
+
+    fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        if self.volume(src) != self.volume(dst) {
+            return Err(io::Error::other("no se puede renombrar entre volúmenes"));
+        }
+        StdFs.rename_no_replace(src, dst)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        self.event(format!("elimina {}", name_of(path)));
+        self.removed.lock().unwrap().push(path.to_path_buf());
+        StdFs.remove_file(path)
+    }
+
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        StdFs.create_dir_all(path)
+    }
+
+    fn same_volume(&self, a: &Path, b: &Path) -> io::Result<bool> {
+        Ok(self.volume(a) == self.volume(b))
+    }
+
+    fn free_space(&self, _path: &Path) -> io::Result<u64> {
+        Ok(u64::MAX / 2)
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn hash_file(&self, path: &Path) -> io::Result<Hash32> {
+        hash_file(path)
+    }
+
+    fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool> {
+        acervo_core::hash::files_equal(a, b)
+    }
+
+    fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<acervo_core::platform::CopyCheck> {
+        let name = name_of(original);
+        let _h = Heavy::new(self);
+        self.event(format!("relee {name}"));
+        if self.panic_on_check.contains(&name) {
+            panic!("corte inyectado al releer {name}");
+        }
+        if self.corrupt_on_disk.contains(&name) {
+            flip_last_byte(copy)?;
+        }
+        StdFs.check_copy(copy, original)
+    }
+
+    fn is_rotational(&self, _path: &Path) -> Option<bool> {
+        self.rotational
+    }
+}
+
+/// Rutas relativas de los archivos del árbol (sin `.acervo`), sin leerlos: sirve para mirar
+/// una biblioteca mientras otra importación escribe en ella (un parcial puede desaparecer
+/// entre listarlo y abrirlo).
+pub fn list_files(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.file_name().map(|n| n == ".acervo").unwrap_or(false) {
+                continue;
+            }
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                out.push(p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    walk(root, root, &mut out);
+    out.sort();
+    out
 }

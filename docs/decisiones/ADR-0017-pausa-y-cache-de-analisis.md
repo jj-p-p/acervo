@@ -30,7 +30,7 @@ Dónde se respeta la pausa, siempre **entre archivos**:
 |---|---|---|
 | Escaneo | antes de cada carpeta | nada |
 | Análisis | lectores, antes de leer cada archivo; hilos de CPU, antes de procesar cada uno | la lectura en curso de cada lector |
-| Importación | antes de cada operación | la copia o el movimiento en curso, con su verificación y su cierre en el diario |
+| Importación | antes de cada operación (desde ADR-0018, antes de cada unidad de cada hilo) | la copia o el movimiento en curso, con su verificación y su cierre en el diario |
 | Eliminar clones (preparar y eliminar) | antes de cada archivo | el traslado o la eliminación en curso, con su verificación |
 
 La comparación byte a byte de duplicados y el cálculo de parecidas no se pausan: son cortos

@@ -87,8 +87,10 @@ implementaciones falsas en las pruebas. `acervo-win` implementa esos traits con 
 5. **Plan** (`plan`, función pura): resuelve fechas, parejas RAW + JPG, compañeros, categoría
    (normal, captura, sin fecha) y nombre de destino. El usuario lo revisa, puede excluir
    carpetas y decidir las parecidas; cada cambio vuelve a calcular el plan.
-6. **Ejecución** (`execute`): verifica espacio libre y luego aplica operación por operación con
-   el diario en SQLite (estado `pendiente` antes de tocar el disco, `hecha` al terminar).
+6. **Ejecución** (`execute`): verifica espacio libre y luego aplica el plan con el diario en
+   SQLite (estado `pendiente` antes de tocar el disco, `hecha` al terminar). Cuatro hilos
+   trabajan a la vez, cada uno con un principal y sus compañeros, con turnos por disco físico
+   (uno si es mecánico) para copiar y releer (ADR-0018).
    - Copiar: `origen → destino.acervo-parcial` (falla si existe), releer y comparar hash,
      renombrar sin reemplazo al destino final.
    - Mover en el mismo volumen: renombrar sin reemplazo (el contenido no cambia) y comprobar
@@ -108,9 +110,9 @@ abrir** la biblioteca, las operaciones que quedaron `pendientes` (corte de luz, 
 forzado) se reconcilian: se mira qué existe en el disco y se completa o revierte cada una.
 
 **Pausa y registro (ADR-0017).** Análisis, importación y Eliminar clones se pueden pausar y
-reanudar; la pausa se respeta entre archivos (lo que está en curso termina con su
-verificación) y cancelar en pausa termina enseguida. Cada uno de esos trabajos deja un
-registro de actividad en un archivo por trabajo y lo muestra en la interfaz.
+reanudar; la pausa se respeta entre archivos (en la importación, entre unidades: lo que está
+en curso termina con su verificación, ADR-0018) y cancelar en pausa termina enseguida. Cada
+uno de esos trabajos deja un registro de actividad en un archivo por trabajo y lo muestra en la interfaz.
 
 ## Resolución de fecha (ADR-0006)
 
@@ -141,7 +143,10 @@ Los tipos compartidos viven en `crates/acervo-core/src/model.rs` y
   `thumbnail(path, kind, previews, out_jpeg, max_px) -> Result<RgbImage>`,
   `decode(path, kind, max_px) -> Result<RgbImage>`.
 - `FsOps` (core, implementado en win): `copy_no_replace`, `rename_no_replace`, `remove_file`,
-  `create_dir_all`, `same_volume`, `free_space`, `hash_file`, `files_equal`.
+  `create_dir_all`, `same_volume`, `free_space`, `hash_file`, `files_equal`, y con
+  implementación por defecto `flush_file`, `flush_dir`, `hash_file_uncached`,
+  `copy_no_replace_unflushed`, `check_copy` (relectura sin caché y comparación en una pasada,
+  ADR-0018), `read_all`, `device_key`, `is_rotational`.
 - `FaceEngine` (core, implementado en win): `detect(&RgbImage) -> Vec<f32 outputs>`,
   `embed(&RgbImage 112x112) -> [f32; 128]`. La matemática (entrada, decodificación de
   YuNet, NMS, alineación, similitud, agrupamiento) es pura y está en `core::faces`.

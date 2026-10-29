@@ -8,8 +8,8 @@ use acervo_core::model::Hash32;
 use acervo_core::platform::FsOps;
 use windows::core::PCWSTR;
 use windows::Win32::Storage::FileSystem::{
-    CopyFileExW, DeleteFileW, GetDiskFreeSpaceExW, GetFileAttributesW, GetVolumeNameForVolumeMountPointW,
-    GetVolumePathNameW, MoveFileExW, SetFileAttributesW, COPY_FILE_FAIL_IF_EXISTS, FILE_ATTRIBUTE_HIDDEN,
+    DeleteFileW, GetDiskFreeSpaceExW, GetFileAttributesW, GetVolumeNameForVolumeMountPointW,
+    GetVolumePathNameW, MoveFileExW, SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN,
     FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES, MOVEFILE_WRITE_THROUGH,
 };
 
@@ -200,24 +200,19 @@ pub fn set_hidden(path: &Path) -> io::Result<()> {
 
 impl FsOps for WinFs {
     fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
-        let s = long_path(src)?;
-        let d = long_path(dst)?;
-        // CopyFileExW conserva la fecha de modificación y, con FAIL_IF_EXISTS, falla de
-        // forma atómica si el destino existe.
-        unsafe {
-            CopyFileExW(
-                PCWSTR(s.as_ptr()),
-                PCWSTR(d.as_ptr()),
-                None,
-                None,
-                None,
-                COPY_FILE_FAIL_IF_EXISTS,
-            )
-        }
-        .map_err(to_io)?;
-        // CopyFileExW deja los datos en la caché del sistema: se llevan al disco físico antes
-        // de que alguien pueda verificar la copia y eliminar el origen (revisión, hallazgo 2).
-        acervo_core::hash::flush_file(dst)
+        // `CREATE_NEW` falla de forma atómica si el destino existe; se conserva la fecha de
+        // modificación y los datos se llevan al disco físico (`FlushFileBuffers`) antes de
+        // volver, para que nadie verifique una copia que todavía no está escrita (revisión,
+        // hallazgo 2). Copia propia en bloques de 8 MiB en lugar de `CopyFileExW` (ADR-0018).
+        acervo_core::hash::copy_new_file(src, dst, true)
+    }
+
+    fn copy_no_replace_unflushed(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        acervo_core::hash::copy_new_file(src, dst, false)
+    }
+
+    fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<acervo_core::platform::CopyCheck> {
+        acervo_core::hash::check_copy_uncached(copy, original)
     }
 
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {

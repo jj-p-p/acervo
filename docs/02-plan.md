@@ -104,3 +104,11 @@ no lo cambia: lo anota en su informe y el principal decide.
 | Caché persistente del análisis | Plan idéntico con y sin caché; la segunda pasada no lee nada; caché dañada o vieja se descarta. |
 | Registro de actividad (archivo por trabajo, lotes de 200 ms, rotación) | Pruebas de lotes, tope y rotación en verde. |
 | Interfaz: Pausar/Reanudar, "En pausa", panel "Registro" | `pnpm test` y `pnpm build` en verde. |
+
+## Pista X1: importación en paralelo (ADR-0018)
+
+| Tarea | Listo cuando |
+|---|---|
+| Hilos por unidad (principal y compañeros) con turnos por disco y diario en transacciones cortas | Resultado idéntico con 1 y 4 hilos; compañero después de su principal; fallas aisladas. |
+| Copia propia en bloques de 8 MiB y salvaguarda de una pasada (relectura sin caché + comparación) | El origen nunca se elimina si la copia del disco difiere; pruebas de `hash.rs` y `fs_ops.rs`. |
+| Pausa y cancelación entre unidades; cortes a mitad | Diario consistente, recuperación y deshacer devuelven todo; esperas acotadas. |

@@ -59,6 +59,11 @@ pub const DETECTOR_VERSION: i64 = 2;
 
 /// Umbral de agrupamiento de caras sin persona (coseno).
 pub const CLUSTER_THRESHOLD: f32 = 0.40;
+/// Umbral para asignar sola una cara a una persona (coseno contra el centroide de sus caras
+/// confirmadas). Estricto: muy por encima de [`SUGGEST_THRESHOLD`] (ADR-0020).
+pub const AUTO_ASSIGN_THRESHOLD: f32 = 0.55;
+/// Ventaja mínima sobre la segunda persona más parecida para asignar sin preguntar.
+pub const AUTO_ASSIGN_MARGIN: f32 = 0.10;
 /// Umbral para sugerir una cara a una persona (coseno contra su centroide).
 pub const SUGGEST_THRESHOLD: f32 = 0.45;
 

@@ -355,7 +355,9 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
             <div>
               <div className="section-title">Personas</div>
               {detail.faces.length === 0 ? (
-                <p className="faint">{detail.kind === "video" ? "Las caras se buscan solo en fotos." : "No se encontraron caras (o aún no se analizó)."}</p>
+                <p className="faint">
+                  {detail.kind === "video" ? "No se encontraron caras en este video (o aún no se analizó)." : "No se encontraron caras (o aún no se analizó)."}
+                </p>
               ) : (
                 <div className="stack" style={{ gap: 6 }}>
                   {detail.faces.map((f) => (
@@ -364,6 +366,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
                       faceId={f.id}
                       personId={f.personId}
                       personName={f.personName}
+                      frameMs={f.frameMs}
                       people={people}
                       open={faceOpen === f.id}
                       marked={markedId === f.id}
@@ -435,6 +438,8 @@ function FaceRow(props: {
   faceId: number;
   personId: number | null;
   personName: string | null;
+  /** Instante del fotograma si la cara es de un video. */
+  frameMs?: number | null;
   people: Person[];
   open: boolean;
   marked: boolean;
@@ -469,6 +474,7 @@ function FaceRow(props: {
           <img src={media.face(props.faceId)} alt="" width={36} height={36} />
           <span className="ellipsis">{props.personName ?? <span className="faint">Sin nombre</span>}</span>
         </button>
+        {props.frameMs != null && <span className="faint" title="Momento del video donde aparece">{formatDuration(props.frameMs)}</span>}
         <span className="spacer" />
         <button className="btn btn-sm" onClick={props.onOpen} aria-expanded={props.open}>
           {props.personId === null ? "Nombrar" : "Cambiar"}

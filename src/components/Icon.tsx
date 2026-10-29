@@ -29,6 +29,7 @@ export type IconName =
   | "pin"
   | "tag"
   | "play"
+  | "video"
   | "pause"
   | "aperture"
   | "image"
@@ -82,6 +83,7 @@ const PATHS: Record<IconName, string> = {
   pin: "M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
   tag: "M3 12V4h8l10 10-8 8z M7.5 8.5h.01",
   play: "M7 4.5v15l12-7.5z",
+  video: "M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M16 10l5-3v10l-5-3",
   pause: "M7 4h3.5v16H7z M13.5 4H17v16h-3.5z",
   aperture: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M14.3 3.3 9.5 11.6 M20.2 8.2h-9.6 M18.6 18 13.8 9.7 M9.7 20.7l4.8-8.3 M3.8 15.8h9.6 M5.4 6l4.8 8.3",
   image: "M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z M4 16l5-5 4 4 2-2 5 5 M15.5 9.5h.01",

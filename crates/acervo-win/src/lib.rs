@@ -1,5 +1,5 @@
 //! Integración de Acervo con Windows: implementa `acervo_core::platform::{Platform, FsOps,
-//! FaceEngine}` con APIs del sistema (WIC, Shell, Windows ML, Win32), sin otras
+//! FaceEngine}` con APIs del sistema (WIC, Shell, Media Foundation, Windows ML, Win32), sin otras
 //! dependencias que el crate `windows` de Microsoft (ADR-0009, ADR-0010).
 
 mod util;
@@ -10,6 +10,7 @@ pub mod orient;
 pub mod platform;
 pub mod shell;
 pub mod tz;
+pub mod video;
 pub mod wic;
 
 pub use fs::{device_key, is_rotational, set_hidden, volume_root, WinFs};

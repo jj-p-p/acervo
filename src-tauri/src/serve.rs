@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use acervo_core::db::{blob_hash, kind_from_str};
 use acervo_core::faces;
-use acervo_core::model::{Hash32, MediaKind};
+use acervo_core::model::{Hash32, MediaKind, RgbImage};
 use acervo_core::pipeline::{thumb_path, THUMB_PX};
 use acervo_core::platform::Platform;
 use rusqlite::OptionalExtension;
@@ -156,6 +156,24 @@ fn full(state: &AppState, id: i64) -> Response<Vec<u8>> {
     jpeg(&out)
 }
 
+/// Guarda en `out` el recorte cuadrado (con margen) de la cara de caja normalizada `bbox`
+/// dentro de `img`, reducido a [`FACE_PX`].
+pub fn save_face_crop(platform: &dyn Platform, img: &RgbImage, bbox: [f32; 4], out: &Path) -> std::io::Result<()> {
+    let (x, y, w, h) = face_crop(img.width, img.height, bbox[0], bbox[1], bbox[2], bbox[3], 0.25)
+        .ok_or_else(|| std::io::Error::other("cara fuera de la imagen"))?;
+    let mut crop = Vec::with_capacity((w * h * 3) as usize);
+    for row in y..y + h {
+        let start = ((row * img.width + x) * 3) as usize;
+        crop.extend_from_slice(&img.data[start..start + (w * 3) as usize]);
+    }
+    let crop = RgbImage { width: w, height: h, data: crop };
+    let small = faces::resize(&crop, FACE_PX, FACE_PX);
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    platform.encode_jpeg(&small, out, 85)
+}
+
 fn face(state: &AppState, id: i64) -> Response<Vec<u8>> {
     let Some(lib) = state.library() else { return status(StatusCode::NOT_FOUND, "no encontrado") };
     let out = state.faces_dir().join(format!("{id}.jpg"));
@@ -163,18 +181,18 @@ fn face(state: &AppState, id: i64) -> Response<Vec<u8>> {
         let Ok(Some(info)) = lib.db().face_info(id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
         let path = lib.abs(&info.rel_path);
         let made = (|| -> std::io::Result<()> {
-            let img = state.platform.decode(&path, info.kind, &previews_of(&path, info.kind), crate::worker::FACES_DECODE_PX)?;
-            let (x, y, w, h) = face_crop(img.width, img.height, info.x, info.y, info.w, info.h, 0.25)
-                .ok_or_else(|| std::io::Error::other("cara fuera de la imagen"))?;
-            let mut crop = Vec::with_capacity((w * h * 3) as usize);
-            for row in y..y + h {
-                let start = ((row * img.width + x) * 3) as usize;
-                crop.extend_from_slice(&img.data[start..start + (w * 3) as usize]);
-            }
-            let crop = acervo_core::model::RgbImage { width: w, height: h, data: crop };
-            let small = faces::resize(&crop, FACE_PX, FACE_PX);
-            std::fs::create_dir_all(state.faces_dir())?;
-            state.platform.encode_jpeg(&small, &out, 85)
+            let img = match (info.kind, info.frame_ms) {
+                // Cara de un video: el mismo fotograma de donde salió (ADR-0020).
+                (MediaKind::Video, Some(ms)) => state
+                    .platform
+                    .video_frames(&path, crate::worker::VIDEO_FRAME_PX, 0, &|_| vec![ms])?
+                    .into_iter()
+                    .next()
+                    .map(|f| f.image)
+                    .ok_or_else(|| std::io::Error::other("no se pudo leer el fotograma"))?,
+                _ => state.platform.decode(&path, info.kind, &previews_of(&path, info.kind), crate::worker::FACES_DECODE_PX)?,
+            };
+            save_face_crop(&state.platform, &img, [info.x, info.y, info.w, info.h], &out)
         })();
         if let Err(e) = made {
             return status(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string());

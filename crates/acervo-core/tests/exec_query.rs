@@ -94,7 +94,7 @@ fn tags_rating_favorite_people_and_place_filters() {
     assert_eq!(ids_of(&env, MediaQuery { country: Some("Chile".into()), ..q() }), vec![1]);
     assert_eq!(ids_of(&env, MediaQuery { city: Some("Santiago".into()), ..q() }), vec![1]);
 
-    let faces = env.lib.db().insert_faces(2, &[acervo_core::db::faces::NewFace { x: 0.1, y: 0.1, w: 0.2, h: 0.2, score: 0.9, landmarks: [0.0; 10], embedding: vec![1.0; 128] }]).unwrap();
+    let faces = env.lib.db().insert_faces(2, &[acervo_core::db::faces::NewFace { x: 0.1, y: 0.1, w: 0.2, h: 0.2, score: 0.9, landmarks: [0.0; 10], embedding: vec![1.0; 128], frame_ms: None }]).unwrap();
     let ana = env.lib.db().person_create("Ana").unwrap();
     env.lib.db().faces_assign(&faces, Some(ana)).unwrap();
     assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), ..q() }), vec![2]);
@@ -122,6 +122,35 @@ fn tags_rating_favorite_people_and_place_filters() {
     let asc = timeline(&env.lib, &MediaQuery { sort: Some("date_asc".into()), ..q() }).unwrap();
     assert_eq!(asc.iter().map(|b| (b.year, b.month)).collect::<Vec<_>>(), vec![(2019, 3), (2020, 6), (2021, 1)]);
     assert!(timeline(&env.lib, &MediaQuery { sort: Some("x".into()), ..q() }).is_err());
+}
+
+#[test]
+fn people_found_in_videos_filter_like_photos_and_combine_with_the_kind() {
+    use acervo_core::db::faces::NewFace;
+    let (env, _) = library();
+    let face = |frame_ms: Option<u64>| NewFace { x: 0.1, y: 0.1, w: 0.2, h: 0.2, score: 0.9, landmarks: [0.0; 10], embedding: vec![1.0; 128], frame_ms };
+    // Ítem 2: foto. Ítem 3: video MTS con la cara de Ana en el segundo 12 y la de Luis.
+    let in_photo = env.lib.db().insert_faces(2, &[face(None)]).unwrap();
+    let in_video = env.lib.db().insert_faces(3, &[face(Some(12_000)), face(Some(30_000))]).unwrap();
+    let ana = env.lib.db().person_create("Ana").unwrap();
+    let luis = env.lib.db().person_create("Luis").unwrap();
+    env.lib.db().faces_assign(&[in_photo[0], in_video[0]], Some(ana)).unwrap();
+    env.lib.db().faces_assign(&[in_video[1]], Some(luis)).unwrap();
+
+    assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), ..q() }), vec![3, 2]);
+    assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), kinds: Some(vec!["video".into()]), ..q() }), vec![3], "videos de Ana");
+    assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), kinds: Some(vec!["image".into()]), ..q() }), vec![2], "fotos de Ana");
+    assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana, luis]), ..q() }), vec![3], "los dos juntos solo en el video");
+    assert!(ids_of(&env, MediaQuery { person_ids: Some(vec![luis]), kinds: Some(vec!["image".into()]), ..q() }).is_empty());
+
+    let f = facets(&env.lib).unwrap();
+    let ana_facet = f.people.iter().find(|p| p.label == "Ana").unwrap();
+    assert_eq!(ana_facet.count, 2, "la faceta cuenta la foto y el video");
+
+    let detail = item_detail(&env.lib, 3).unwrap();
+    let times: Vec<(Option<u64>, Option<String>)> = detail.faces.iter().map(|f| (f.frame_ms, f.person_name.clone())).collect();
+    assert_eq!(times, vec![(Some(12_000), Some("Ana".into())), (Some(30_000), Some("Luis".into()))]);
+    assert_eq!(item_detail(&env.lib, 2).unwrap().faces[0].frame_ms, None);
 }
 
 #[test]

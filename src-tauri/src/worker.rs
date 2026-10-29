@@ -1,6 +1,7 @@
 //! Trabajo en segundo plano sobre la biblioteca abierta: lugares (GPS), miniaturas faltantes
-//! y caras (detección, agrupamiento y sugerencias, ADR-0010). Avanza por lotes chicos, se
-//! puede pausar y se detiene solo al cambiar de biblioteca.
+//! y caras (detección, agrupamiento y sugerencias, ADR-0010; videos y asignación automática,
+//! ADR-0020). Avanza por lotes chicos, se puede pausar y se detiene solo al cambiar de
+//! biblioteca.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -10,13 +11,18 @@ use std::time::Duration;
 
 use acervo_core::db::faces::{FaceRow, NewFace};
 use acervo_core::db::WorkItem;
-use acervo_core::faces::{self, FaceCluster, FaceParams, CLUSTER_THRESHOLD, SUGGEST_THRESHOLD};
+use acervo_core::faces::{
+    self, FaceCluster, FaceParams, AUTO_ASSIGN_MARGIN, AUTO_ASSIGN_THRESHOLD, CLUSTER_THRESHOLD, DETECTOR_VERSION,
+    SUGGEST_THRESHOLD,
+};
 use acervo_core::geo::GeoIndex;
 use acervo_core::library::Library;
 use acervo_core::model::MediaKind;
 use acervo_core::pipeline::{thumb_path, THUMB_PX};
 use acervo_core::platform::{FaceEngine, Platform};
+use acervo_core::video_faces::{self, FrameFace, VIDEO_DEDUP_THRESHOLD};
 
+use crate::serve::save_face_crop;
 use crate::state::{AppState, JobProgress};
 
 /// Estados de `items.faces_state` y `items.thumb_state`.
@@ -24,8 +30,13 @@ pub const STATE_PENDING: i64 = 0;
 pub const STATE_DONE: i64 = 1;
 pub const STATE_FAILED: i64 = 2;
 
-/// Lado mayor al decodificar para buscar caras.
-pub const FACES_DECODE_PX: u32 = 1280;
+/// Lado mayor al decodificar una foto para buscar caras. Con 2048 y mosaicos de 1024 la
+/// segunda pasada ve las caras al doble de resolución que la versión 1 (ADR-0020).
+pub const FACES_DECODE_PX: u32 = 2048;
+/// Lado mayor de los fotogramas de video (la mayoría son de 1080 p o menos).
+pub const VIDEO_FRAME_PX: u32 = 1280;
+/// Cuánto antes del instante pedido se acepta un fotograma al muestrear un video.
+pub const VIDEO_TOLERANCE_MS: u64 = 1_000;
 
 /// Grupo para cada cara nueva (sin persona, sin grupo, no descartada), continuando los grupos
 /// existentes. Devuelve las asignaciones `(cara, grupo)`.
@@ -61,54 +72,102 @@ pub fn assign_clusters(rows: &[FaceRow]) -> Vec<(i64, Option<i64>)> {
         .collect()
 }
 
-/// Persona sugerida para cada cara libre: la de centroide más parecido si supera el umbral
-/// (ADR-0010). `rejected(cara, persona)` excluye las combinaciones que el usuario rechazó.
-pub fn suggestions(rows: &[FaceRow], rejected: &dyn Fn(i64, i64) -> bool) -> Vec<(i64, Option<i64>)> {
+/// Centroides de las personas a partir de sus caras confirmadas por el usuario (las
+/// asignadas solas no cuentan, para que un error no arrastre a otras), por id de persona.
+fn person_centroids(rows: &[FaceRow]) -> Vec<(i64, Vec<f32>)> {
     let mut people: HashMap<i64, Vec<&[f32]>> = HashMap::new();
     for r in rows {
-        if let Some(p) = r.person_id {
+        if let (Some(p), false) = (r.person_id, r.auto_assigned) {
             people.entry(p).or_default().push(&r.embedding);
         }
     }
     let mut centroids: Vec<(i64, Vec<f32>)> =
         people.into_iter().filter_map(|(p, embs)| faces::centroid(&embs).map(|c| (p, c))).collect();
     centroids.sort_by_key(|(p, _)| *p);
+    centroids
+}
+
+/// Similitud de una cara con cada persona no rechazada para ella, de mayor a menor (a
+/// igualdad, por id de persona).
+fn ranked(r: &FaceRow, centroids: &[(i64, Vec<f32>)], rejected: &dyn Fn(i64, i64) -> bool) -> Vec<(i64, f32)> {
+    let Some(e) = faces::normalize(&r.embedding) else { return Vec::new() };
+    let mut out: Vec<(i64, f32)> = centroids
+        .iter()
+        .filter(|(p, c)| c.len() == e.len() && !rejected(r.id, *p))
+        .map(|(p, c)| (*p, faces::cosine(c, &e)))
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
+}
+
+/// Persona sugerida para cada cara libre: la de centroide más parecido si supera el umbral
+/// (ADR-0010). `rejected(cara, persona)` excluye las combinaciones que el usuario rechazó.
+pub fn suggestions(rows: &[FaceRow], rejected: &dyn Fn(i64, i64) -> bool) -> Vec<(i64, Option<i64>)> {
+    let centroids = person_centroids(rows);
     rows.iter()
         .filter(|r| r.person_id.is_none() && !r.dismissed)
         .map(|r| {
-            let best = faces::normalize(&r.embedding).and_then(|e| {
-                centroids
-                    .iter()
-                    .filter(|(p, _)| !rejected(r.id, *p))
-                    .map(|(p, c)| (*p, faces::cosine(c, &e)))
-                    .filter(|(_, s)| *s >= SUGGEST_THRESHOLD)
-                    .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
-                    .map(|(p, _)| p)
-            });
-            (r.id, best)
+            let rank = ranked(r, &centroids, rejected);
+            (r.id, rank.first().filter(|(_, s)| *s >= SUGGEST_THRESHOLD).map(|(p, _)| *p))
         })
         .collect()
 }
 
-/// Reagrupa y recalcula sugerencias con lo que hay en la base.
+/// Caras libres que se asignan solas (ADR-0020): la persona más parecida supera
+/// [`AUTO_ASSIGN_THRESHOLD`] contra el centroide de sus caras confirmadas y le saca al menos
+/// [`AUTO_ASSIGN_MARGIN`] a la segunda. Nunca una persona rechazada para esa cara.
+pub fn auto_assignments(rows: &[FaceRow], rejected: &dyn Fn(i64, i64) -> bool) -> Vec<(i64, i64)> {
+    let centroids = person_centroids(rows);
+    rows.iter()
+        .filter(|r| r.person_id.is_none() && !r.dismissed)
+        .filter_map(|r| {
+            let rank = ranked(r, &centroids, rejected);
+            let (p, best) = *rank.first()?;
+            let second = rank.get(1).map(|x| x.1).unwrap_or(f32::NEG_INFINITY);
+            (best >= AUTO_ASSIGN_THRESHOLD && best - second >= AUTO_ASSIGN_MARGIN).then_some((r.id, p))
+        })
+        .collect()
+}
+
+/// Asigna solas las caras inequívocas, reagrupa y recalcula sugerencias con lo que hay en la
+/// base. Reescribe los `.xmp` de los ítems que ganaron una persona.
 pub fn recluster(lib: &Library) -> acervo_core::db::Result<()> {
-    let rows = lib.db().faces_for_clustering()?;
-    let assigned = assign_clusters(&rows);
-    lib.db().set_clusters(&assigned)?;
     let db = lib.db();
     let rej = |f: i64, p: i64| db.is_rejected(f, p).unwrap_or(false);
+    let rows = db.faces_for_clustering()?;
+    let auto = auto_assignments(&rows, &rej);
+    let rows = if auto.is_empty() {
+        rows
+    } else {
+        let items = db.faces_auto_assign(&auto)?;
+        let _ = acervo_core::xmp::write_sidecars(lib, &items);
+        db.faces_for_clustering()?
+    };
+    let assigned = assign_clusters(&rows);
+    db.set_clusters(&assigned)?;
     let sugg = suggestions(&rows, &rej);
-    lib.db().set_suggestions(&sugg)?;
+    db.set_suggestions(&sugg)?;
     Ok(())
 }
 
-/// Busca caras en un ítem y las guarda. Devuelve cuántas encontró.
+/// Borra los recortes en caché de esas caras (ids que dejan de existir o que se reusan).
+fn forget_crops(faces_dir: &Path, ids: &[i64]) {
+    for id in ids {
+        let _ = std::fs::remove_file(faces_dir.join(format!("{id}.jpg")));
+    }
+}
+
+/// Busca caras en un ítem (foto o video) y las guarda. Devuelve cuántas encontró.
 pub fn faces_for_item(
     lib: &Library,
     platform: &dyn Platform,
     engine: &dyn FaceEngine,
     item: &WorkItem,
+    faces_dir: &Path,
 ) -> Result<usize, String> {
+    if item.kind == MediaKind::Video {
+        return faces_for_video(lib, platform, engine, item, faces_dir);
+    }
     let path = lib.abs(&item.rel_path);
     let previews = if item.kind == MediaKind::Raw {
         acervo_meta::read_meta(&path).map(|m| m.previews).unwrap_or_default()
@@ -116,28 +175,47 @@ pub fn faces_for_item(
         Vec::new()
     };
     let img = platform.decode(&path, item.kind, &previews, FACES_DECODE_PX).map_err(|e| e.to_string())?;
-    let found = faces::detect_faces(&img, engine, &FaceParams::default()).map_err(|e| e.to_string())?;
-    let (w, h) = (img.width.max(1) as f32, img.height.max(1) as f32);
-    let new: Vec<NewFace> = found
+    let found = faces::detect_faces_tiled(&img, engine, &FaceParams::default()).map_err(|e| e.to_string())?;
+    let new: Vec<NewFace> = found.iter().map(|f| NewFace::from_found(f, None)).collect();
+    let r = lib.db().replace_faces(item.id, &new).map_err(|e| e.to_string())?;
+    forget_crops(faces_dir, &r.removed);
+    forget_crops(faces_dir, &r.ids);
+    Ok(new.len())
+}
+
+/// Caras de un video (ADR-0020): fotogramas repartidos, detección en cada uno y una cara
+/// por persona. Los recortes salen del fotograma y se guardan ya en la caché.
+fn faces_for_video(
+    lib: &Library,
+    platform: &dyn Platform,
+    engine: &dyn FaceEngine,
+    item: &WorkItem,
+    faces_dir: &Path,
+) -> Result<usize, String> {
+    let path = lib.abs(&item.rel_path);
+    let frames = platform
+        .video_frames(&path, VIDEO_FRAME_PX, VIDEO_TOLERANCE_MS, &video_faces::frame_times)
+        .map_err(|e| e.to_string())?;
+    let params = FaceParams::default();
+    let mut found = Vec::new();
+    for fr in &frames {
+        for face in faces::detect_faces_tiled(&fr.image, engine, &params).map_err(|e| e.to_string())? {
+            found.push(FrameFace { frame_ms: fr.ms, face });
+        }
+    }
+    let people = video_faces::dedup(found, VIDEO_DEDUP_THRESHOLD);
+    let new: Vec<NewFace> = people
         .iter()
-        .map(|f| {
-            let mut lm = [0f32; 10];
-            for (k, p) in f.landmarks.iter().enumerate() {
-                lm[2 * k] = p[0] / w;
-                lm[2 * k + 1] = p[1] / h;
-            }
-            NewFace {
-                x: f.bbox[0],
-                y: f.bbox[1],
-                w: f.bbox[2],
-                h: f.bbox[3],
-                score: f.detection.score,
-                landmarks: lm,
-                embedding: f.embedding.clone(),
-            }
-        })
+        .map(|p| NewFace { embedding: p.embedding.clone(), ..NewFace::from_found(&p.best.face, Some(p.best.frame_ms)) })
         .collect();
-    lib.db().insert_faces(item.id, &new).map_err(|e| e.to_string())?;
+    let r = lib.db().replace_faces(item.id, &new).map_err(|e| e.to_string())?;
+    forget_crops(faces_dir, &r.removed);
+    forget_crops(faces_dir, &r.ids);
+    for (id, (p, n)) in r.ids.iter().zip(people.iter().zip(&new)) {
+        if let Some(fr) = frames.iter().find(|f| f.ms == p.best.frame_ms) {
+            let _ = save_face_crop(platform, &fr.image, [n.x, n.y, n.w, n.h], &faces_dir.join(format!("{id}.jpg")));
+        }
+    }
     Ok(new.len())
 }
 
@@ -185,6 +263,19 @@ pub fn run(state: Arc<AppState>) {
     }
 }
 
+/// Ítems por lote de caras. La cola entrega primero las fotos y después los videos.
+const FACES_BATCH: u32 = 8;
+/// Videos por lote: cada uno cuesta una docena de fotos, así que el lote se acorta para que
+/// el agrupamiento y el avance se actualicen seguido (ADR-0020).
+const VIDEO_BATCH: usize = 2;
+
+/// Recorta un lote de la cola a lo sumo a [`VIDEO_BATCH`] videos (las fotos van antes).
+pub fn limit_videos(items: &mut Vec<WorkItem>) {
+    if let Some(first) = items.iter().position(|i| i.kind == MediaKind::Video) {
+        items.truncate(first + VIDEO_BATCH);
+    }
+}
+
 /// Un paso de trabajo. `true` si hizo algo (para seguir sin esperar).
 fn step(state: &AppState) -> bool {
     let Some((lib, generation)) = state.library_with_generation() else { return false };
@@ -199,22 +290,22 @@ fn step(state: &AppState) -> bool {
         return did;
     }
     let Some(engine) = state.face_engine(settings.face_device == "auto") else { return did };
-    let Ok(items) = lib.db().items_by_faces_state(STATE_PENDING, 8) else { return did };
+    // Un detector más nuevo vuelve a mirar toda la biblioteca, conservando los nombres.
+    let _ = lib.db().requeue_faces_for_detector(DETECTOR_VERSION);
+    let Ok(mut items) = lib.db().items_by_faces_state(STATE_PENDING, FACES_BATCH) else { return did };
     if items.is_empty() {
         return did;
     }
+    limit_videos(&mut items);
     state.faces_running.store(true, Ordering::Relaxed);
+    let faces_dir = state.faces_dir();
     for it in &items {
         if state.generation.load(Ordering::SeqCst) != generation || state.faces_paused.load(Ordering::Relaxed) {
             break;
         }
-        let st = if it.kind == MediaKind::Video {
-            STATE_DONE
-        } else {
-            match faces_for_item(&lib, &state.platform, engine.as_ref(), it) {
-                Ok(_) => STATE_DONE,
-                Err(_) => STATE_FAILED,
-            }
+        let st = match faces_for_item(&lib, &state.platform, engine.as_ref(), it, &faces_dir) {
+            Ok(_) => STATE_DONE,
+            Err(_) => STATE_FAILED,
         };
         let _ = lib.db().set_faces_state(it.id, st);
     }
@@ -229,9 +320,10 @@ fn step(state: &AppState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use acervo_core::model::Hash32;
 
     fn row(id: i64, e: &[f32], person: Option<i64>, cluster: Option<i64>, dismissed: bool) -> FaceRow {
-        FaceRow { id, item_id: id, embedding: e.to_vec(), person_id: person, cluster_id: cluster, dismissed }
+        FaceRow { id, item_id: id, embedding: e.to_vec(), person_id: person, cluster_id: cluster, dismissed, auto_assigned: false }
     }
 
     const A: [f32; 3] = [1.0, 0.0, 0.0];
@@ -278,5 +370,75 @@ mod tests {
         let rejected = |f: i64, p: i64| f == 3 && p == 10;
         let got: HashMap<i64, Option<i64>> = suggestions(&rows, &rejected).into_iter().collect();
         assert_eq!(got[&3], None, "nunca se sugiere una persona rechazada");
+    }
+
+    /// Vector unitario a `deg` grados en el plano de los dos primeros ejes.
+    fn at_angle(deg: f32) -> [f32; 3] {
+        let r = deg.to_radians();
+        [r.cos(), r.sin(), 0.0]
+    }
+
+    #[test]
+    fn a_face_clearly_like_a_named_person_is_assigned_without_asking() {
+        // Ana: dos caras confirmadas. Cara 3 a 20° de su centroide (coseno 0,94): se asigna.
+        // Cara 4 a 70° (coseno 0,34): ni asignación ni sugerencia.
+        let rows = vec![
+            row(1, &at_angle(-5.0), Some(10), None, false),
+            row(2, &at_angle(5.0), Some(10), None, false),
+            row(3, &at_angle(20.0), None, Some(7), false),
+            row(4, &at_angle(70.0), None, None, false),
+            row(5, &at_angle(0.0), None, None, true),
+        ];
+        let none = |_: i64, _: i64| false;
+        assert_eq!(auto_assignments(&rows, &none), vec![(3, 10)], "ni la lejana ni la descartada");
+        let rejected = |f: i64, p: i64| f == 3 && p == 10;
+        assert!(auto_assignments(&rows, &rejected).is_empty(), "nunca a una persona rechazada para esa cara");
+        assert_eq!(suggestions(&rows, &rejected).iter().find(|s| s.0 == 3), Some(&(3, None)), "ni se sugiere");
+    }
+
+    #[test]
+    fn ambiguous_faces_are_only_suggested() {
+        // Dos personas parecidas (a 10° entre sí): la cara queda casi en medio, sin ventaja
+        // suficiente sobre la segunda.
+        let rows = vec![
+            row(1, &at_angle(0.0), Some(10), None, false),
+            row(2, &at_angle(10.0), Some(20), None, false),
+            row(3, &at_angle(4.0), None, None, false),
+        ];
+        let none = |_: i64, _: i64| false;
+        assert!(auto_assignments(&rows, &none).is_empty());
+        assert_eq!(suggestions(&rows, &none), vec![(3, Some(10))], "se sugiere la más parecida");
+    }
+
+    #[test]
+    fn auto_assigned_faces_do_not_pull_the_person_centroid() {
+        // La única cara de Ana es automática: no hay centroide confirmado, nada se asigna ni
+        // se sugiere por ella.
+        let mut auto = row(1, &at_angle(0.0), Some(10), None, false);
+        auto.auto_assigned = true;
+        let rows = vec![auto, row(2, &at_angle(1.0), None, None, false)];
+        let none = |_: i64, _: i64| false;
+        assert!(auto_assignments(&rows, &none).is_empty());
+        assert_eq!(suggestions(&rows, &none), vec![(2, None)]);
+    }
+
+    fn work(id: i64, kind: MediaKind) -> WorkItem {
+        WorkItem { id, rel_path: format!("{id}"), hash: Hash32([0; 32]), kind }
+    }
+
+    #[test]
+    fn a_batch_carries_at_most_two_videos_after_the_photos() {
+        let mut items = vec![
+            work(1, MediaKind::Image),
+            work(2, MediaKind::Raw),
+            work(3, MediaKind::Video),
+            work(4, MediaKind::Video),
+            work(5, MediaKind::Video),
+        ];
+        limit_videos(&mut items);
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+        let mut photos = vec![work(1, MediaKind::Image), work(2, MediaKind::Image)];
+        limit_videos(&mut photos);
+        assert_eq!(photos.len(), 2);
     }
 }

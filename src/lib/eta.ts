@@ -41,6 +41,7 @@ export const JOB_STAGES: Record<Job, { stage: JobStage; weight: number }[]> = {
   adjust: [{ stage: "adjust", weight: 100 }],
   faces: [{ stage: "faces", weight: 100 }],
   thumbs: [{ stage: "thumbs", weight: 100 }],
+  verify: [{ stage: "verify", weight: 100 }],
 };
 
 export const TAU_MS = 20_000;

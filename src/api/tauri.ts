@@ -56,6 +56,7 @@ export function createTauriBackend(): Backend {
       invoke("release_candidates", { importBatchId, class: cls, offset, limit }),
     releaseStage: (importBatchId, classes) => invoke("release_stage", { importBatchId, classes }),
     releaseDelete: (releaseBatchId, confirmCount) => invoke("release_delete", { releaseBatchId, confirmCount }),
+    libraryVerify: () => invoke("library_verify"),
 
     peopleList: () => invoke("people_list"),
     personCreate: (name) => invoke("person_create", { name }),

@@ -35,6 +35,7 @@ import type {
   QueryResult,
   Settings,
   UndoReport,
+  VerifyReport,
 } from "./types";
 
 export interface Backend {
@@ -133,6 +134,11 @@ export interface Backend {
   // Vuelve a comparar byte a byte y elimina definitivamente. confirmCount = cantidad que el
   // usuario escribió; si no coincide con lo preparado, no elimina nada.
   releaseDelete(releaseBatchId: number, confirmCount: number): Promise<ReleaseReport>;
+
+  // library_verify {}  -> emite `job-progress` con job "verify" (ADR-0019). Relee cada archivo de
+  // la biblioteca sin la caché del sistema y lo compara con la base. Solo lee: no cambia nada.
+  // Se pausa con job_pause y se cancela con import_cancel.
+  libraryVerify(): Promise<VerifyReport>;
 
   // people_list {}
   peopleList(): Promise<Person[]>;

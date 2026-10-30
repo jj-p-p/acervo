@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::mpsc;
 
 use crate::model::Hash32;
 
@@ -34,22 +35,208 @@ pub fn hash_bytes(bytes: &[u8]) -> Hash32 {
 }
 
 /// `true` solo si ambos archivos tienen exactamente los mismos bytes.
+///
+/// Lee en bloques de [`IO_CHUNK`] y, si el archivo ocupa más de un bloque, lee `b` en un
+/// hilo propio mientras se lee `a` (ADR-0023): con los archivos en discos distintos las dos
+/// lecturas avanzan a la vez, y en el mismo disco mecánico los bloques grandes evitan que el
+/// cabezal salte cada poco.
 pub fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
-    let mut fa = File::open(a)?;
-    let mut fb = File::open(b)?;
-    if fa.metadata()?.len() != fb.metadata()?.len() {
+    let mut fa = open_sequential(a)?;
+    let fb = open_sequential(b)?;
+    let len = fa.metadata()?.len();
+    if len != fb.metadata()?.len() {
         return Ok(false);
     }
-    let mut ba = vec![0u8; BUF];
-    let mut bb = vec![0u8; BUF];
+    let chunk = chunk_for(len);
+    let mut ba = vec![0u8; chunk];
+    let mut other = other_stream(fb, len, chunk);
     loop {
-        let na = read_full(&mut fa, &mut ba)?;
-        let nb = read_full(&mut fb, &mut bb)?;
-        if na != nb || ba[..na] != bb[..nb] {
+        let n = read_full(&mut fa, &mut ba)?;
+        if n == 0 {
+            return other.at_end();
+        }
+        if !other.matches(&ba[..n])? {
             return Ok(false);
         }
-        if na == 0 {
-            return Ok(true);
+    }
+}
+
+/// Bloque de lectura para un archivo de `len` bytes: [`IO_CHUNK`], o menos si el archivo es
+/// chico (sin reservar 8 MiB para comparar una miniatura).
+fn chunk_for(len: u64) -> usize {
+    len.clamp(64 * 1024, IO_CHUNK as u64) as usize
+}
+
+/// Archivos de más de un bloque: el otro archivo se lee por adelantado en su propio hilo.
+const READ_AHEAD_MIN: u64 = IO_CHUNK as u64;
+
+/// El segundo archivo de una comparación: leído en el mismo hilo (archivos chicos) o por
+/// adelantado en otro (ADR-0023).
+fn other_stream(file: File, len: u64, chunk: usize) -> Box<dyn ByteStream> {
+    if len > READ_AHEAD_MIN {
+        Box::new(ReadAhead::spawn(file, chunk))
+    } else {
+        Box::new(SerialStream { file, buf: vec![0u8; chunk] })
+    }
+}
+
+/// Flujo de bytes contra el que se compara lo leído del otro archivo.
+trait ByteStream {
+    /// `true` si los próximos bytes del flujo son exactamente `data` (los consume).
+    fn matches(&mut self, data: &[u8]) -> io::Result<bool>;
+    /// `true` si el flujo no tiene más bytes.
+    fn at_end(&mut self) -> io::Result<bool>;
+}
+
+/// Lectura en el mismo hilo.
+struct SerialStream {
+    file: File,
+    buf: Vec<u8>,
+}
+
+impl ByteStream for SerialStream {
+    fn matches(&mut self, mut data: &[u8]) -> io::Result<bool> {
+        while !data.is_empty() {
+            let want = data.len().min(self.buf.len());
+            let got = read_full(&mut self.file, &mut self.buf[..want])?;
+            if got != want || self.buf[..want] != data[..want] {
+                return Ok(false);
+            }
+            data = &data[want..];
+        }
+        Ok(true)
+    }
+
+    fn at_end(&mut self) -> io::Result<bool> {
+        let mut one = [0u8; 1];
+        Ok(read_full(&mut self.file, &mut one)? == 0)
+    }
+}
+
+/// Lectura por adelantado: un hilo lee el archivo en bloques y los entrega por un canal de
+/// capacidad uno (a lo sumo tres bloques en memoria: el que se lee, el que espera y el que se
+/// usa). Los bloques usados vuelven al hilo para no reservar memoria en cada vuelta. Al
+/// soltarlo, el hilo termina en cuanto acaba la lectura en curso.
+struct ReadAhead {
+    rx: Option<mpsc::Receiver<io::Result<Vec<u8>>>>,
+    back: mpsc::Sender<Vec<u8>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    cur: Vec<u8>,
+    pos: usize,
+    eof: bool,
+}
+
+/// Bloques de la lectura por adelantado: el que lee el hilo, el que espera en el canal y el
+/// que se está usando.
+const POOL: usize = 3;
+
+impl ReadAhead {
+    fn spawn(mut file: File, chunk: usize) -> Self {
+        let (tx, rx) = mpsc::sync_channel::<io::Result<Vec<u8>>>(1);
+        let (back, back_rx) = mpsc::channel::<Vec<u8>>();
+        // Si no se puede crear el hilo, el canal queda sin emisor y la primera lectura
+        // devuelve un error: nunca "igual" sin haber leído.
+        let thread = std::thread::Builder::new()
+            .name("acervo-lectura".into())
+            .spawn(move || {
+                let mut made = 0;
+                loop {
+                    // Hasta tres bloques propios; después, solo los que vuelven (sin reservar ni
+                    // poner a cero 8 MiB en cada vuelta).
+                    let mut buf = match back_rx.try_recv() {
+                        Ok(b) => b,
+                        Err(_) if made < POOL => {
+                            made += 1;
+                            vec![0u8; chunk]
+                        }
+                        Err(_) => match back_rx.recv() {
+                            Ok(b) => b,
+                            Err(_) => return,
+                        },
+                    };
+                    buf.resize(chunk, 0);
+                    match read_full(&mut file, &mut buf) {
+                        Ok(n) => {
+                            buf.truncate(n);
+                            if tx.send(Ok(buf)).is_err() || n == 0 {
+                                return;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Err(e));
+                            return;
+                        }
+                    }
+                }
+            })
+            .ok();
+        ReadAhead { rx: Some(rx), back, thread, cur: Vec::new(), pos: 0, eof: false }
+    }
+
+    /// Trae el bloque siguiente. `false` al final del archivo.
+    fn fill(&mut self) -> io::Result<bool> {
+        if self.eof {
+            return Ok(false);
+        }
+        let next = match self.rx.as_ref().map(|rx| rx.recv()) {
+            Some(Ok(r)) => r?,
+            _ => return Err(io::Error::other("la lectura por adelantado se interrumpió")),
+        };
+        let used = std::mem::replace(&mut self.cur, next);
+        if used.capacity() > 0 {
+            let _ = self.back.send(used);
+        }
+        self.pos = 0;
+        if self.cur.is_empty() {
+            self.eof = true;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// Lo que queda del bloque actual, o el bloque siguiente entero; `None` al final.
+    fn next_block(&mut self) -> io::Result<Option<&[u8]>> {
+        if self.pos == self.cur.len() && !self.fill()? {
+            return Ok(None);
+        }
+        let start = self.pos;
+        self.pos = self.cur.len();
+        Ok(Some(&self.cur[start..]))
+    }
+}
+
+impl ByteStream for ReadAhead {
+    fn matches(&mut self, mut data: &[u8]) -> io::Result<bool> {
+        while !data.is_empty() {
+            if self.pos == self.cur.len() && !self.fill()? {
+                return Ok(false);
+            }
+            let m = (self.cur.len() - self.pos).min(data.len());
+            if self.cur[self.pos..self.pos + m] != data[..m] {
+                return Ok(false);
+            }
+            self.pos += m;
+            data = &data[m..];
+        }
+        Ok(true)
+    }
+
+    fn at_end(&mut self) -> io::Result<bool> {
+        if self.pos < self.cur.len() {
+            return Ok(false);
+        }
+        Ok(!self.fill()?)
+    }
+}
+
+impl Drop for ReadAhead {
+    fn drop(&mut self) {
+        // Sin receptor, el `send` del hilo falla; sin emisor de bloques usados, también su
+        // espera de un bloque libre: el hilo termina en cualquiera de los dos casos.
+        self.rx = None;
+        self.back = mpsc::channel().0;
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
         }
     }
 }
@@ -152,25 +339,55 @@ fn open_sequential(path: &Path) -> io::Result<File> {
 /// lee el bloque siguiente. Nunca elimina nada: si falla a mitad, el parcial queda y lo
 /// limpia quien llama por la salvaguarda (ADR-0007).
 pub fn copy_new_file(src: &Path, dst: &Path, flush: bool) -> io::Result<()> {
+    copy_impl(src, dst, flush, false).map(|_| ())
+}
+
+/// Como [`copy_new_file`] sin llevar los datos al disco, y además devuelve el BLAKE3 de los
+/// bytes que se leyeron del origen y se escribieron en la copia, calculado mientras se copia
+/// (ADR-0023). Quien llama DEBE llamar a `flush_file(dst)` antes de dar la copia por escrita;
+/// la relectura del disco físico la hace después la verificación sin caché.
+pub fn copy_new_file_hashed(src: &Path, dst: &Path) -> io::Result<Hash32> {
+    copy_impl(src, dst, false, true).map(|h| h.unwrap_or(Hash32([0; 32])))
+}
+
+fn copy_impl(src: &Path, dst: &Path, flush: bool, hash: bool) -> io::Result<Option<Hash32>> {
     use std::io::Write;
-    let mut input = open_sequential(src)?;
+    let input = open_sequential(src)?;
     let meta = input.metadata()?;
     let len = meta.len();
     let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
     if len > 0 {
         output.set_len(len)?;
     }
-    let mut buf = vec![0u8; len.clamp(64 * 1024, IO_CHUNK as u64) as usize];
+    let mut hasher = hash.then(blake3::Hasher::new);
+    let chunk = chunk_for(len);
     let mut written = 0u64;
-    loop {
-        let n = read_full(&mut input, &mut buf)?;
-        if n == 0 {
-            break;
+    let mut put = |data: &[u8]| -> io::Result<()> {
+        output.write_all(data)?;
+        if let Some(h) = hasher.as_mut() {
+            h.update(data);
         }
-        output.write_all(&buf[..n])?;
-        written += n as u64;
-        if n < buf.len() {
-            break;
+        written += data.len() as u64;
+        Ok(())
+    };
+    if len > READ_AHEAD_MIN {
+        // El bloque siguiente se lee del origen mientras se escribe el actual (ADR-0023).
+        let mut ahead = ReadAhead::spawn(input, chunk);
+        while let Some(block) = ahead.next_block()? {
+            put(block)?;
+        }
+    } else {
+        let mut input = input;
+        let mut buf = vec![0u8; chunk];
+        loop {
+            let n = read_full(&mut input, &mut buf)?;
+            if n == 0 {
+                break;
+            }
+            put(&buf[..n])?;
+            if n < buf.len() {
+                break;
+            }
         }
     }
     if written != len {
@@ -182,7 +399,7 @@ pub fn copy_new_file(src: &Path, dst: &Path, flush: bool) -> io::Result<()> {
     if flush {
         output.sync_all()?;
     }
-    Ok(())
+    Ok(hasher.map(|h| Hash32(*h.finalize().as_bytes())))
 }
 
 /// Resultado de [`check_copy_uncached`].
@@ -201,12 +418,15 @@ pub struct CopyCheck {
 /// distinguir "la copia no es la del diario" de "el original cambió".
 pub fn check_copy_uncached(copy: &Path, original: &Path) -> io::Result<CopyCheck> {
     let mut c = open_uncached(copy)?;
-    let mut o = open_sequential(original)?;
-    let mut equal = c.metadata()?.len() == o.metadata()?.len();
+    let o = open_sequential(original)?;
+    let len = c.metadata()?.len();
+    let mut equal = len == o.metadata()?.len();
     let mut raw = vec![0u8; IO_CHUNK + ALIGN];
     let off = raw.as_ptr().align_offset(ALIGN);
     let buf = &mut raw[off..off + IO_CHUNK];
-    let mut other = vec![0u8; if equal { IO_CHUNK } else { 0 }];
+    // El original se lee en su propio hilo mientras se relee la copia (ADR-0023): suelen
+    // estar en discos distintos y así las dos lecturas avanzan a la vez.
+    let mut other = other_stream(o, if equal { len } else { 0 }, chunk_for(if equal { len } else { 0 }));
     let mut hasher = blake3::Hasher::new();
     loop {
         let n = read_uncached(&mut c, buf)?;
@@ -215,8 +435,7 @@ pub fn check_copy_uncached(copy: &Path, original: &Path) -> io::Result<CopyCheck
         }
         hasher.update(&buf[..n]);
         if equal {
-            let m = read_full(&mut o, &mut other[..n])?;
-            equal = m == n && other[..n] == buf[..n];
+            equal = other.matches(&buf[..n])?;
         }
         if n % ALIGN != 0 {
             // Lectura corta: fin del archivo.
@@ -225,8 +444,7 @@ pub fn check_copy_uncached(copy: &Path, original: &Path) -> io::Result<CopyCheck
     }
     if equal {
         // El original no puede tener bytes de más.
-        let mut one = [0u8; 1];
-        equal = read_full(&mut o, &mut one)? == 0;
+        equal = other.at_end()?;
     }
     Ok(CopyCheck { hash: Hash32(*hasher.finalize().as_bytes()), equal })
 }
@@ -404,6 +622,61 @@ mod tests {
         assert_eq!(std::fs::read(&dst).unwrap(), b"existente");
         assert!(copy_new_file(&dir.path().join("no-existe"), &dir.path().join("x"), true).is_err());
         assert!(!dir.path().join("x").exists(), "sin origen no se crea nada");
+    }
+
+    /// Tamaños que cruzan el umbral de la lectura por adelantado y los bordes de bloque.
+    const SIZES: [usize; 7] = [0, 1, 70_000, IO_CHUNK - 1, IO_CHUNK, IO_CHUNK + 1, IO_CHUNK * 2 + 4100];
+
+    #[test]
+    fn files_equal_with_read_ahead_at_any_size() {
+        let dir = tempfile::tempdir().unwrap();
+        for len in SIZES {
+            let data = pattern(len);
+            let a = write(dir.path(), &format!("a{len}"), &data);
+            let b = write(dir.path(), &format!("b{len}"), &data);
+            assert!(files_equal(&a, &b).unwrap(), "largo {len}");
+            assert!(files_equal(&b, &a).unwrap(), "largo {len}");
+        }
+    }
+
+    #[test]
+    fn files_equal_detects_one_byte_anywhere_in_a_large_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = pattern(IO_CHUNK * 2 + 100);
+        let a = write(dir.path(), "a", &data);
+        for pos in [0, IO_CHUNK - 1, IO_CHUNK, IO_CHUNK * 2, data.len() - 1] {
+            let mut other = data.clone();
+            other[pos] ^= 0x40;
+            let b = write(dir.path(), &format!("b{pos}"), &other);
+            assert!(!files_equal(&a, &b).unwrap(), "posición {pos}");
+            assert!(!files_equal(&b, &a).unwrap(), "posición {pos}");
+        }
+        assert!(files_equal(&a, &dir.path().join("no-existe")).is_err());
+    }
+
+    #[test]
+    fn hashed_copy_gives_the_content_hash_date_and_never_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_552_416_127);
+        for len in SIZES {
+            let data = pattern(len);
+            let src = write(dir.path(), &format!("s{len}"), &data);
+            File::options().write(true).open(&src).unwrap().set_modified(old).unwrap();
+            let dst = dir.path().join(format!("d{len}"));
+            let h = copy_new_file_hashed(&src, &dst).unwrap();
+            assert_eq!(h, hash_bytes(&data), "largo {len}");
+            flush_file(&dst).unwrap();
+            assert_eq!(std::fs::read(&dst).unwrap(), data, "largo {len}");
+            assert_eq!(std::fs::metadata(&dst).unwrap().modified().unwrap(), old, "largo {len}");
+            // Y la copia sin hash da el mismo contenido.
+            let plain = dir.path().join(format!("p{len}"));
+            copy_new_file(&src, &plain, true).unwrap();
+            assert_eq!(std::fs::read(&plain).unwrap(), data, "largo {len}");
+        }
+        let src = write(dir.path(), "nuevo", &pattern(IO_CHUNK + 5));
+        let dst = write(dir.path(), "existente", b"existente");
+        assert_eq!(copy_new_file_hashed(&src, &dst).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&dst).unwrap(), b"existente");
     }
 
     #[test]

@@ -198,7 +198,8 @@ impl JobLog {
                     }
                 };
                 if let Some(lines) = batch {
-                    e2(LogBatch { job, lines });
+                    // Un fallo al enviar a la interfaz no detiene el registro.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| e2(LogBatch { job, lines })));
                 }
                 if stop {
                     break;

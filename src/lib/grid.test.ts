@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLayout, columnsFor, monthTop, pagesFor, rowTopOf, sectionAt, visible } from "./grid.ts";
+import { buildLayout, columnsFor, monthTop, pagesFor, rowTopOf, sectionAt, sectionTop, undatedCount, visible } from "./grid.ts";
 
 const base = { cols: 4, cell: 100, gap: 10, header: 40 };
 
@@ -114,4 +114,20 @@ test("pagesFor cubre el rango completo", () => {
   assert.deepEqual(pagesFor(99, 100, 100), [0, 1]);
   assert.deepEqual(pagesFor(250, 420, 100), [2, 3, 4]);
   assert.deepEqual(pagesFor(5, 4, 100), []);
+});
+
+test("los ítems sin fecha son lo que sobra de los meses y su sección se puede ubicar", () => {
+  const buckets = [
+    { year: 2020, month: 5, count: 3 },
+    { year: 2019, month: 1, count: 2 },
+  ];
+  assert.equal(undatedCount(buckets, 9), 4);
+  assert.equal(undatedCount(buckets, 5), 0);
+  assert.equal(undatedCount(buckets, 2), 0, "nunca negativo");
+  assert.equal(undatedCount([], 7), 7);
+  const layout = buildLayout({ buckets, total: 9, cols: 2, cell: 100, gap: 0, header: 30, grouped: true });
+  // 2020-5: 30 + 2 filas; 2019-1: 30 + 1 fila; luego "Sin fecha".
+  assert.equal(sectionTop(layout, "undated"), 230 + 130);
+  assert.equal(sectionTop(layout, "2019-1"), 230);
+  assert.equal(sectionTop(buildLayout({ buckets, total: 5, cols: 2, cell: 100, gap: 0, header: 30, grouped: true }), "undated"), null);
 });

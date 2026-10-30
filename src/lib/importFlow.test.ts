@@ -6,6 +6,9 @@ import {
   SPACE_MARGIN,
   canExecute,
   importReducer,
+  applyNearDecision,
+  confirmSummary,
+  parsePendingAnalysis,
   cloneCount,
   sections,
   spaceOk,
@@ -122,4 +125,93 @@ test("etiquetas de las etapas", () => {
   assert.equal(stageLabel("execute", "move"), "Moviendo y verificando");
   assert.equal(stageLabel("execute", "copy"), "Copiando y verificando");
   assert.equal(stageLabel("dedupe"), "Comparando duplicados byte a byte");
+});
+
+const prog = (job: "analyze" | "execute", done = 3) => ({
+  job, stage: job === "analyze" ? "analyze" : "execute", done, total: 10, detail: null, bytesDone: 0, bytesTotal: 0,
+}) as const;
+
+test("tras recargar la pantalla se retoma el trabajo en curso y luego el plan", () => {
+  let s = importReducer(INITIAL_IMPORT, { type: "resumeJob", progress: prog("analyze") });
+  assert.equal(s.step, "analyzing");
+  assert.equal(s.resumed, true);
+  s = importReducer(s, { type: "resumeJob", progress: prog("analyze", 7) });
+  assert.equal(s.progress?.done, 7, "el sondeo actualiza el avance");
+  s = importReducer(s, { type: "restorePlan", plan: plan({ mode: "move", sources: ["E:\SD"] }) });
+  assert.equal(s.step, "review");
+  assert.equal(s.mode, "move");
+  assert.deepEqual(s.sources, ["E:\SD"]);
+  assert.equal(s.resumed, false);
+  assert.equal(s.moveConfirmed, false, "mover se vuelve a confirmar");
+});
+
+test("retomar no pisa un flujo propio en curso", () => {
+  const mine = review();
+  assert.equal(importReducer(mine, { type: "resumeJob", progress: prog("execute") }), mine);
+  assert.equal(importReducer(mine, { type: "restorePlan", plan: plan() }), mine);
+  const faces = importReducer(INITIAL_IMPORT, { type: "resumeJob", progress: { ...prog("analyze"), job: "faces" } });
+  assert.equal(faces, INITIAL_IMPORT, "otros trabajos no son de Importar");
+});
+
+test("un trabajo retomado que termina sin plan vuelve al origen con un aviso", () => {
+  let s = importReducer(INITIAL_IMPORT, { type: "resumeJob", progress: prog("execute") });
+  s = importReducer(s, { type: "resumedEnded" });
+  assert.equal(s.step, "select");
+  assert.match(s.info ?? "", /Historial/);
+  assert.equal(importReducer(review(), { type: "resumedEnded" }).step, "review", "sin retomar no hace nada");
+});
+
+test("una importación interrumpida no vuelve a ofrecer el mismo plan", () => {
+  let s = importReducer(review({ moveConfirmed: true }), { type: "execute" });
+  s = importReducer(s, { type: "failed", error: "la importación se interrumpió" });
+  assert.equal(s.step, "review");
+  s = importReducer(s, { type: "sessionLost" });
+  assert.equal(s.step, "select");
+  assert.equal(s.plan, null);
+  assert.equal(s.error, "la importación se interrumpió", "el error queda a la vista");
+});
+
+test("retomar un análisis reemplaza origen y modo y empieza a analizar", () => {
+  const base = importReducer(INITIAL_IMPORT, { type: "addSources", paths: ["C:\viejo"] });
+  const s = importReducer(base, { type: "resume", sources: ["D:\Fotos", "E:\\"], mode: "copy" });
+  assert.equal(s.step, "analyzing");
+  assert.deepEqual(s.sources, ["D:\Fotos", "E:\\"]);
+  assert.equal(s.mode, "copy");
+  // Sin carpetas o fuera del paso 1 no hace nada.
+  assert.equal(importReducer(INITIAL_IMPORT, { type: "resume", sources: [], mode: "move" }), INITIAL_IMPORT);
+  assert.equal(importReducer(s, { type: "resume", sources: ["F:\\"], mode: "move" }), s);
+});
+
+test("el análisis pendiente guardado se valida antes de ofrecerlo", () => {
+  assert.deepEqual(parsePendingAnalysis(JSON.stringify({ sources: ["D:\Fotos"], mode: "move" })), { sources: ["D:\Fotos"], mode: "move" });
+  assert.deepEqual(parsePendingAnalysis(JSON.stringify({ sources: ["D:\a", 3, "", "E:\\"], mode: "copy" })), { sources: ["D:\a", "E:\\"], mode: "copy" });
+  assert.equal(parsePendingAnalysis(null), null);
+  assert.equal(parsePendingAnalysis(""), null);
+  assert.equal(parsePendingAnalysis("{no es json"), null);
+  assert.equal(parsePendingAnalysis(JSON.stringify({ sources: ["D:\\"], mode: "otro" })), null);
+  assert.equal(parsePendingAnalysis(JSON.stringify({ sources: [], mode: "move" })), null);
+  assert.equal(parsePendingAnalysis(JSON.stringify({ sources: "D:\\", mode: "move" })), null);
+  assert.equal(parsePendingAnalysis(JSON.stringify(null)), null);
+});
+
+test("la decisión de un grupo de parecidas se aplica solo a ese grupo", () => {
+  const m = (index: number, discarded = false) => ({
+    index, source: `D:\${index}.jpg`, hash: "h", size: 1, width: null, height: null, capture: null, camera: null, discarded,
+  });
+  const groups = [
+    { id: 7, members: [m(0), m(1, true), m(2)] },
+    { id: 9, members: [m(3), m(4)] },
+  ];
+  const next = applyNearDecision(groups, 7, [0, 2]);
+  assert.deepEqual(next[0].members.map((x) => x.discarded), [true, false, true]);
+  assert.equal(next[1], groups[1], "los demás grupos no cambian");
+  assert.deepEqual(groups[0].members.map((x) => x.discarded), [false, true, false], "no muta la entrada");
+  assert.deepEqual(applyNearDecision(groups, 99, [0]), groups);
+});
+
+test("el resumen de la barra de confirmación cuenta lo que entra y los clones", () => {
+  const sum = { ...summary(), toImport: 48210, duplicates: 9000, rawTwins: 300, exports: 40, resized: 4 } as PlanSummary;
+  assert.equal(confirmSummary(sum, "612 GB", (n) => String(n)), "Se importan 48210 (612 GB) · Clones: 9344, no se tocan ahora");
+  const none = { ...sum, duplicates: 0, rawTwins: 0, exports: 0, resized: 0 } as PlanSummary;
+  assert.equal(confirmSummary(none, "1 GB", (n) => String(n)), "Se importan 48210 (1 GB)");
 });

@@ -6,8 +6,17 @@ import type { NearGroupView, PlanRow, PlanSection, PlanView } from "../../api/ty
 import { media } from "../../api/media.ts";
 import { useApp, useCall } from "../../context.tsx";
 import { Icon } from "../../components/Icon.tsx";
-import { Loading, Notice } from "../../components/ui.tsx";
-import { SPACE_MARGIN, canExecute, cloneCount, sections, spaceOk, type ImportState } from "../../lib/importFlow.ts";
+import { Loading, Notice, Pager } from "../../components/ui.tsx";
+import {
+  SPACE_MARGIN,
+  applyNearDecision,
+  canExecute,
+  cloneCount,
+  confirmSummary,
+  sections,
+  spaceOk,
+  type ImportState,
+} from "../../lib/importFlow.ts";
 import { Clones } from "./Clones.tsx";
 import { PolicyEditor } from "../../components/PolicyEditor.tsx";
 import { PRESETS, matchPreset } from "../../lib/retention.ts";
@@ -16,6 +25,8 @@ import { basename, dateSourceLabel, formatBytes, formatCapture, formatCount, kin
 import { Stat } from "./ImportView.tsx";
 
 const PAGE = 100;
+/** Grupos de parecidas por página. */
+const NEAR_PAGE = 40;
 
 interface Props {
   state: ImportState;
@@ -66,9 +77,15 @@ export function PlanReview({ state, onPlan, onConfirmMove, onExecute, onDiscard 
         <Stat value={formatCount(sum.undated)} label="sin fecha" />
         <Stat value={formatCount(sum.scanned)} label="archivos revisados" />
       </div>
+      {sum.undated > 0 && (
+        <p className="faint" style={{ margin: 0 }}>
+          {plural(sum.undated, "elemento no tiene fecha", "elementos no tienen fecha")}: entran igual, a la carpeta Sin fecha.
+          Podrás ponerles fecha después desde Biblioteca › Sin fecha.
+        </p>
+      )}
       <p className="muted">
         {plural(sum.images, "foto", "fotos")}, {plural(sum.raws, "RAW", "RAW")} y {plural(sum.videos, "video", "videos")} nuevos.{" "}
-        {sum.companions > 0 && `${plural(sum.companions, "archivo compañero", "archivos compañeros")} (XML, THM, XMP…) los acompañan. `}
+        {sum.companions > 0 && `${plural(sum.companions, "archivo asociado", "archivos asociados")} (XMP, THM…) los acompañan. `}
         {sum.otherFiles > 0 && `${plural(sum.otherFiles, "archivo que no es foto ni video se ignora", "archivos que no son fotos ni videos se ignoran")}.`}
       </p>
 
@@ -153,30 +170,35 @@ export function PlanReview({ state, onPlan, onConfirmMove, onExecute, onDiscard 
             Se copiarán {plural(sum.toImport, "elemento", "elementos")} a la biblioteca. Los originales no se tocan: es la forma de probar sin cambiar nada.
           </p>
         ) : (
-          <>
-            <Notice kind="warn">
-              <strong>Modo mover.</strong>
-              <span>
-                Cada maestro se traslada a la biblioteca: en el mismo disco es instantáneo; desde otro disco se copia, se
-                verifica byte a byte y recién entonces se quita de su lugar anterior. Los clones no se tocan ahora: los
-                eliminas después, con revisión, desde "Eliminar clones". Todo se puede deshacer desde el Historial.
-              </span>
-            </Notice>
-            <label className="check">
-              <input type="checkbox" checked={state.moveConfirmed} onChange={(e) => onConfirmMove(e.target.checked)} />
-              Entiendo que los archivos cambiarán de carpeta.
-            </label>
-          </>
+          <Notice kind="warn">
+            <strong>Modo mover.</strong>
+            <span>
+              Cada maestro se traslada a la biblioteca: en el mismo disco es instantáneo; desde otro disco se copia, se
+              verifica byte a byte y recién entonces se quita de su lugar anterior. Los clones no se tocan ahora: los
+              eliminas después, con revisión, desde Historial › Liberar espacio. Todo se puede deshacer desde el Historial.
+            </span>
+          </Notice>
         )}
         <div className="row">
           <button className="btn" onClick={onDiscard}>
             Descartar el plan
           </button>
-          <span className="spacer" />
-          <button className="btn btn-primary btn-lg" disabled={!canExecute(state)} onClick={onExecute}>
-            {state.mode === "move" ? "Mover" : "Copiar"} {plural(sum.toImport, "elemento", "elementos")}
-          </button>
         </div>
+      </div>
+
+      {/* Barra fija: el resumen, la confirmación y el botón siempre a la vista. */}
+      <div className="confirm-bar" role="region" aria-label="Confirmar la importación">
+        <span className="confirm-summary">{confirmSummary(sum, formatBytes(sum.toImportBytes), formatCount)}</span>
+        <span className="spacer" />
+        {state.mode === "move" && (
+          <label className="check">
+            <input type="checkbox" checked={state.moveConfirmed} onChange={(e) => onConfirmMove(e.target.checked)} />
+            Entiendo que los archivos cambiarán de carpeta.
+          </label>
+        )}
+        <button className="btn btn-primary btn-lg" disabled={!canExecute(state)} onClick={onExecute}>
+          {state.mode === "move" ? "Mover" : "Copiar"} {plural(sum.toImport, "elemento", "elementos")}
+        </button>
       </div>
     </div>
   );
@@ -271,15 +293,8 @@ function Rows({ section }: { section: PlanSection }) {
       </table>
       {pages > 1 && (
         <div className="row">
-          <button className="btn btn-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-            <Icon name="chevron-left" size={14} /> Anterior
-          </button>
-          <span className="muted">
-            Página {page + 1} de {pages} ({formatCount(data.total)})
-          </span>
-          <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>
-            Siguiente <Icon name="chevron-right" size={14} />
-          </button>
+          <Pager page={page} pages={pages} onPage={setPage} />
+          <span className="muted">{formatCount(data.total)} en total</span>
         </div>
       )}
     </div>
@@ -295,7 +310,7 @@ function SectionHint({ section }: { section: PlanSection }) {
     resized: "Versiones reescaladas o recomprimidas (WhatsApp, redes) de una foto que sí entra. No entran ni se tocan.",
     undated: "Sin fecha confiable: van a la carpeta Sin fecha. La fecha de modificación se muestra solo como sugerencia.",
     screenshots: "Capturas de pantalla: van a la carpeta Capturas, por año y mes.",
-    companions: "Archivos que acompañan a una foto o video (XML de Sony, THM, XMP, Live Photo) y toman su mismo nombre.",
+    companions: "Archivos asociados a una foto o video (XMP, THM, XML de Sony, Live Photo) que toman su mismo nombre.",
     excluded: "Archivos de carpetas que excluiste o parecidas que descartaste.",
     errors: "No se pudieron leer. No impiden importar lo demás.",
   };
@@ -306,6 +321,7 @@ function NearGroups({ onPlan }: { onPlan: (p: PlanView) => void }) {
   const { backend } = useApp();
   const call = useCall();
   const [groups, setGroups] = useState<NearGroupView[] | null>(null);
+  const [page, setPage] = useState(0);
   const load = async () => {
     const g = await call(() => backend.importNearGroups());
     setGroups(g ?? []);
@@ -324,9 +340,14 @@ function NearGroups({ onPlan }: { onPlan: (p: PlanView) => void }) {
     const plan = await call(() => backend.importSetNearDecision(g.id, discard));
     if (plan) {
       onPlan(plan);
-      await load();
+      // Solo cambió este grupo: se actualiza aquí, sin volver a pedir miles de grupos.
+      setGroups((all) => (all ? applyNearDecision(all, g.id, discard) : all));
     }
   };
+
+  const pages = Math.ceil(groups.length / NEAR_PAGE);
+  const current = Math.min(page, Math.max(0, pages - 1));
+  const shown = groups.slice(current * NEAR_PAGE, (current + 1) * NEAR_PAGE);
 
   return (
     <div className="stack">
@@ -334,12 +355,12 @@ function NearGroups({ onPlan }: { onPlan: (p: PlanView) => void }) {
         Fotos que se ven iguales pero no son idénticas (por ejemplo, una reenviada por WhatsApp). Nada se descarta solo:
         marca las que no quieras. Siempre queda al menos una de cada grupo.
       </p>
-      {groups.map((g) => {
+      {shown.map((g, i) => {
         const kept = g.members.filter((m) => !m.discarded).length;
         return (
           <div key={g.id} className="near-group">
             <div className="row">
-              <strong>Grupo {g.id}</strong>
+              <strong>Grupo {formatCount(current * NEAR_PAGE + i + 1)}</strong>
               <span className="muted">
                 se conservan {kept} de {g.members.length}
               </span>
@@ -372,6 +393,12 @@ function NearGroups({ onPlan }: { onPlan: (p: PlanView) => void }) {
           </div>
         );
       })}
+      {pages > 1 && (
+        <div className="row">
+          <Pager page={current} pages={pages} onPage={setPage} />
+          <span className="muted">{plural(groups.length, "grupo", "grupos")}</span>
+        </div>
+      )}
     </div>
   );
 }

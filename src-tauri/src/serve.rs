@@ -11,16 +11,65 @@ use acervo_core::platform::Platform;
 use rusqlite::OptionalExtension;
 use tauri::http::{header, Request, Response, StatusCode};
 
-use crate::protocol::{face_crop, native_image_mime, parse_range, parse_route, prune_cache_dir, video_mime, Route};
+use crate::protocol::{
+    face_crop, native_image_mime, parse_range, parse_route, prune_cache_dir, video_mime, InFlight, Pool, Route, Semaphore,
+};
 use crate::state::AppState;
+
+/// Decodificaciones grandes (vista previa, resolución completa, caras) a la vez (ADR-0024).
+static HEAVY: Semaphore = Semaphore::new(2);
+
+fn in_flight() -> &'static InFlight {
+    static F: std::sync::OnceLock<InFlight> = std::sync::OnceLock::new();
+    F.get_or_init(InFlight::new)
+}
+
+/// Hilos del protocolo: uno para medios grandes (vista previa, completa, caras) y otro para
+/// lo liviano (miniaturas y bloques de video), para que una decodificación lenta no frene la
+/// grilla.
+pub struct Pools {
+    media: Pool,
+    light: Pool,
+}
+
+impl Pools {
+    pub fn new() -> Self {
+        Self { media: Pool::new("acervo-medios", 4), light: Pool::new("acervo-protocolo", 8) }
+    }
+
+    /// Atiende la petición en el grupo que le toca. Siempre responde: un pánico es un 500.
+    pub fn dispatch(&self, state: std::sync::Arc<AppState>, req: Request<Vec<u8>>, respond: impl FnOnce(Response<Vec<u8>>) + Send + 'static) {
+        let media = matches!(parse_route(req.uri().path()), Some(Route::Preview(_) | Route::Full(_) | Route::Face(_)));
+        let job = Box::new(move || {
+            let resp = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&state, &req)))
+                .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR, "fallo interno"));
+            respond(resp);
+        });
+        if media {
+            self.media.submit(job);
+        } else {
+            self.light.submit(job);
+        }
+    }
+}
+
+impl Default for Pools {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// Tope de la caché de vistas previas.
 pub const PREVIEW_CACHE_CAP: u64 = 2 << 30;
 pub const PREVIEW_PX: u32 = 2048;
 /// Tope de la caché de imágenes a resolución completa (RAW y formatos que WebView2 no muestra).
 pub const FULL_CACHE_CAP: u64 = 4 << 30;
-/// Lado mayor máximo a resolución completa: protege la memoria ante panorámicas enormes.
-pub const FULL_MAX_PX: u32 = 16384;
+/// Lado mayor máximo a resolución completa: protege la memoria ante panorámicas enormes
+/// (12000 px de lado son a lo sumo 432 MB en RGB, y hay dos a la vez como mucho).
+pub const FULL_MAX_PX: u32 = 12000;
+/// Una imagen nativa más pesada que esto no se carga entera en memoria para el zoom: se
+/// sirve su versión decodificada en caché.
+pub const FULL_NATIVE_MAX_BYTES: u64 = 64 << 20;
 pub const FACE_PX: u32 = 160;
 
 fn status(code: StatusCode, msg: &str) -> Response<Vec<u8>> {
@@ -74,8 +123,7 @@ fn file_with_hash(state: &AppState, hash: &Hash32) -> Option<(PathBuf, MediaKind
         }
     }
     let g = state.session();
-    let s = g.as_ref()?;
-    let a = s.analysis.analyzed.iter().find(|a| a.hash == *hash)?;
+    let a = g.as_ref()?.analyzed_by_hash(hash)?;
     Some((a.file.path.clone(), a.media_kind()?))
 }
 
@@ -90,6 +138,7 @@ fn previews_of(path: &Path, kind: MediaKind) -> Vec<acervo_meta::Preview> {
 fn thumb(state: &AppState, hex: &str) -> Response<Vec<u8>> {
     let Some(hash) = Hash32::from_hex(hex) else { return status(StatusCode::BAD_REQUEST, "hash inválido") };
     let out = thumb_path(&state.thumbs_dir(), &hash);
+    let _once = (!out.is_file()).then(|| in_flight().enter(format!("thumb/{hex}")));
     if !out.is_file() {
         let Some((path, kind)) = file_with_hash(state, &hash) else {
             return status(StatusCode::NOT_FOUND, "no encontrado");
@@ -105,7 +154,9 @@ fn preview(state: &AppState, id: i64) -> Response<Vec<u8>> {
     let Some((path, kind, hash)) = item(state, id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
     let dir = state.previews_dir();
     let out = dir.join(format!("{}.jpg", hash.to_hex()));
+    let _once = (!out.is_file()).then(|| in_flight().enter(format!("preview/{}", hash.to_hex())));
     if !out.is_file() {
+        let _heavy = HEAVY.acquire();
         let made = match kind {
             MediaKind::Video => state.platform.thumbnail(&path, kind, &[], &out, 1280).map(|_| ()),
             _ => std::fs::create_dir_all(&dir).and_then(|_| {
@@ -129,7 +180,8 @@ fn full(state: &AppState, id: i64) -> Response<Vec<u8>> {
     if kind == MediaKind::Video {
         return status(StatusCode::NOT_FOUND, "es un video");
     }
-    if kind == MediaKind::Image {
+    let small_enough = std::fs::metadata(&path).map(|m| m.len() <= FULL_NATIVE_MAX_BYTES).unwrap_or(false);
+    if kind == MediaKind::Image && small_enough {
         if let Some(mime) = native_image_mime(&path) {
             return match std::fs::read(&path) {
                 Ok(bytes) => Response::builder()
@@ -143,7 +195,9 @@ fn full(state: &AppState, id: i64) -> Response<Vec<u8>> {
     }
     let dir = state.cache.join("full");
     let out = dir.join(format!("{}.jpg", hash.to_hex()));
+    let _once = (!out.is_file()).then(|| in_flight().enter(format!("full/{}", hash.to_hex())));
     if !out.is_file() {
+        let _heavy = HEAVY.acquire();
         let made = std::fs::create_dir_all(&dir).and_then(|_| {
             let img = state.platform.decode(&path, kind, &previews_of(&path, kind), FULL_MAX_PX)?;
             state.platform.encode_jpeg(&img, &out, 92)
@@ -177,8 +231,10 @@ pub fn save_face_crop(platform: &dyn Platform, img: &RgbImage, bbox: [f32; 4], o
 fn face(state: &AppState, id: i64) -> Response<Vec<u8>> {
     let Some(lib) = state.library() else { return status(StatusCode::NOT_FOUND, "no encontrado") };
     let out = state.faces_dir().join(format!("{id}.jpg"));
+    let _once = (!out.is_file()).then(|| in_flight().enter(format!("face/{id}")));
     if !out.is_file() {
         let Ok(Some(info)) = lib.db().face_info(id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
+        let _heavy = HEAVY.acquire();
         let path = lib.abs(&info.rel_path);
         let made = (|| -> std::io::Result<()> {
             let img = match (info.kind, info.frame_ms) {

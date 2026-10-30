@@ -34,6 +34,7 @@ import type {
   RetentionPolicy,
   ReleaseClass,
   ReleaseOverview,
+  ReleasePending,
   ReleaseReport,
   QueryResult,
   Settings,
@@ -119,8 +120,13 @@ export interface Backend {
   importNearGroups(): Promise<NearGroupView[]>;
   // import_set_near_decision { groupId, discard }  (índices a descartar dentro del grupo)
   importSetNearDecision(groupId: number, discard: number[]): Promise<PlanView>;
-  // import_clone_families { offset, limit }  (familias con al menos un clon, ADR-0015)
-  importCloneFamilies(offset: number, limit: number): Promise<{ total: number; families: CloneFamily[] }>;
+  // import_clone_families { offset, limit, reason }  (familias con al menos un clon, ADR-0015;
+  // con `reason`, solo las que tienen un clon de esa clase, para que total y páginas coincidan)
+  importCloneFamilies(
+    offset: number,
+    limit: number,
+    reason: import("../lib/clones.ts").CloneReason | null,
+  ): Promise<{ total: number; families: CloneFamily[] }>;
   // import_set_retention { policy }  (política de conservación de esta importación)
   importSetRetention(policy: RetentionPolicy): Promise<PlanView>;
   // import_set_member_kept { index, kept }  (decisión manual por versión; null = volver a la
@@ -150,6 +156,9 @@ export interface Backend {
     offset: number,
     limit: number,
   ): Promise<{ total: number; clones: number; groups: ReleaseGroup[] }>;
+  // release_pending {}  (lotes de liberación con archivos preparados sin eliminar o ya
+  // eliminados, del más nuevo al más viejo; solo lee el diario)
+  releasePending(): Promise<ReleasePending[]>;
   // release_stage { importBatchId, classes }  -> emite `job-progress` con job "release".
   // Compara byte a byte y traslada a "<disco>\Acervo - clones por eliminar\<lote>". Deshacible
   // con batch_undo(releaseBatchId).

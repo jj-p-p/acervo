@@ -134,7 +134,7 @@ fn folders_count_media_below_each_folder_up_to_the_source() {
 #[test]
 fn keeping_the_twin_and_the_invariant_of_at_least_one_version() {
     let mut s = sample();
-    let fams = s.families(0, 10);
+    let fams = s.families(0, 10, None);
     assert_eq!(fams.total, 1);
     let fam = &fams.rows[0];
     let raw = fam.members.iter().find(|m| m.kind == VersionKind::Raw).unwrap();
@@ -149,7 +149,7 @@ fn keeping_the_twin_and_the_invariant_of_at_least_one_version() {
 
     // Conservar el JPG a mano: entra como versión extra y queda marcado como manual.
     s.set_member_kept(ji, Some(true)).unwrap();
-    let fam = &s.families(0, 10).rows[0];
+    let fam = &s.families(0, 10, None).rows[0];
     let jpg = fam.members.iter().find(|m| m.index == ji).unwrap();
     assert!(jpg.kept && jpg.manual);
     // Ahora sí se puede quitar el RAW.
@@ -165,10 +165,10 @@ fn keeping_the_twin_and_the_invariant_of_at_least_one_version() {
 #[test]
 fn choosing_the_master_by_hand() {
     let mut s = sample();
-    let fam = s.families(0, 10).rows[0].clone();
+    let fam = s.families(0, 10, None).rows[0].clone();
     let jpg = fam.members.iter().find(|m| m.kind == VersionKind::CameraJpeg).unwrap().index;
     s.set_master(fam.id, jpg).unwrap();
-    let fam2 = &s.families(0, 10).rows[0];
+    let fam2 = &s.families(0, 10, None).rows[0];
     let m = fam2.members.iter().find(|m| m.master).unwrap();
     assert_eq!(m.index, jpg);
     assert!(s.set_master(fam.id, 4).is_err(), "la foto sin fecha no es de esta familia");
@@ -253,4 +253,36 @@ fn companions_of_an_excluded_file_and_discarded_raws_appear_under_excluded() {
     assert_eq!(all(&s), s.plan.entries.len() as u64);
     let ex = s.rows("excluded", 0, 10).unwrap();
     assert!(ex.rows.iter().any(|r| r.reason == Some(ExclusionReason::RawDiscarded)), "{:?}", sources_of(&ex));
+}
+
+#[test]
+fn a_session_only_belongs_to_the_library_opening_it_was_made_for() {
+    let mut s = session(vec![file(r"D:\F\a.jpg", 1)], &[r"D:\F"]);
+    let root = PathBuf::from(r"E:\Biblioteca");
+    assert!(s.check_owner(&root, 3).is_err(), "sin dueño no se acepta");
+    s.owner = Some(SessionOwner { root: root.clone(), generation: 3 });
+    assert!(s.check_owner(&root, 3).is_ok());
+    assert!(s.check_owner(&root, 4).is_err(), "otra apertura de la misma biblioteca");
+    assert!(s.check_owner(Path::new(r"E:\Otra"), 3).is_err(), "otra biblioteca");
+}
+
+#[test]
+fn files_are_found_by_content_hash() {
+    let s = session(vec![file(r"D:\F\a.jpg", 1), file(r"D:\F\b.jpg", 2), file(r"D:\F\c.jpg", 2)], &[r"D:\F"]);
+    assert_eq!(s.analyzed_by_hash(&Hash32([2; 32])).unwrap().file.path, PathBuf::from(r"D:\F\b.jpg"), "el primero");
+    assert_eq!(s.analyzed_by_hash(&Hash32([1; 32])).unwrap().file.path, PathBuf::from(r"D:\F\a.jpg"));
+    assert!(s.analyzed_by_hash(&Hash32([9; 32])).is_none());
+}
+
+#[test]
+fn families_can_be_filtered_by_clone_class_so_pages_match_the_filter() {
+    let mut s = sample();
+    assert_eq!(s.families(0, 10, None).total, 1);
+    assert_eq!(s.families(0, 10, Some(ExclusionReason::RawTwin)).total, 1, "el JPG gemelo es clon");
+    assert_eq!(s.families(0, 10, Some(ExclusionReason::Export)).total, 0);
+    assert!(s.families(0, 10, Some(ExclusionReason::Export)).rows.is_empty());
+    // Conservar el JPG a mano: ya no es clon y la familia deja de aparecer con ese filtro.
+    let ji = s.families(0, 10, None).rows[0].members.iter().find(|m| m.kind == VersionKind::CameraJpeg).unwrap().index;
+    s.set_member_kept(ji, Some(true)).unwrap();
+    assert_eq!(s.families(0, 10, Some(ExclusionReason::RawTwin)).total, 0);
 }

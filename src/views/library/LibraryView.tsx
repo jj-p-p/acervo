@@ -6,7 +6,8 @@ import { useApp, useCall } from "../../context.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { Empty, Stars } from "../../components/ui.tsx";
 import { EMPTY_FILTERS, activeCount, groupsByMonth, toQuery, type Filters, type SortOrder } from "../../lib/filters.ts";
-import { pagesFor, monthTop } from "../../lib/grid.ts";
+import { pagesFor, monthTop, sectionTop, undatedCount } from "../../lib/grid.ts";
+import { isTyping } from "../../components/Shortcuts.tsx";
 import {
   EMPTY_SELECTION,
   applyClick,
@@ -27,7 +28,7 @@ import { EnhanceDialog } from "../EnhanceDialog.tsx";
 const PAGE = 240;
 const ZOOMS = [110, 160, 230];
 
-export function LibraryView({ revision, onChanged }: { revision: number; onChanged: () => void }) {
+export function LibraryView({ revision, onChanged, onImport }: { revision: number; onChanged: () => void; onImport: () => void }) {
   const { backend, toast } = useApp();
   const call = useCall();
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
@@ -42,6 +43,9 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
   const [viewer, setViewer] = useState<number | null>(null);
   const [dialog, setDialog] = useState<null | "adjust" | "tag" | "enhance">(null);
   const [dialogIds, setDialogIds] = useState<number[]>([]);
+  // El diálogo de fechas se abrió desde la sección "Sin fecha" (propone la fecha del nombre).
+  const [dialogUndated, setDialogUndated] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const [zoom, setZoom] = useState(1);
   const [section, setSection] = useState<string | null>(null);
   const pages = useRef(new Map<number, ItemSummary[]>());
@@ -145,9 +149,39 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
     }
     if (ids && ids.length) {
       setDialogIds(ids);
+      setDialogUndated(false);
       setDialog(kind);
     }
   };
+
+  /** "Asignar fechas…" de la sección "Sin fecha": selecciona esa sección y abre el ajuste. */
+  const dateUndated = async () => {
+    const undated = undatedCount(buckets, count);
+    if (undated === 0) return;
+    const q = { ...filters, categories: ["undated" as const] };
+    const r = await call(() => backend.mediaQuery(toQuery(q, 0, undated)));
+    if (!r || r.items.length === 0) return;
+    const ids = r.items.map((i) => i.id);
+    setSelection({ ...EMPTY_SELECTION, ids: new Set(ids) });
+    setDialogIds(ids);
+    setDialogUndated(true);
+    setDialog("adjust");
+  };
+
+  // Ctrl+F lleva a la búsqueda; Esc quita la selección (si no hay visor ni diálogo abiertos).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key === "f" || e.key === "F") && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        e.preventDefault();
+        search.current?.focus();
+        search.current?.select();
+      } else if (e.key === "Escape" && viewer === null && dialog === null && !isTyping(e.target)) {
+        setSelection(EMPTY_SELECTION);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewer, dialog]);
 
   const years = useMemo(() => {
     const m = new Map<number, MonthBucket[]>();
@@ -170,6 +204,7 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
         <div className="field-icon search">
           <Icon name="search" size={16} />
           <input
+            ref={search}
             className="field"
             type="search"
             placeholder="Buscar por nombre, lugar, persona, etiqueta…"
@@ -250,8 +285,15 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
                 </button>
               </Empty>
             ) : (
-              <Empty icon="image" title="La biblioteca está vacía">
-                <p>Ve a Importar para traer tus fotos y videos desde tus carpetas y discos.</p>
+              <Empty icon="image" title="Tu biblioteca está lista. Empieza trayendo tus fotos.">
+                <ol className="first-steps">
+                  <li>Elige las carpetas o discos donde tienes fotos y videos.</li>
+                  <li>Acervo los analiza sin modificar nada y te muestra un plan.</li>
+                  <li>Revisas el plan y confirmas: cada archivo se verifica al llegar.</li>
+                </ol>
+                <button className="btn btn-primary btn-lg" onClick={onImport}>
+                  <Icon name="import" size={18} /> Importar fotos y videos
+                </button>
               </Empty>
             )}
           </div>
@@ -272,6 +314,7 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
             onOpen={setViewer}
             onSelectAll={() => setSelection(selectAll())}
             onScrollSection={setSection}
+            onDateUndated={() => void dateUndated()}
             version={version}
           />
         )}
@@ -294,6 +337,19 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
                 ))}
               </div>
             ))}
+            {undatedCount(buckets, count) > 0 && (
+              <button
+                className="year"
+                aria-current={section === "undated" || undefined}
+                onClick={() => {
+                  const y = grid.current ? sectionTop(grid.current.layout()!, "undated") : null;
+                  if (y !== null) grid.current?.scrollToY(y);
+                }}
+                title="Fotos y videos sin fecha"
+              >
+                Sin fecha ({formatCount(undatedCount(buckets, count))})
+              </button>
+            )}
           </nav>
         )}
       </div>
@@ -321,7 +377,7 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
         <AdjustDateDialog
           ids={dialogIds}
           sample={selection.all ? [] : dialogIds.map((id) => findById(pages.current, id)).filter((x): x is ItemSummary => !!x)}
-          onlyUndated={filters.categories.length === 1 && filters.categories[0] === "undated"}
+          onlyUndated={dialogUndated || (filters.categories.length === 1 && filters.categories[0] === "undated")}
           onClose={() => setDialog(null)}
           onDone={() => {
             setDialog(null);

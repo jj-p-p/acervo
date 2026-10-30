@@ -110,6 +110,8 @@ struct CountPlatform {
     from_bytes: AtomicUsize,
     slow_ms: u64,
     outstanding: Option<Arc<AtomicU64>>,
+    /// Entra en pánico con los archivos cuyo primer byte es este (un códec roto).
+    panic_on: Option<u8>,
 }
 
 fn image_from(seed: u8) -> RgbImage {
@@ -151,6 +153,9 @@ impl Platform for CountPlatform {
             o.fetch_sub(bytes.len() as u64, Ordering::SeqCst);
         }
         let seed = bytes.first().copied().unwrap_or(0);
+        if self.panic_on == Some(seed) {
+            panic!("códec roto");
+        }
         std::fs::create_dir_all(out.parent().unwrap())?;
         crate::pipeline::write_atomic_for_tests(out, &[seed])?;
         Ok(image_from(seed))
@@ -645,4 +650,22 @@ fn a_cancelled_analysis_keeps_its_work_in_the_cache() {
     assert!(!b.cancelled);
     assert_eq!(b.analyzed.len(), n);
     assert_eq!(fs2.reads.load(Ordering::SeqCst), n - kept);
+}
+
+/// Un pánico con un archivo es un error de ese archivo: el análisis termina, el resto se
+/// analiza y el presupuesto de memoria se devuelve (si no, con un tope chico se colgaría).
+#[test]
+fn a_panic_with_one_file_is_a_per_file_error() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let t = tempfile::tempdir().unwrap();
+        let files = tree(t.path(), 7, 64);
+        let fs = DiskFs::default();
+        let plat = CountPlatform { panic_on: Some(3), ..Default::default() };
+        let a = ctx_run(files, &fs, &plat, &t.path().join("th"), 2, 64, &|_| {}, &Cancel::new(false));
+        let _ = tx.send((a.analyzed.len(), a.errors.len(), a.cancelled));
+    });
+    let (ok, errors, cancelled) = rx.recv_timeout(Duration::from_secs(60)).expect("el análisis no se colgó");
+    // 21 archivos, uno por disco con contenido 3 (i % 7 == 3): tres errores.
+    assert_eq!((ok, errors, cancelled), (18, 3, false));
 }

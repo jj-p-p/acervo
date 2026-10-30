@@ -2,11 +2,12 @@
 // clones) las que lo exigen, preparar (deshacible) y, en un paso aparte, eliminar con confirmación escrita.
 
 import { useEffect, useState } from "react";
-import type { ImportMode, JobProgress, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleaseReport } from "../api/types.ts";
+import type { ImportMode, JobProgress, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleasePending, ReleaseReport } from "../api/types.ts";
 import { media } from "../api/media.ts";
+import { trackJob } from "../jobStore.ts";
 import { errorText, useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
-import { Dialog, JobProgressView, Loading, Notice } from "../components/ui.tsx";
+import { Dialog, JobProgressView, Loading, Notice, Pager } from "../components/ui.tsx";
 import { ActivityLog, JobControls, useActivityLog } from "../components/JobPanel.tsx";
 import {
   CLASS_LABELS,
@@ -14,6 +15,7 @@ import {
   NEEDS_REVIEW,
   available,
   canStage,
+  classSections,
   deleteEnabled,
   initialSelection,
   markReviewed,
@@ -33,8 +35,11 @@ const CLASS_HELP: Record<ReleaseClass, string> = {
   exports: "Exportaciones o ediciones de un maestro (Lightroom, otro formato, menos píxeles).",
   resized: "Versiones reescaladas o recomprimidas de un maestro (WhatsApp, redes sociales).",
   near_discarded: "Las parecidas que descartaste al revisar la importación.",
-  in_library: "Los originales que quedaron en su lugar porque importaste copiando; su copia exacta está en la biblioteca.",
+  in_library: "Importaste copiando, así que los originales siguen en su carpeta. Si los eliminas, la única copia será la de la biblioteca.",
 };
+
+/** Título de la pantalla; el botón que la abre desde el Historial dice "Liberar espacio". */
+export const RELEASE_TITLE = "Liberar espacio en los discos de origen";
 
 const FOLDER = "Acervo - clones por eliminar";
 
@@ -43,19 +48,28 @@ type Phase = "choose" | "staging" | "staged" | "deleting" | "deleted";
 interface Props {
   importBatchId: number;
   mode: ImportMode | null;
+  /** Nombre humano de la importación ("Importación del 3 de octubre"). */
+  title: string;
+  /** Preparación de otro día que espera la eliminación definitiva: abre en el paso 2. */
+  resume?: ReleasePending | null;
   onChanged(): void;
   onBack(): void;
 }
 
-export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
+/** Informe de preparación equivalente a una preparación pendiente del diario. */
+function pendingReport(p: ReleasePending): ReleaseReport {
+  return { releaseBatchId: p.releaseBatchId, staged: p.staged, deleted: 0, bytes: p.stagedBytes, skipped: [], cancelled: false };
+}
+
+export function ReleaseView({ importBatchId, mode, title, resume, onChanged, onBack }: Props) {
   const { backend } = useApp();
   const call = useCall();
   const [overview, setOverview] = useState<ReleaseOverview | null>(null);
   const [sel, setSel] = useState<ReleaseSelection | null>(null);
   const [reviewing, setReviewing] = useState<ReleaseClass | null>(null);
-  const [phase, setPhase] = useState<Phase>("choose");
+  const [phase, setPhase] = useState<Phase>(resume ? "staged" : "choose");
   const [progress, setProgress] = useState<JobProgress | null>(null);
-  const [staged, setStaged] = useState<ReleaseReport | null>(null);
+  const [staged, setStaged] = useState<ReleaseReport | null>(resume ? pendingReport(resume) : null);
   const [deleted, setDeleted] = useState<ReleaseReport | null>(null);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +103,7 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
     };
   }, [backend]);
 
-  if (error && !overview) {
+  if (error && !overview && phase === "choose") {
     return (
       <div className="page">
         <Notice kind="danger">{error}</Notice>
@@ -99,26 +113,32 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
       </div>
     );
   }
-  if (!overview || !sel) return <Loading label="Buscando los clones de esta importación" />;
+  if (phase === "choose" && (!overview || !sel)) return <Loading label="Buscando los clones de esta importación" />;
 
-  const classes = CLASS_ORDER.map((c) => overview.classes.find((x) => x.class === c)).filter(
-    (c): c is NonNullable<typeof c> => !!c && available(c.class, mode),
-  );
-  const totals = selectedTotals(overview, sel, mode);
-  const pending = pendingReview(overview, sel);
-  const perDisk = diskTotals(
-    overview.perVolume,
-    [...sel.selected].filter((c) => available(c, mode)),
-  );
+  const summaries = overview
+    ? CLASS_ORDER.map((c) => overview.classes.find((x) => x.class === c)).filter(
+        (c): c is NonNullable<typeof c> => !!c && available(c.class, mode),
+      )
+    : [];
+  const totals = overview && sel ? selectedTotals(overview, sel, mode) : { count: 0, bytes: 0 };
+  const pending = overview && sel ? pendingReview(overview, sel) : [];
+  const perDisk =
+    overview && sel
+      ? diskTotals(
+          overview.perVolume,
+          [...sel.selected].filter((c) => available(c, mode)),
+        )
+      : [];
 
   const stage = async () => {
+    if (!sel) return;
     activity.clear();
     setPhase("staging");
     setProgress(null);
     setError(null);
     try {
       const chosen = [...sel.selected].filter((c) => available(c, mode));
-      const r = await backend.releaseStage(importBatchId, chosen);
+      const r = await trackJob("release", backend.releaseStage(importBatchId, chosen));
       setStaged(r);
       setPhase("staged");
       onChanged();
@@ -131,7 +151,7 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
   const undoStage = async () => {
     if (!staged) return;
     setUndoing(true);
-    const r = await call(() => backend.batchUndo(staged.releaseBatchId), "Preparación deshecha: los archivos volvieron a su lugar.");
+    const r = await call(() => trackJob("undo", backend.batchUndo(staged.releaseBatchId)), "Preparación deshecha: los archivos volvieron a su lugar.");
     setUndoing(false);
     if (r) {
       setStaged(null);
@@ -150,7 +170,7 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
     setProgress(null);
     setError(null);
     try {
-      const r = await backend.releaseDelete(staged.releaseBatchId, n);
+      const r = await trackJob("release", backend.releaseDelete(staged.releaseBatchId, n));
       setDeleted(r);
       setPhase("deleted");
       onChanged();
@@ -167,8 +187,8 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
           <button className="btn btn-ghost btn-icon" onClick={onBack} aria-label="Volver al Historial">
             <Icon name="chevron-left" />
           </button>
-          <h1>Eliminar clones</h1>
-          <span className="muted">importación n.º {importBatchId}</span>
+          <h1>{RELEASE_TITLE}</h1>
+          <span className="muted">{title}</span>
         </div>
 
         {error && (
@@ -177,56 +197,81 @@ export function ReleaseView({ importBatchId, mode, onChanged, onBack }: Props) {
           </div>
         )}
 
-        {phase === "choose" && (
+        {phase === "choose" && overview && sel && (
           <div className="stack" style={{ gap: 18 }}>
+            <Notice>
+              <strong>Tu biblioteca no se toca.</strong>
+              <span>
+                Aquí solo se eliminan archivos sobrantes en las carpetas de origen (por ejemplo D:\, E:\). Cada foto
+                conserva su versión principal en la biblioteca.
+              </span>
+            </Notice>
             <p className="muted">
-              Los maestros ya están en la biblioteca. Aquí eliges qué clones eliminar de los discos de origen. Nada se
-              elimina en este paso: primero se preparan, y la eliminación es un paso aparte que confirmas tú.
+              Nada se elimina en este paso: primero se preparan, y la eliminación es un paso aparte que confirmas tú.
             </p>
-            <div className="card stack" style={{ gap: 0, padding: 0 }}>
-              {classes.map((c, i) => {
-                const needs = NEEDS_REVIEW.has(c.class);
-                const reviewed = sel.reviewed.has(c.class);
-                return (
-                  <div key={c.class} className="row" style={{ padding: "14px 16px", borderTop: i ? "1px solid var(--border)" : undefined, alignItems: "flex-start" }}>
-                    <label className="check" style={{ marginTop: 2 }}>
-                      <input
-                        type="checkbox"
-                        checked={sel.selected.has(c.class)}
-                        disabled={c.count === 0}
-                        onChange={() => setSel(toggleClass(sel, c.class, mode))}
-                        aria-label={CLASS_LABELS[c.class]}
-                      />
-                    </label>
-                    <div className="stack" style={{ gap: 2, flex: 1 }}>
-                      <strong>{CLASS_LABELS[c.class]}</strong>
-                      <span className="muted" style={{ fontSize: 13 }}>
-                        {CLASS_HELP[c.class]}
-                      </span>
-                      {needs && c.count > 0 && sel.selected.has(c.class) && !reviewed && (
-                        <span className="badge badge-warn" style={{ alignSelf: "flex-start" }}>
-                          Revisión obligatoria antes de preparar
-                        </span>
-                      )}
-                      {reviewed && (
-                        <span className="badge badge-ok" style={{ alignSelf: "flex-start" }}>
-                          Revisado
-                        </span>
-                      )}
-                    </div>
-                    <div className="stack" style={{ gap: 2, alignItems: "flex-end", minWidth: 140 }}>
-                      <strong>{formatBytes(c.bytes)}</strong>
-                      <span className="muted">{plural(c.count, "archivo", "archivos")}</span>
-                      {c.count > 0 && c.class !== "in_library" && (
-                        <button className={`btn btn-sm${needs && !reviewed && sel.selected.has(c.class) ? " btn-primary" : ""}`} onClick={() => setReviewing(c.class)}>
-                          Revisar lado a lado
-                        </button>
-                      )}
-                    </div>
+            {classSections(mode).map((section) => {
+              const rows = summaries.filter((c) => section.classes.includes(c.class));
+              if (rows.length === 0) return null;
+              return (
+                <section key={section.key} className="stack" style={{ gap: 8 }}>
+                  <h3 className={`row${section.warn ? " warn-title" : ""}`} style={{ gap: 6 }}>
+                    {section.warn && <Icon name="alert" size={16} />}
+                    {section.title}
+                  </h3>
+                  {section.key === "originals" && (
+                    <Notice kind="warn">
+                      <span>{CLASS_HELP.in_library}</span>
+                    </Notice>
+                  )}
+                  <div className={`card stack${section.warn ? " card-warn" : ""}`} style={{ gap: 0, padding: 0 }}>
+                    {rows.map((c, i) => {
+                      const needs = NEEDS_REVIEW.has(c.class);
+                      const reviewed = sel.reviewed.has(c.class);
+                      return (
+                        <div key={c.class} className="row" style={{ padding: "14px 16px", borderTop: i ? "1px solid var(--border)" : undefined, alignItems: "flex-start" }}>
+                          <label className="check" style={{ marginTop: 2 }}>
+                            <input
+                              type="checkbox"
+                              checked={sel.selected.has(c.class)}
+                              disabled={c.count === 0}
+                              onChange={() => setSel(toggleClass(sel, c.class, mode))}
+                              aria-label={CLASS_LABELS[c.class]}
+                            />
+                          </label>
+                          <div className="stack" style={{ gap: 2, flex: 1 }}>
+                            <strong>{CLASS_LABELS[c.class]}</strong>
+                            {c.class !== "in_library" && (
+                              <span className="muted" style={{ fontSize: 13 }}>
+                                {CLASS_HELP[c.class]}
+                              </span>
+                            )}
+                            {needs && c.count > 0 && sel.selected.has(c.class) && !reviewed && (
+                              <span className="badge badge-warn" style={{ alignSelf: "flex-start" }}>
+                                Revisión obligatoria antes de preparar
+                              </span>
+                            )}
+                            {reviewed && (
+                              <span className="badge badge-ok" style={{ alignSelf: "flex-start" }}>
+                                Revisado
+                              </span>
+                            )}
+                          </div>
+                          <div className="stack" style={{ gap: 2, alignItems: "flex-end", minWidth: 140 }}>
+                            <strong>{formatBytes(c.bytes)}</strong>
+                            <span className="muted">{plural(c.count, "archivo", "archivos")}</span>
+                            {c.count > 0 && c.class !== "in_library" && (
+                              <button className={`btn btn-sm${needs && !reviewed && sel.selected.has(c.class) ? " btn-primary" : ""}`} onClick={() => setReviewing(c.class)}>
+                                Revisar lado a lado
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
-            </div>
+                </section>
+              );
+            })}
 
             {perDisk.length > 0 && (
               <div className="card stack">
@@ -392,7 +437,7 @@ function Skipped({ report }: { report: ReleaseReport }) {
 }
 
 /** Grupos (maestros) por página de revisión. */
-const REVIEW_PAGE = 30;
+const REVIEW_PAGE = 100;
 
 /** Revisión lado a lado: cada maestro que queda en la biblioteca junto a los clones que se eliminarían. */
 function ReviewDialog(props: { importBatchId: number; cls: ReleaseClass; onClose: () => void; onReviewed: () => void }) {
@@ -421,6 +466,17 @@ function ReviewDialog(props: { importBatchId: number; cls: ReleaseClass; onClose
   // Para las clases de revisión obligatoria hay que pasar por todas las páginas.
   const allSeen = !NEEDS_REVIEW.has(props.cls) || seen.size >= pages;
 
+  // Re Pág / Av Pág cambian de página sin buscar los botones.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "PageDown" && e.key !== "PageUp") return;
+      e.preventDefault();
+      setPage((p) => (e.key === "PageDown" ? Math.min(pages - 1, p + 1) : Math.max(0, p - 1)));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pages]);
+
   return (
     <Dialog
       title={`Revisar: ${CLASS_LABELS[props.cls]}`}
@@ -431,22 +487,19 @@ function ReviewDialog(props: { importBatchId: number; cls: ReleaseClass; onClose
         <>
           {pages > 1 && (
             <>
-              <button className="btn btn-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                Anterior
-              </button>
-              <span className="muted">
-                Página {page + 1} de {pages}
-              </span>
-              <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>
-                Siguiente
-              </button>
+              <Pager page={page} pages={pages} onPage={setPage} />
+              {NEEDS_REVIEW.has(props.cls) && (
+                <span className={allSeen ? "muted" : "warn-text"}>
+                  Páginas revisadas: {formatCount(Math.min(seen.size, pages))} de {formatCount(pages)}
+                </span>
+              )}
               <span className="spacer" />
             </>
           )}
           <button className="btn" onClick={props.onClose}>
             Cancelar
           </button>
-          <button className="btn btn-primary" disabled={!data || data.total === 0 || !allSeen} onClick={props.onReviewed} title={allSeen ? undefined : "Revisa todas las páginas"}>
+          <button className="btn btn-primary" disabled={!data || data.total === 0 || !allSeen} onClick={props.onReviewed} title={allSeen ? undefined : "Revisa todas las páginas (Av Pág pasa a la siguiente)"}>
             Los revisé: son clones
           </button>
         </>

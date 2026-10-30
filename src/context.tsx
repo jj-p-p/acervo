@@ -1,7 +1,7 @@
 // Contexto global: backend, avisos (toasts) y utilidades para llamar al backend mostrando
 // los errores de forma útil.
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Backend } from "./api/backend.ts";
 import { Icon } from "./components/Icon.tsx";
 
@@ -40,6 +40,15 @@ export function AppProvider({ backend, children }: { backend: Backend; children:
     setToasts((t) => [...t.slice(-3), { id, kind, text }]);
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "error" ? 9000 : 4000);
   }, []);
+  // Una promesa rechazada que nadie atendió no queda en silencio (ADR-0024).
+  useEffect(() => {
+    const onRejection = (e: PromiseRejectionEvent) => {
+      console.error("Promesa rechazada sin atender", e.reason);
+      toast("error", errorText(e.reason));
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => window.removeEventListener("unhandledrejection", onRejection);
+  }, [toast]);
   const value = useMemo(() => ({ backend, toast }), [backend, toast]);
   return (
     <AppContext.Provider value={value}>

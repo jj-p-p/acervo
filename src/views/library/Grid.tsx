@@ -36,6 +36,8 @@ interface Props {
   onToggle(index: number, item: ItemSummary): void;
   onSelectAll(): void;
   onScrollSection(key: string | null): void;
+  /** Botón "Asignar fechas…" en el encabezado de la sección "Sin fecha". */
+  onDateUndated?(): void;
   /** Cambia cuando los ítems cargados cambian, para volver a pintar. */
   version: number;
 }
@@ -142,6 +144,11 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid(props, ref) {
           <div key={s.key} className="grid-header" style={{ top: s.top, height: HEADER }}>
             {s.title}
             <span className="count">{formatCount(s.count)}</span>
+            {s.key === "undated" && props.onDateUndated && (
+              <button className="btn btn-sm" style={{ marginLeft: 12 }} onClick={props.onDateUndated}>
+                <Icon name="clock" size={14} /> Asignar fechas…
+              </button>
+            )}
           </div>
         ))}
         {view.cells.map((c) => {
@@ -157,6 +164,7 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid(props, ref) {
               aria-selected={sel}
               tabIndex={-1}
               title={`${it.name}\n${formatCapture(it.capture)}`}
+              aria-label={`${it.name}, ${formatCapture(it.capture)}${it.kind === "video" ? ", video" : ""}${sel ? ", seleccionada" : ""}`}
               onClick={(e) => {
                 onCursor(c.index);
                 props.onClickItem(c.index, it, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });

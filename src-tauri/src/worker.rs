@@ -6,11 +6,11 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use acervo_core::db::faces::{FaceRow, NewFace};
-use acervo_core::db::WorkItem;
+use acervo_core::db::{WorkItem, WORK_DONE, WORK_FAILED, WORK_IN_PROGRESS, WORK_PENDING};
 use acervo_core::faces::{
     self, FaceCluster, FaceParams, AUTO_ASSIGN_MARGIN, AUTO_ASSIGN_THRESHOLD, CLUSTER_THRESHOLD, DETECTOR_VERSION,
     SUGGEST_THRESHOLD,
@@ -25,10 +25,13 @@ use acervo_core::video_faces::{self, FrameFace, VIDEO_DEDUP_THRESHOLD};
 use crate::serve::save_face_crop;
 use crate::state::{AppState, JobProgress};
 
-/// Estados de `items.faces_state` y `items.thumb_state`.
-pub const STATE_PENDING: i64 = 0;
-pub const STATE_DONE: i64 = 1;
-pub const STATE_FAILED: i64 = 2;
+/// Estados de `items.faces_state` y `items.thumb_state` (definidos en el núcleo).
+pub const STATE_PENDING: i64 = WORK_PENDING;
+pub const STATE_DONE: i64 = WORK_DONE;
+pub const STATE_FAILED: i64 = WORK_FAILED;
+/// En proceso: se confirma antes de decodificar; si la app se cae ahí (un códec que rompe
+/// la memoria), al reabrir queda como fallido y no se reintenta en bucle (ADR-0024).
+pub const STATE_IN_PROGRESS: i64 = WORK_IN_PROGRESS;
 
 /// Lado mayor al decodificar una foto para buscar caras. Con 2048 y mosaicos de 1024 la
 /// segunda pasada ve las caras al doble de resolución que la versión 1 (ADR-0020).
@@ -129,18 +132,26 @@ pub fn auto_assignments(rows: &[FaceRow], rejected: &dyn Fn(i64, i64) -> bool) -
         .collect()
 }
 
+/// Un solo reagrupamiento a la vez: el trabajador y los comandos de personas lo piden, y dos
+/// a la vez se pisarían los grupos.
+static RECLUSTER: Mutex<()> = Mutex::new(());
+
 /// Asigna solas las caras inequívocas, reagrupa y recalcula sugerencias con lo que hay en la
 /// base. Reescribe los `.xmp` de los ítems que ganaron una persona.
 pub fn recluster(lib: &Library) -> acervo_core::db::Result<()> {
+    let _one = RECLUSTER.lock().unwrap_or_else(|e| e.into_inner());
     let db = lib.db();
-    let rej = |f: i64, p: i64| db.is_rejected(f, p).unwrap_or(false);
+    let rejections = db.face_rejections()?;
+    let rej = |f: i64, p: i64| rejections.contains(&(f, p));
     let rows = db.faces_for_clustering()?;
     let auto = auto_assignments(&rows, &rej);
     let rows = if auto.is_empty() {
         rows
     } else {
         let items = db.faces_auto_assign(&auto)?;
-        let _ = acervo_core::xmp::write_sidecars(lib, &items);
+        for p in acervo_core::xmp::write_sidecars(lib, &items) {
+            crate::crashlog::line(&format!("caras: no se pudo escribir el .xmp de {}: {}", p.path, p.error));
+        }
         db.faces_for_clustering()?
     };
     let assigned = assign_clusters(&rows);
@@ -241,25 +252,76 @@ fn thumb_pass(lib: &Library, platform: &dyn Platform, thumbs: &Path) -> usize {
         let state = if out.is_file() {
             STATE_DONE
         } else {
+            // Si no se puede anotar "en proceso", no se decodifica: un fallo del códec
+            // repetiría la caída en cada arranque.
+            if let Err(e) = lib.db().set_thumb_state(it.id, STATE_IN_PROGRESS) {
+                crate::crashlog::line(&format!("miniaturas: la base no responde: {e}"));
+                return 0;
+            }
             let path = lib.abs(&it.rel_path);
             let previews = acervo_meta::read_meta(&path).map(|m| m.previews).unwrap_or_default();
             match platform.thumbnail(&path, it.kind, &previews, &out, THUMB_PX) {
                 Ok(_) => STATE_DONE,
-                Err(_) => STATE_FAILED,
+                Err(e) => {
+                    crate::crashlog::line(&format!("miniatura fallida de {}: {e}", it.rel_path));
+                    STATE_FAILED
+                }
             }
         };
-        let _ = lib.db().set_thumb_state(it.id, state);
+        if let Err(e) = lib.db().set_thumb_state(it.id, state) {
+            crate::crashlog::line(&format!("miniaturas: no se pudo anotar el estado de {}: {e}", it.rel_path));
+        }
     }
     items.len()
 }
 
-/// Bucle del trabajador. Corre durante toda la vida de la app.
+/// Espera tras un pánico del trabajador: crece hasta [`MAX_BACKOFF`] si se repite.
+const FIRST_BACKOFF: Duration = Duration::from_secs(5);
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
+
+/// Bucle del trabajador. Corre durante toda la vida de la app. Un pánico en un paso no lo
+/// mata (ADR-0024): se anota, lo que estaba en proceso queda fallido y se espera antes de
+/// seguir, cada vez más si se repite.
 pub fn run(state: Arc<AppState>) {
+    let mut backoff = FIRST_BACKOFF;
     loop {
-        let did = step(&state);
-        if !did {
-            std::thread::sleep(Duration::from_millis(1500));
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(&state))) {
+            Ok(did) => {
+                backoff = FIRST_BACKOFF;
+                if !did {
+                    std::thread::sleep(Duration::from_millis(1500));
+                }
+            }
+            Err(_) => {
+                recover_from_panic(&state);
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+            }
         }
+    }
+}
+
+/// Tras un pánico en un paso: el ítem en proceso queda fallido (no se reintenta en bucle) y
+/// el indicador de caras se apaga.
+fn recover_from_panic(state: &AppState) {
+    state.faces_running.store(false, Ordering::Relaxed);
+    let failed = state.library().map(|lib| lib.db().fail_interrupted_work());
+    crate::crashlog::line(&format!(
+        "el trabajo en segundo plano falló (detalle arriba); ítems en proceso marcados como fallidos: {}",
+        match failed {
+            Some(Ok(n)) => n.to_string(),
+            Some(Err(e)) => format!("no se pudo ({e})"),
+            None => "sin biblioteca".into(),
+        }
+    ));
+}
+
+/// Apaga el indicador de caras al salir del lote, también ante un pánico.
+struct FacesRunning<'a>(&'a AppState);
+
+impl Drop for FacesRunning<'_> {
+    fn drop(&mut self) {
+        self.0.faces_running.store(false, Ordering::Relaxed);
     }
 }
 
@@ -294,26 +356,40 @@ fn step(state: &AppState) -> bool {
     }
     let Some(engine) = state.face_engine(settings.face_device == "auto") else { return did };
     // Un detector más nuevo vuelve a mirar toda la biblioteca, conservando los nombres.
-    let _ = lib.db().requeue_faces_for_detector(DETECTOR_VERSION);
+    if let Err(e) = lib.db().requeue_faces_for_detector(DETECTOR_VERSION) {
+        crate::crashlog::line(&format!("caras: no se pudo volver a encolar para el detector nuevo: {e}"));
+    }
     let Ok(mut items) = lib.db().items_by_faces_state(STATE_PENDING, FACES_BATCH) else { return did };
     if items.is_empty() {
         return did;
     }
     limit_videos(&mut items);
     state.faces_running.store(true, Ordering::Relaxed);
+    let _running = FacesRunning(state);
     let faces_dir = state.faces_dir();
     for it in &items {
         if state.generation.load(Ordering::SeqCst) != generation || state.faces_paused.load(Ordering::Relaxed) {
             break;
         }
+        if let Err(e) = lib.db().set_faces_state(it.id, STATE_IN_PROGRESS) {
+            crate::crashlog::line(&format!("caras: la base no responde: {e}"));
+            break;
+        }
         let st = match faces_for_item(&lib, &state.platform, engine.as_ref(), it, &faces_dir) {
             Ok(_) => STATE_DONE,
-            Err(_) => STATE_FAILED,
+            Err(e) => {
+                crate::crashlog::line(&format!("caras: falló {}: {e}", it.rel_path));
+                STATE_FAILED
+            }
         };
-        let _ = lib.db().set_faces_state(it.id, st);
+        if let Err(e) = lib.db().set_faces_state(it.id, st) {
+            crate::crashlog::line(&format!("caras: no se pudo anotar el estado de {}: {e}", it.rel_path));
+        }
     }
-    let _ = recluster(&lib);
-    state.faces_running.store(false, Ordering::Relaxed);
+    if let Err(e) = recluster(&lib) {
+        crate::crashlog::line(&format!("caras: no se pudo reagrupar: {e}"));
+    }
+    drop(_running);
     if let Ok((pending, done)) = lib.db().faces_progress() {
         state.emit_progress(JobProgress::new("faces", "faces", done, pending + done, None));
     }

@@ -2,7 +2,10 @@
 //! identificador (hash de contenido o id de ítem o de cara), nunca por una ruta que venga en
 //! la URL: la interfaz no puede pedir archivos arbitrarios del disco.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 /// Recurso pedido.
@@ -64,7 +67,8 @@ pub struct ByteRange {
     pub end: u64,
 }
 
-/// Bytes máximos por respuesta de video (las peticiones abiertas `bytes=N-` se recortan).
+/// Bytes máximos por respuesta de video: toda petición (abierta, cerrada o de sufijo) se
+/// recorta a un bloque; el `Content-Range` dice lo que se entregó (ADR-0024).
 pub const VIDEO_CHUNK: u64 = 4 << 20;
 
 /// Interpreta un encabezado `Range` de un solo rango para un archivo de `len` bytes.
@@ -85,14 +89,15 @@ pub fn parse_range(header: Option<&str>, len: u64) -> Result<Option<ByteRange>, 
         if n == 0 {
             return Err(());
         }
-        ByteRange { start: len.saturating_sub(n), end: len - 1 }
+        let start = len.saturating_sub(n);
+        ByteRange { start, end: (len - 1).min(start.saturating_add(VIDEO_CHUNK - 1)) }
     } else {
         let start: u64 = a.parse().map_err(|_| ())?;
         if start >= len {
             return Err(());
         }
         let end = if b.is_empty() {
-            (start + VIDEO_CHUNK - 1).min(len - 1)
+            len - 1
         } else {
             let e: u64 = b.parse().map_err(|_| ())?;
             if e < start {
@@ -100,7 +105,7 @@ pub fn parse_range(header: Option<&str>, len: u64) -> Result<Option<ByteRange>, 
             }
             e.min(len - 1)
         };
-        ByteRange { start, end }
+        ByteRange { start, end: end.min(start.saturating_add(VIDEO_CHUNK - 1)) }
     };
     Ok(Some(r))
 }
@@ -197,10 +202,194 @@ pub fn face_crop(img_w: u32, img_h: u32, x: f32, y: f32, w: f32, h: f32, margin:
     Some((x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32))
 }
 
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+/// Grupo fijo de hilos con una cola: el protocolo no crea un hilo por petición (ADR-0024).
+/// Un pánico en una tarea no mata al hilo.
+pub struct Pool {
+    tx: Mutex<mpsc::Sender<Job>>,
+}
+
+impl Pool {
+    pub fn new(name: &str, threads: usize) -> Self {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..threads.max(1) {
+            let rx = rx.clone();
+            let _ = std::thread::Builder::new().name(format!("{name}-{i}")).spawn(move || loop {
+                let job = lock(&rx).recv();
+                match job {
+                    Ok(job) => {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                    }
+                    Err(_) => break,
+                }
+            });
+        }
+        Self { tx: Mutex::new(tx) }
+    }
+
+    /// Encola una tarea. Si el grupo ya no existe, la corre en este hilo.
+    pub fn submit(&self, job: Job) {
+        if let Err(mpsc::SendError(job)) = lock(&self.tx).send(job) {
+            job();
+        }
+    }
+}
+
+/// Semáforo contable simple (decodificaciones pesadas a la vez).
+pub struct Semaphore {
+    free: Mutex<usize>,
+    cv: Condvar,
+}
+
+pub struct Permit<'a>(&'a Semaphore);
+
+impl Semaphore {
+    pub const fn new(n: usize) -> Self {
+        Self { free: Mutex::new(n), cv: Condvar::new() }
+    }
+
+    pub fn acquire(&self) -> Permit<'_> {
+        let mut g = lock(&self.free);
+        while *g == 0 {
+            g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        *g -= 1;
+        Permit(self)
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.free) += 1;
+        self.0.cv.notify_one();
+    }
+}
+
+/// Claves en preparación: dos peticiones del mismo recurso no lo decodifican dos veces; la
+/// segunda espera y después lo encuentra en la caché.
+pub struct InFlight {
+    keys: Mutex<HashSet<String>>,
+    cv: Condvar,
+}
+
+pub struct InFlightGuard<'a> {
+    owner: &'a InFlight,
+    key: String,
+}
+
+impl InFlight {
+    pub fn new() -> Self {
+        Self { keys: Mutex::new(HashSet::new()), cv: Condvar::new() }
+    }
+
+    pub fn enter(&self, key: String) -> InFlightGuard<'_> {
+        let mut g = lock(&self.keys);
+        while g.contains(&key) {
+            g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        g.insert(key.clone());
+        InFlightGuard { owner: self, key }
+    }
+}
+
+impl Default for InFlight {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.owner.keys).remove(&self.key);
+        self.owner.cv.notify_all();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    /// Máximo de tareas simultáneas observado al encolar 12 tareas lentas.
+    fn max_concurrency(run: impl Fn(Box<dyn FnOnce() + Send>) + Sync, n: usize) -> usize {
+        let now = Arc::new(AtomicUsize::new(0));
+        let max = Arc::new(AtomicUsize::new(0));
+        let (done_tx, done_rx) = mpsc::channel();
+        for _ in 0..n {
+            let (now, max, done_tx) = (now.clone(), max.clone(), done_tx.clone());
+            run(Box::new(move || {
+                let c = now.fetch_add(1, Ordering::SeqCst) + 1;
+                max.fetch_max(c, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(30));
+                now.fetch_sub(1, Ordering::SeqCst);
+                let _ = done_tx.send(());
+            }));
+        }
+        for _ in 0..n {
+            done_rx.recv_timeout(Duration::from_secs(10)).expect("las tareas terminan");
+        }
+        max.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn the_pool_bounds_concurrency_and_survives_panics() {
+        let pool = Pool::new("prueba", 3);
+        pool.submit(Box::new(|| panic!("tarea rota")));
+        let max = max_concurrency(|j| pool.submit(j), 12);
+        assert!((2..=3).contains(&max), "a lo sumo 3 a la vez: {max}");
+    }
+
+    #[test]
+    fn the_semaphore_bounds_heavy_work() {
+        let sem = Arc::new(Semaphore::new(2));
+        let max = max_concurrency(
+            |j| {
+                let sem = sem.clone();
+                std::thread::spawn(move || {
+                    let _p = sem.acquire();
+                    j();
+                });
+            },
+            8,
+        );
+        assert_eq!(max, 2);
+    }
+
+    #[test]
+    fn requests_for_the_same_key_wait_for_each_other() {
+        let f = Arc::new(InFlight::new());
+        let same = max_concurrency(
+            |j| {
+                let f = f.clone();
+                std::thread::spawn(move || {
+                    let _g = f.enter("full/1".into());
+                    j();
+                });
+            },
+            4,
+        );
+        assert_eq!(same, 1, "la misma clave, de a una");
+        let seq = AtomicUsize::new(0);
+        let different = max_concurrency(
+            |j| {
+                let f = f.clone();
+                let k = format!("full/{}", seq.fetch_add(1, Ordering::SeqCst));
+                std::thread::spawn(move || {
+                    let _g = f.enter(k);
+                    j();
+                });
+            },
+            4,
+        );
+        assert!(different > 1, "claves distintas no se esperan: {different}");
+    }
 
     const H: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -244,9 +433,26 @@ mod tests {
         assert_eq!(parse_range(Some("bytes=-10"), 100), Ok(Some(ByteRange { start: 90, end: 99 })));
         assert_eq!(parse_range(Some("bytes=-500"), 100), Ok(Some(ByteRange { start: 0, end: 99 })));
         assert_eq!(parse_range(Some("bytes=50-"), 100), Ok(Some(ByteRange { start: 50, end: 99 })));
-        // Las abiertas se recortan a un bloque.
+        // Toda forma se recorta a un bloque: abierta, cerrada y de sufijo.
         let big = VIDEO_CHUNK * 3;
         assert_eq!(parse_range(Some("bytes=0-"), big), Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 })));
+        assert_eq!(
+            parse_range(Some(&format!("bytes=10-{}", big - 1)), big),
+            Ok(Some(ByteRange { start: 10, end: 10 + VIDEO_CHUNK - 1 }))
+        );
+        assert_eq!(
+            parse_range(Some(&format!("bytes=-{}", big)), big),
+            Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 }))
+        );
+        assert_eq!(
+            parse_range(Some("bytes=-10"), big),
+            Ok(Some(ByteRange { start: big - 10, end: big - 1 })),
+            "un sufijo chico entra completo"
+        );
+        assert_eq!(
+            parse_range(Some(&format!("bytes=0-{}", u64::MAX)), big),
+            Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 }))
+        );
         for bad in ["bytes=100-", "bytes=5-2", "bytes=-0", "bytes=a-b", "items=0-1", "bytes=0-1,4-5", "bytes=-"] {
             assert_eq!(parse_range(Some(bad), 100), Err(()), "{bad}");
         }

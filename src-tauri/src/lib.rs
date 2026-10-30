@@ -6,10 +6,12 @@ pub mod commands;
 pub mod config;
 pub mod crashlog;
 pub mod enhance;
+pub mod power;
 pub mod protocol;
 pub mod serve;
 pub mod session;
 pub mod state;
+pub mod taskbar;
 pub mod video;
 pub mod worker;
 
@@ -23,6 +25,7 @@ pub fn run() {
     crashlog::install();
     let state = Arc::new(AppState::new());
     let for_protocol = state.clone();
+    let pools = serve::Pools::new();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
@@ -34,8 +37,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(state.clone())
         .register_asynchronous_uri_scheme_protocol("acervo", move |_ctx, request, responder| {
-            let st = for_protocol.clone();
-            std::thread::spawn(move || responder.respond(serve::handle(&st, &request)));
+            pools.dispatch(for_protocol.clone(), request, move |r| responder.respond(r));
         })
         .setup(move |app| {
             if let Ok(dir) = app.path().resource_dir() {
@@ -43,6 +45,10 @@ pub fn run() {
                 let _ = state.resources.set(if res.is_dir() { res } else { dir });
             }
             let _ = state.app.set(app.handle().clone());
+            let handle = app.handle().clone();
+            let _ = state.progress_sink.set(Box::new(move |p| {
+                let _ = tauri::Emitter::emit(&handle, "job-progress", p);
+            }));
             let st = state.clone();
             std::thread::Builder::new().name("acervo-trabajador".into()).spawn(move || worker::run(st))?;
             Ok(())
@@ -88,6 +94,7 @@ pub fn run() {
             commands::batch_undo,
             commands::release_overview,
             commands::release_groups,
+            commands::release_pending,
             commands::release_stage,
             commands::release_delete,
             commands::library_verify,

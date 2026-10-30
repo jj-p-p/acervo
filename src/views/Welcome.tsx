@@ -1,22 +1,21 @@
 // Bienvenida: crear una biblioteca nueva o abrir una existente.
 
 import { useState } from "react";
-import type { AppState } from "../api/types.ts";
+import type { AppState, LibraryInfo } from "../api/types.ts";
 import { errorText, useApp } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { Notice } from "../components/ui.tsx";
 
-export function Welcome({ state, onOpened }: { state: AppState; onOpened: () => void }) {
+export function Welcome({ state, onOpened }: { state: AppState; onOpened: (info: LibraryInfo) => void }) {
   const { backend } = useApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const run = async (fn: () => Promise<unknown>) => {
+  const run = async (fn: () => Promise<LibraryInfo>) => {
     setBusy(true);
     setError(null);
     try {
-      await fn();
-      onOpened();
+      onOpened(await fn());
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -27,15 +26,15 @@ export function Welcome({ state, onOpened }: { state: AppState; onOpened: () => 
   const create = () =>
     run(async () => {
       const path = await backend.pickFolder("Elige una carpeta vacía para la biblioteca");
-      if (path) await backend.libraryCreate(path);
-      else throw new Error("No elegiste ninguna carpeta.");
+      if (path) return backend.libraryCreate(path);
+      throw new Error("No elegiste ninguna carpeta.");
     });
 
   const open = (known?: string) =>
     run(async () => {
       const path = known ?? (await backend.pickFolder("Elige la carpeta de una biblioteca de Acervo"));
-      if (path) await backend.libraryOpen(path);
-      else throw new Error("No elegiste ninguna carpeta.");
+      if (path) return backend.libraryOpen(path);
+      throw new Error("No elegiste ninguna carpeta.");
     });
 
   return (
@@ -64,7 +63,7 @@ export function Welcome({ state, onOpened }: { state: AppState; onOpened: () => 
           <Icon name="folder" size={28} />
           <span className="stack" style={{ gap: 2 }}>
             <strong>Abrir una biblioteca existente</strong>
-            <span className="muted">La carpeta que contiene la subcarpeta oculta .acervo.</span>
+            <span className="muted">Una carpeta que ya usaste antes con Acervo.</span>
           </span>
         </button>
 

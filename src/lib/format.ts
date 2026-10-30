@@ -159,3 +159,50 @@ export function formatInstant(iso: string, offsetMinutes = new Date(iso).getTime
     `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`,
   );
 }
+
+/** Fecha local (año, mes 1-12, día, hora, minuto) de un instante en ms con el desfase dado. */
+function localParts(ms: number, offsetMinutes: number) {
+  const d = new Date(ms - offsetMinutes * 60_000);
+  return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
+}
+
+const BATCH_KIND: Record<"import" | "adjust" | "release" | "enhance", string> = {
+  import: "Importación",
+  adjust: "Ajuste de fecha",
+  release: "Liberación de espacio",
+  enhance: "Mejora de videos",
+};
+
+/**
+ * Título humano de un lote del historial: "Importación del 3 de octubre" (con el año si no es
+ * el actual). Sin números internos. `nowMs` y `offsetMinutes` se inyectan para probar.
+ */
+export function batchTitle(
+  kind: "import" | "adjust" | "release" | "enhance",
+  iso: string,
+  nowMs = Date.now(),
+  offsetMinutes = new Date(iso).getTimezoneOffset(),
+): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/.exec(iso);
+  if (!m) return BATCH_KIND[kind];
+  const at = localParts(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]), offsetMinutes);
+  const now = localParts(nowMs, offsetMinutes);
+  const year = at.y === now.y ? "" : ` de ${at.y}`;
+  return `${BATCH_KIND[kind]} del ${at.d} de ${MONTHS[at.mo - 1]}${year}`;
+}
+
+/**
+ * Hora estimada de fin: "Terminaría hacia las 23:40", "Terminaría mañana hacia las 03:10" o
+ * "Terminaría el 3 de noviembre hacia las 10:00". null si no hay estimación.
+ */
+export function finishText(nowMs: number, remainingSeconds: number | null, offsetMinutes = new Date(nowMs).getTimezoneOffset()): string | null {
+  if (remainingSeconds === null || !Number.isFinite(remainingSeconds) || remainingSeconds < 0) return null;
+  const now = localParts(nowMs, offsetMinutes);
+  const end = localParts(nowMs + remainingSeconds * 1000, offsetMinutes);
+  const hhmm = `${String(end.h).padStart(2, "0")}:${String(end.mi).padStart(2, "0")}`;
+  const dayMs = (p: { y: number; mo: number; d: number }) => Date.UTC(p.y, p.mo - 1, p.d);
+  const days = Math.round((dayMs(end) - dayMs(now)) / 86_400_000);
+  if (days <= 0) return `Terminaría hacia las ${hhmm}`;
+  if (days === 1) return `Terminaría mañana hacia las ${hhmm}`;
+  return `Terminaría el ${end.d} de ${MONTHS[end.mo - 1]} hacia las ${hhmm}`;
+}

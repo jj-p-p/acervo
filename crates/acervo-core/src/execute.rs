@@ -681,8 +681,24 @@ pub fn execute_with_workers(
         }
     });
     if let Some(e) = fatal {
-        // Como antes: el lote queda "en curso" y la recuperación lo cierra al reabrir.
-        return Err(e);
+        // El lote ya empezó: lo hecho está en el diario y el plan no se puede volver a
+        // ejecutar tal cual. Todos los hilos terminaron, así que se intenta cerrar ahora lo
+        // que quedó a medias con la misma recuperación de la apertura; si la base tampoco
+        // responde, queda "en curso" y la recuperación lo cierra al reabrir (ADR-0024).
+        cancel.error(&format!("Error grave a mitad de la importación: {}", describe(&e)));
+        let recovered = match recover(lib, fs) {
+            Ok(r) => {
+                for a in &r.alerts {
+                    cancel.error(&format!("{}: {}", a.path, a.error));
+                }
+                true
+            }
+            Err(re) => {
+                cancel.error(&format!("No se pudo cerrar el lote ahora: {}", describe(&re)));
+                false
+            }
+        };
+        return Err(Error::Interrupted { batch, cause: describe(&e), recovered });
     }
 
     // 6. Informe en el orden del diario, idéntico al de una ejecución de un solo hilo.
@@ -720,10 +736,10 @@ pub fn execute_with_workers(
     } else {
         "done"
     };
-    lib.db().conn().execute(
-        "UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3",
-        params![state, now_iso(), batch],
-    )?;
+    lib.db()
+        .conn()
+        .execute("UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3", params![state, now_iso(), batch])
+        .map_err(|e| Error::Interrupted { batch, cause: describe(&e.into()), recovered: false })?;
     Ok(report)
 }
 

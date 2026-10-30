@@ -260,3 +260,46 @@ fn moved_masters_are_not_in_library_candidates() {
     assert_eq!(report.sources_removed, 1);
     assert!(release_candidates(&env.lib, report.batch_id, &[ReleaseClass::InLibrary]).unwrap().is_empty());
 }
+
+#[test]
+fn pending_reports_what_is_staged_until_it_is_deleted_or_undone() {
+    let f = fixture();
+    let fs = TestFs::default();
+    let lib = &f.env.lib;
+    assert!(release_pending(lib).unwrap().is_empty(), "sin liberaciones no hay nada pendiente");
+
+    // Preparar: todo queda pendiente, con sus bytes, y apunta a la importación de origen.
+    let r = f.stage(&[ReleaseClass::Duplicates, ReleaseClass::RawTwins, ReleaseClass::Exports], &fs);
+    assert_eq!(r.staged, 3);
+    let p = release_pending(lib).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].release_batch_id, r.release_batch_id);
+    assert_eq!(p[0].import_batch_id, f.import);
+    assert_eq!((p[0].staged, p[0].staged_bytes), (3, r.bytes));
+    assert_eq!((p[0].deleted, p[0].deleted_bytes), (0, 0));
+
+    // Una confirmación equivocada no cambia nada.
+    assert!(release_delete(lib, r.release_batch_id, 2, &fs, &no_progress, &not_cancelled()).is_err());
+    assert_eq!(release_pending(lib).unwrap()[0].staged, 3);
+
+    // Eliminar con un archivo cambiado: ese sigue pendiente y los demás cuentan como eliminados.
+    let edited = f.staging(r.release_batch_id).join("exportaciones").join("origen").join("export").join("DSC1.jpg");
+    std::fs::write(&edited, b"exportacion retocada").unwrap();
+    let d = release_delete(lib, r.release_batch_id, 3, &fs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(d.deleted, 2);
+    let p = release_pending(lib).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].staged, 1, "lo que no se eliminó sigue preparado");
+    assert_eq!(p[0].staged_bytes, 11, "tamaño registrado de la exportación");
+    assert_eq!(p[0].deleted, 2);
+    assert_eq!(p[0].deleted_bytes, r.bytes - 11);
+
+    // Una segunda preparación deshecha no aparece; la primera sigue.
+    let r2 = f.stage(&[ReleaseClass::Resized], &fs);
+    assert_eq!(r2.staged, 1);
+    let ids: Vec<i64> = release_pending(lib).unwrap().iter().map(|p| p.release_batch_id).collect();
+    assert_eq!(ids, vec![r2.release_batch_id, r.release_batch_id], "del más nuevo al más viejo");
+    undo_batch(lib, r2.release_batch_id, &fs, &no_progress).unwrap();
+    let ids: Vec<i64> = release_pending(lib).unwrap().iter().map(|p| p.release_batch_id).collect();
+    assert_eq!(ids, vec![r.release_batch_id]);
+}

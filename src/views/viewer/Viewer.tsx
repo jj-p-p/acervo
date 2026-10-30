@@ -7,7 +7,7 @@ import { media } from "../../api/media.ts";
 import { useApp, useCall } from "../../context.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { Loading, Stars } from "../../components/ui.tsx";
-import { containRect, faceRect, nextRating, nextZoom, orientedSize, stepIndex } from "../../lib/view.ts";
+import { containRect, faceRect, nextRating, nextZoom, orientedSize, resolvePerson, stepIndex } from "../../lib/view.ts";
 import {
   cameraLabel,
   companionLabel,
@@ -15,6 +15,7 @@ import {
   formatAperture,
   formatBytes,
   formatCapture,
+  formatCount,
   formatDuration,
   formatExposure,
   kindLabel,
@@ -52,6 +53,16 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   const [people, setPeople] = useState<Person[]>([]);
   const [adjusting, setAdjusting] = useState(false);
   const [enhancing, setEnhancing] = useState(false);
+  // Panel de información: visible por defecto en ventanas anchas; se alterna con "I".
+  const [panel, setPanel] = useState(() => typeof window === "undefined" || window.innerWidth > 900);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  // Al abrir, el foco pasa al visor; al cerrar vuelve a donde estaba (la cuadrícula).
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    return () => prev?.focus?.();
+  }, []);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
@@ -111,6 +122,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
       else if (e.key === "0" && detail) void update({ rating: 0 });
       else if (/^[1-5]$/.test(e.key) && detail) void update({ rating: nextRating(detail.rating, Number(e.key)) });
       else if ((e.key === "f" || e.key === "F") && detail) void update({ favorite: !detail.favorite });
+      else if ((e.key === "i" || e.key === "I") && !e.ctrlKey && !e.altKey) setPanel((v) => !v);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -139,7 +151,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   const highlighted = markedId !== null && !isVideo ? detail?.faces.find((f) => f.id === markedId) : undefined;
 
   return (
-    <div className="viewer" role="dialog" aria-modal="true" aria-label="Visor">
+    <div className={`viewer ${panel ? "panel-on" : "panel-off"}`} role="dialog" aria-modal="true" aria-label="Visor">
       <div
         ref={stageRef}
         className={`viewer-stage${zoom > 1 ? " zoomed" : ""}`}
@@ -158,13 +170,13 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
         onMouseLeave={() => (drag.current = null)}
       >
         <div className="viewer-top">
-          <button className="btn btn-icon" onClick={onClose} aria-label="Cerrar visor (Esc)">
+          <button ref={closeRef} className="btn btn-icon" onClick={onClose} aria-label="Cerrar visor (Esc)">
             <Icon name="x" />
           </button>
           <span className="ellipsis">{summary?.name ?? ""}</span>
           <span className="spacer" />
           <span className="faint" style={{ color: "#a8a49c" }}>
-            {index + 1} de {total}
+            {formatCount(index + 1)} de {formatCount(total)}
           </span>
           {!isVideo && (
             <>
@@ -176,6 +188,9 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
               </button>
             </>
           )}
+          <button className="btn btn-icon" onClick={() => setPanel((v) => !v)} aria-pressed={panel} aria-label="Información (I)" title="Información (I)">
+            <Icon name="info" />
+          </button>
         </div>
 
         {!summary ? (
@@ -456,19 +471,22 @@ function FaceRow(props: {
 }) {
   const { backend } = useApp();
   const call = useCall();
-  const [newName, setNewName] = useState("");
+  const [name, setName] = useState("");
+  const listId = `viewer-people-${props.faceId}`;
   const assign = async (personId: number | null) => {
     if (await call(() => backend.facesAssign([props.faceId], personId).then(() => true))) await props.onDone();
   };
-  const createAndAssign = async () => {
-    const name = newName.trim();
-    if (!name) return;
-    const id = await call(() => backend.personCreate(name));
+  // Un nombre que ya existe asigna esa persona; uno nuevo la crea (como en "Sin nombre").
+  const assignTyped = async () => {
+    const r = resolvePerson(props.people, name);
+    if (!r) return;
+    const id = r.kind === "existing" ? r.person.id : await call(() => backend.personCreate(r.name));
     if (id !== undefined) {
-      setNewName("");
+      setName("");
       await assign(id);
     }
   };
+  const typed = resolvePerson(props.people, name);
   return (
     <div className="stack" style={{ gap: 6 }}>
       <div className="row">
@@ -489,32 +507,32 @@ function FaceRow(props: {
       </div>
       {props.open && (
         <div className="card stack" style={{ padding: 10, gap: 8 }}>
-          <select className="field" aria-label="Persona" value="" onChange={(e) => e.target.value && void assign(Number(e.target.value))}>
-            <option value="">Elegir una persona…</option>
-            {props.people.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
           <form
             className="row"
             style={{ gap: 6 }}
             onSubmit={(e) => {
               e.preventDefault();
-              void createAndAssign();
+              void assignTyped();
             }}
           >
             <input
               className="field"
-              aria-label="Nombre de una persona nueva"
-              placeholder="O escribe un nombre nuevo"
-              value={newName}
+              list={listId}
+              aria-label="Nombre de la persona"
+              placeholder="Escribe o elige un nombre"
+              value={name}
               maxLength={120}
-              onChange={(e) => setNewName(e.target.value)}
+              autoFocus
+              onChange={(e) => setName(e.target.value)}
+              style={{ flex: 1, minWidth: 0 }}
             />
-            <button className="btn btn-sm" type="submit" disabled={!newName.trim()}>
-              Crear
+            <datalist id={listId}>
+              {props.people.map((p) => (
+                <option key={p.id} value={p.name} />
+              ))}
+            </datalist>
+            <button className="btn btn-sm btn-primary" type="submit" disabled={!typed}>
+              {typed?.kind === "new" ? "Crear" : "Asignar"}
             </button>
           </form>
           {props.personId !== null && (

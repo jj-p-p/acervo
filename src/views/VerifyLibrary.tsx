@@ -1,48 +1,90 @@
 // Verificar biblioteca (ADR-0019): relee cada archivo y lo compara con lo importado. Solo lee.
+// El estado vive fuera del componente: si cambias de pestaña mientras verifica, al volver se
+// ve el avance o el resultado, no el botón de empezar.
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+import type { Backend } from "../api/backend.ts";
 import type { JobProgress, VerifyReport } from "../api/types.ts";
-import { useApp, useCall } from "../context.tsx";
+import { errorText, useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { ActivityLog, JobControls, useActivityLog } from "../components/JobPanel.tsx";
 import { JobProgressView, Notice } from "../components/ui.tsx";
-import { groupProblems, issueText, verifySummary } from "../lib/verify.ts";
+import { trackJob } from "../jobStore.ts";
+import {
+  LAST_VERIFY_KEY,
+  groupProblems,
+  issueText,
+  lastVerifyOf,
+  lastVerifyText,
+  parseLastVerify,
+  verifySummary,
+  type LastVerify,
+} from "../lib/verify.ts";
 
 /** Cuántos problemas de cada tipo se listan; el resto queda en el registro. */
 const SHOWN = 200;
 
+interface VerifyState {
+  running: boolean;
+  progress: JobProgress | null;
+  result: VerifyReport | null;
+  error: string | null;
+  last: LastVerify | null;
+}
+
+function readLast(): LastVerify | null {
+  try {
+    return parseLastVerify(window.localStorage.getItem(LAST_VERIFY_KEY));
+  } catch {
+    return null;
+  }
+}
+
+let state: VerifyState = { running: false, progress: null, result: null, error: null, last: readLast() };
+const listeners = new Set<() => void>();
+function set(patch: Partial<VerifyState>) {
+  state = { ...state, ...patch };
+  for (const l of listeners) l();
+}
+
+async function runVerify(backend: Backend) {
+  if (state.running) return;
+  set({ running: true, progress: null, result: null, error: null });
+  let off: (() => void) | undefined;
+  try {
+    off = await backend.onProgress((p) => p.job === "verify" && set({ progress: p }));
+    const r = await trackJob("verify", backend.libraryVerify());
+    const last = lastVerifyOf(r, Date.now());
+    try {
+      window.localStorage.setItem(LAST_VERIFY_KEY, JSON.stringify(last));
+    } catch {
+      // Sin almacenamiento solo se pierde el resumen de la próxima sesión.
+    }
+    set({ result: r, last });
+  } catch (e) {
+    set({ error: errorText(e) });
+  } finally {
+    off?.();
+    set({ running: false, progress: null });
+  }
+}
+
 export function VerifyLibrary() {
   const { backend } = useApp();
   const call = useCall();
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<JobProgress | null>(null);
-  const [result, setResult] = useState<VerifyReport | null>(null);
+  const v = useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => state,
+  );
   const activity = useActivityLog(["verify"]);
-
-  useEffect(() => {
-    let off: (() => void) | undefined;
-    let alive = true;
-    void backend.onProgress((p) => p.job === "verify" && setProgress(p)).then((u) => (alive ? (off = u) : u()));
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [backend]);
-
-  const start = async () => {
-    setRunning(true);
-    setProgress(null);
-    setResult(null);
-    activity.clear();
-    const r = await call(() => backend.libraryVerify());
-    setRunning(false);
-    setProgress(null);
-    if (r) setResult(r);
-  };
+  const { running, progress, result, error, last } = v;
 
   const summary = result ? verifySummary(result) : null;
   return (
-    <div className="card stack" style={{ marginBottom: 14 }}>
+    <div className="card stack">
       <div className="row" style={{ alignItems: "flex-start", gap: 14 }}>
         <Icon name="shield" size={22} />
         <div className="stack" style={{ gap: 3, flex: 1, minWidth: 0 }}>
@@ -51,8 +93,16 @@ export function VerifyLibrary() {
             Relee del disco cada archivo de la biblioteca y comprueba que sigue idéntico al que se importó. Solo lee: no
             cambia, mueve ni elimina nada. En un disco grande puede tardar horas; puedes pausarla o cancelarla.
           </span>
+          {last && !running && <span className="faint">{lastVerifyText(last, Date.now())}.</span>}
         </div>
-        <button className="btn btn-sm" onClick={() => void start()} disabled={running}>
+        <button
+          className="btn btn-sm"
+          onClick={() => {
+            activity.clear();
+            void runVerify(backend);
+          }}
+          disabled={running}
+        >
           <Icon name="check" size={14} /> {running ? "Verificando…" : "Verificar"}
         </button>
       </div>
@@ -62,6 +112,7 @@ export function VerifyLibrary() {
           <JobControls progress={progress} onCancel={() => void call(() => backend.importCancel())} />
         </>
       )}
+      {error && <Notice kind="danger">{error}</Notice>}
       {result && summary && (
         <Notice kind={summary.kind}>
           <strong>{summary.title}</strong>

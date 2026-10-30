@@ -116,6 +116,13 @@ pub struct Page<T> {
 pub const SECTIONS: [&str; 10] =
     ["import", "duplicates", "raw_twins", "exports", "resized", "undated", "screenshots", "companions", "excluded", "errors"];
 
+/// Biblioteca a la que pertenece una sesión: raíz y generación de la apertura (ADR-0024).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionOwner {
+    pub root: PathBuf,
+    pub generation: u64,
+}
+
 pub struct ImportSession {
     pub sources: Vec<PathBuf>,
     pub mode: ImportMode,
@@ -125,6 +132,10 @@ pub struct ImportSession {
     pub plan: Plan,
     utc_to_local: Box<UtcToLocal>,
     now_unix: i64,
+    /// Biblioteca para la que se analizó; un plan nunca se ejecuta en otra.
+    pub owner: Option<SessionOwner>,
+    /// Índice del análisis por contenido, para el protocolo (miniaturas de la revisión).
+    by_hash: HashMap<acervo_core::model::Hash32, usize>,
 }
 
 fn camera(a: &Analyzed) -> Option<String> {
@@ -149,9 +160,38 @@ impl ImportSession {
         now_unix: i64,
     ) -> Self {
         let decisions = PlanDecisions { policy, ..Default::default() };
-        let mut s = Self { sources, mode, analysis, library, decisions, plan: Plan::default(), utc_to_local, now_unix };
+        let mut by_hash = HashMap::with_capacity(analysis.analyzed.len());
+        for (i, a) in analysis.analyzed.iter().enumerate() {
+            by_hash.entry(a.hash).or_insert(i);
+        }
+        let mut s = Self {
+            sources,
+            mode,
+            analysis,
+            library,
+            decisions,
+            plan: Plan::default(),
+            utc_to_local,
+            now_unix,
+            owner: None,
+            by_hash,
+        };
         s.replan();
         s
+    }
+
+    /// Archivo analizado con ese contenido (el primero), sin recorrer todo el análisis.
+    pub fn analyzed_by_hash(&self, hash: &acervo_core::model::Hash32) -> Option<&Analyzed> {
+        self.by_hash.get(hash).and_then(|&i| self.analysis.analyzed.get(i))
+    }
+
+    /// Comprueba que la sesión sea de la biblioteca abierta ahora (misma raíz y misma
+    /// apertura). Una sesión sin dueño no se acepta.
+    pub fn check_owner(&self, root: &Path, generation: u64) -> Result<(), String> {
+        match &self.owner {
+            Some(o) if o.generation == generation && o.root == root => Ok(()),
+            _ => Err("el plan de importación es de otra biblioteca o de una apertura anterior; vuelve a analizar".into()),
+        }
     }
 
     /// Recalcula el plan con las decisiones actuales.
@@ -380,8 +420,13 @@ impl ImportSession {
         Ok(())
     }
 
-    pub fn families(&self, offset: u64, limit: u64) -> Page<Vec<CloneFamilyView>> {
-        let all = plan::families(&self.plan, &self.analysis.analyzed, &self.decisions);
+    /// Familias con al menos un clon, paginadas. Con `reason`, solo las que tienen un clon de
+    /// esa clase: así el total y las páginas coinciden con el filtro de la interfaz.
+    pub fn families(&self, offset: u64, limit: u64, reason: Option<ExclusionReason>) -> Page<Vec<CloneFamilyView>> {
+        let mut all = plan::families(&self.plan, &self.analysis.analyzed, &self.decisions);
+        if let Some(r) = reason {
+            all.retain(|f| f.members.iter().any(|m| !m.kept && m.reason == Some(r)));
+        }
         let limit = limit.clamp(1, 200);
         let rows = all
             .iter()

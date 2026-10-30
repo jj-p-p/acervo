@@ -1,24 +1,43 @@
 // Personas: grupos de caras sin nombre, personas con sus caras, sugerencias y estado.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Cluster, FaceRef, FacesStatus, Person } from "../api/types.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Cluster, FaceRef, FacesStatus, ItemSummary, Person } from "../api/types.ts";
 import { media } from "../api/media.ts";
 import { useApp, useCall } from "../context.tsx";
 import { Icon } from "../components/Icon.tsx";
-import { Dialog, Empty, Loading, ProgressBar, useEta } from "../components/ui.tsx";
+import { Dialog, Empty, Loading, Pager, ProgressBar, useEta } from "../components/ui.tsx";
+import { Viewer } from "./viewer/Viewer.tsx";
 import { facesProgress } from "../lib/eta.ts";
 import { fold } from "../lib/view.ts";
 import { formatCount, formatDuration, plural } from "../lib/format.ts";
 
 const PAGE = 60;
 
-export function PeopleView({ revision, onChanged }: { revision: number; onChanged: () => void }) {
+/** Texto amable para un error del reconocimiento de caras (el detalle técnico va aparte). */
+function facesErrorText(): string {
+  return "El reconocimiento de caras no está disponible en este equipo. Tus fotos no se ven afectadas.";
+}
+
+export function PeopleView({ revision, onChanged, onSettings }: { revision: number; onChanged: () => void; onSettings: () => void }) {
   const { backend } = useApp();
   const call = useCall();
   const [tab, setTab] = useState<"people" | "clusters">("people");
   const [people, setPeople] = useState<Person[] | null>(null);
   const [status, setStatus] = useState<FacesStatus | null>(null);
   const [open, setOpen] = useState<Person | null>(null);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [unnamed, setUnnamed] = useState<number | null>(null);
+
+  useEffect(() => {
+    backend.settingsGet().then(
+      (s) => setEnabled(s.facesEnabled),
+      () => setEnabled(null),
+    );
+    backend.faceClusters(0, 1).then(
+      (d) => setUnnamed(d.total),
+      () => setUnnamed(null),
+    );
+  }, [backend, revision]);
 
   const loadPeople = useCallback(async () => {
     const p = await call(() => backend.peopleList());
@@ -45,6 +64,10 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
     onChanged();
   };
 
+  // Los hooks van antes de cualquier retorno: abrir una persona no puede cambiar su cantidad.
+  const total = status ? status.done + status.pending : 0;
+  const facesEta = useEta(useMemo(() => facesProgress(status), [status]));
+
   if (open) {
     return (
       <PersonDetail
@@ -59,8 +82,6 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
     );
   }
 
-  const total = status ? status.done + status.pending : 0;
-  const facesEta = useEta(useMemo(() => facesProgress(status), [status]));
   return (
     <div className="page">
       <div className="page-head">
@@ -69,9 +90,9 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
         {status && (
           <div className="row" style={{ minWidth: 300 }}>
             <div className="stack" style={{ gap: 4, flex: 1 }}>
-              <span className="muted" style={{ fontSize: 12.5 }}>
+              <span className="muted" style={{ fontSize: 12.5 }} title={status.error ?? undefined}>
                 {status.error
-                  ? `Error: ${status.error}`
+                  ? facesErrorText()
                   : status.pending > 0
                     ? `${status.paused ? "En pausa" : "Buscando caras"}: ${formatCount(status.done)} de ${formatCount(total)} fotos y videos${
                         facesEta ? ` · ${facesEta.percent} %${status.paused ? "" : ` · ${facesEta.remainingText}`}` : ""
@@ -99,12 +120,19 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
           Personas <span className="badge">{people ? formatCount(people.length) : "…"}</span>
         </button>
         <button role="tab" aria-selected={tab === "clusters"} onClick={() => setTab("clusters")}>
-          Sin nombre
+          Sin nombre {unnamed !== null && unnamed > 0 && <span className="badge">{formatCount(unnamed)}</span>}
         </button>
       </div>
       {tab === "people" ? (
         !people ? (
           <Loading />
+        ) : people.length === 0 && enabled === false ? (
+          <Empty icon="people" title="El reconocimiento de caras está desactivado">
+            <p>Actívalo en Ajustes para que Acervo busque caras en tus fotos y videos. Todo se procesa en este equipo.</p>
+            <button className="btn btn-primary" onClick={onSettings}>
+              <Icon name="settings" size={16} /> Ir a Ajustes
+            </button>
+          </Empty>
         ) : people.length === 0 ? (
           <Empty icon="people" title="Aún no nombraste a nadie">
             <p>En "Sin nombre" verás las caras agrupadas por parecido; ponle nombre a cada grupo.</p>
@@ -122,7 +150,7 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
                 <strong className="ellipsis" style={{ maxWidth: "100%" }}>
                   {p.name}
                 </strong>
-                <span className="muted">{plural(p.faceCount, "foto", "fotos")}</span>
+                <span className="muted">{plural(p.faceCount, "cara", "caras")}</span>
               </button>
             ))}
           </div>
@@ -158,6 +186,11 @@ function Clusters({ people, onChanged, revision }: { people: Person[]; onChanged
   const pages = Math.ceil(data.total / PAGE);
   return (
     <div className="stack">
+      {data.total > 0 && (
+        <p className="faint" style={{ margin: 0 }}>
+          {plural(data.total, "grupo sin nombre", "grupos sin nombre")}
+        </p>
+      )}
       <p className="muted">
         Cada grupo reúne caras parecidas. Escribe el nombre de la persona (o elige una existente). Si el grupo no te
         interesa (desconocidos, carteles), descártalo.
@@ -178,19 +211,9 @@ function Clusters({ people, onChanged, revision }: { people: Person[]; onChanged
           }}
         />
       ))}
-      {pages > 1 && (
-        <div className="row">
-          <button className="btn btn-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-            Anterior
-          </button>
-          <span className="muted">
-            Página {page + 1} de {pages}
-          </span>
-          <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>
-            Siguiente
-          </button>
-        </div>
-      )}
+      <div className="row">
+        <Pager page={page} pages={pages} onPage={setPage} />
+      </div>
     </div>
   );
 }
@@ -200,6 +223,7 @@ function ClusterCard({ cluster, people, onDone }: { cluster: Cluster; people: Pe
   const call = useCall();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [viewing, setViewing] = useState<FaceRef | null>(null);
   const assign = async () => {
     const n = name.trim();
     if (!n) return;
@@ -216,12 +240,13 @@ function ClusterCard({ cluster, people, onDone }: { cluster: Cluster; people: Pe
     <div className="cluster">
       <div className="faces-row">
         {cluster.faces.map((f) => (
-          <span key={f.id} className="face-thumb">
+          <button key={f.id} className="face-thumb" onClick={() => setViewing(f)} title="Ver la foto completa" aria-label="Ver la foto completa">
             <img src={media.face(f.id)} alt="" loading="lazy" />
             <VideoBadge frameMs={f.frameMs} />
-          </span>
+          </button>
         ))}
       </div>
+      {viewing && <FaceViewer face={viewing} onClose={() => setViewing(null)} />}
       <div className="row wrap">
         <span className="muted">{plural(cluster.size, "cara", "caras")}</span>
         <span className="spacer" />
@@ -263,6 +288,7 @@ function PersonDetail({ person, people, onBack, onChanged }: { person: Person; p
   const [page, setPage] = useState(0);
   const [dialog, setDialog] = useState<null | "merge" | "delete">(null);
   const [mergeInto, setMergeInto] = useState<number | null>(null);
+  const [viewing, setViewing] = useState<FaceRef | null>(null);
 
   const load = useCallback(async () => {
     const [f, s] = await Promise.all([
@@ -340,7 +366,15 @@ function PersonDetail({ person, people, onBack, onChanged }: { person: Person; p
           </div>
           <div className="face-grid">
             {suggestions.map((f) => (
-              <button key={f.id} className="face" aria-pressed={pickedSug.has(f.id)} onClick={() => setPickedSug((s) => toggle(s, f.id))} aria-label={`Cara ${f.id}`}>
+              <button
+                key={f.id}
+                className="face"
+                aria-pressed={pickedSug.has(f.id)}
+                onClick={() => setPickedSug((s) => toggle(s, f.id))}
+                onDoubleClick={() => setViewing(f)}
+                title="Clic para marcar; doble clic para ver la foto"
+                aria-label={`Cara sugerida para ${person.name}`}
+              >
                 <img src={media.face(f.id)} alt="" loading="lazy" />
                 <VideoBadge frameMs={f.frameMs} />
               </button>
@@ -368,28 +402,28 @@ function PersonDetail({ person, people, onBack, onChanged }: { person: Person; p
         <>
           <div className="face-grid">
             {faces.faces.map((f) => (
-              <button key={f.id} className="face" aria-pressed={selected.has(f.id)} onClick={() => setSelected((s) => toggle(s, f.id))} aria-label={`Cara ${f.id}`}>
+              <button
+                key={f.id}
+                className="face"
+                aria-pressed={selected.has(f.id)}
+                onClick={() => setSelected((s) => toggle(s, f.id))}
+                onDoubleClick={() => setViewing(f)}
+                title="Clic para seleccionar; doble clic para ver la foto"
+                aria-label={`Cara de ${person.name}`}
+              >
                 <img src={media.face(f.id)} alt="" loading="lazy" />
                 <VideoBadge frameMs={f.frameMs} />
               </button>
             ))}
           </div>
-          {pages > 1 && (
-            <div className="row" style={{ marginTop: 12 }}>
-              <button className="btn btn-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                Anterior
-              </button>
-              <span className="muted">
-                Página {page + 1} de {pages}
-              </span>
-              <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>
-                Siguiente
-              </button>
-            </div>
-          )}
+          <div className="row" style={{ marginTop: 12 }}>
+            <Pager page={page} pages={pages} onPage={setPage} />
+            {selected.size === 0 && <span className="faint">Doble clic en una cara para ver la foto.</span>}
+          </div>
         </>
       )}
 
+      {viewing && <FaceViewer face={viewing} onClose={() => setViewing(null)} />}
       {dialog === "merge" && (
         <Dialog
           title={`Fusionar a ${person.name}`}
@@ -468,5 +502,38 @@ function VideoBadge({ frameMs }: { frameMs: number | null }) {
     <span className="face-video" title={text}>
       <Icon name="video" size={12} label={text} />
     </span>
+  );
+}
+
+/** Visor de la foto o el video de donde salió una cara. */
+function FaceViewer({ face, onClose }: { face: FaceRef; onClose: () => void }) {
+  const { backend } = useApp();
+  const call = useCall();
+  const [item, setItem] = useState<ItemSummary | null>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    let alive = true;
+    void call(() => backend.itemDetail(face.itemId)).then((d) => {
+      if (!alive) return;
+      if (d) setItem(d);
+      else close.current();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [backend, call, face.itemId]);
+  if (!item) return null;
+  return (
+    <Viewer
+      index={0}
+      total={1}
+      itemAt={(i) => (i === 0 ? item : undefined)}
+      ensure={() => undefined}
+      onIndex={() => undefined}
+      onClose={onClose}
+      onChanged={() => undefined}
+      version={0}
+    />
   );
 }

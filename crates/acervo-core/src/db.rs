@@ -507,12 +507,28 @@ pub struct WorkItem {
     pub kind: MediaKind,
 }
 
+/// Copia completa y consistente de la base (`VACUUM INTO`) junto a ella, antes de migrar una
+/// biblioteca existente: `<base>.respaldo-v<N>`, con `N` la versión de antes. Si ya existe, se
+/// conserva la primera. Una base en memoria no se respalda.
+fn backup_before_migrating(conn: &Connection, version: i64) -> Result<()> {
+    let Some(path) = conn.path().filter(|p| !p.is_empty()) else { return Ok(()) };
+    let backup = format!("{path}.respaldo-v{version}");
+    if Path::new(&backup).exists() {
+        return Ok(());
+    }
+    conn.execute("VACUUM INTO ?1", [&backup])?;
+    Ok(())
+}
+
 fn migrate(conn: &mut Connection) -> Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version > SCHEMA_VERSION {
         return Err(Error::Invalid(format!(
             "la biblioteca usa un esquema más nuevo ({version}) que esta versión de Acervo ({SCHEMA_VERSION})"
         )));
+    }
+    if (1..SCHEMA_VERSION).contains(&version) {
+        backup_before_migrating(conn, version)?;
     }
     if version < 1 {
         let tx = conn.transaction()?;
@@ -831,6 +847,23 @@ mod tests {
         };
         assert_eq!(row("a.arw"), (Some("2019-03-12 18:42:07".into()), Some(4000), Some(6000)), "orientación 6: girada");
         assert_eq!(row("b.jpg"), (None, Some(6000), Some(4000)), "la fecha del nombre no es EXIF");
+        drop(conn);
+        drop(db);
+
+        // Antes de migrar quedó un respaldo completo con el esquema y los datos de antes.
+        let backup = dir.path().join("v1.db.respaldo-v1");
+        let old = Connection::open(&backup).unwrap();
+        let v: i64 = old.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 1);
+        let n: i64 = old.query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        drop(old);
+        // Una base al día no genera respaldos nuevos.
+        drop(Db::open(&path).unwrap());
+        let backups = std::fs::read_dir(dir.path()).unwrap().filter(|e| {
+            e.as_ref().unwrap().file_name().to_string_lossy().contains(".respaldo-")
+        });
+        assert_eq!(backups.count(), 1);
     }
 
     /// Base v4 como la dejaban las versiones anteriores, con datos en las tres tablas.

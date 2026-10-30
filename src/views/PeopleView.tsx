@@ -45,6 +45,10 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
     onChanged();
   };
 
+  // Los hooks van antes de cualquier retorno: abrir una persona no puede cambiar su cantidad.
+  const total = status ? status.done + status.pending : 0;
+  const facesEta = useEta(useMemo(() => facesProgress(status), [status]));
+
   if (open) {
     return (
       <PersonDetail
@@ -59,8 +63,6 @@ export function PeopleView({ revision, onChanged }: { revision: number; onChange
     );
   }
 
-  const total = status ? status.done + status.pending : 0;
-  const facesEta = useEta(useMemo(() => facesProgress(status), [status]));
   return (
     <div className="page">
       <div className="page-head">

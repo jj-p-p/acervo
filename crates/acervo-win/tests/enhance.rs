@@ -448,3 +448,53 @@ fn deinterlacing_removes_combing() {
     assert!(without > 100.0, "sin desentrelazar el peine debe seguir: {without}");
     assert!(with < 20.0, "desentrelazado no debe quedar peine: {with}");
 }
+
+/// De punta a punta: un video de una biblioteca temporal se mejora de verdad, entra como
+/// versión "(mejorada)" de su original, y deshacer la quita dejando el original idéntico.
+#[test]
+fn enhanced_video_is_stored_as_a_version_and_undo_removes_it() {
+    use acervo_core::derived::{begin_batch, commit, finish_batch, reserve, GeneratedMeta};
+    use acervo_core::execute::undo_batch;
+    use acervo_core::library::Library;
+    use acervo_core::platform::StdFs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let Some(made) = source(dir.path()) else { return };
+    let Some(c) = caps() else { return };
+    let lib = Library::create(&dir.path().join("Biblioteca")).unwrap();
+    let rel = "2008/05/2008-05-10 14.00.00.mp4";
+    std::fs::create_dir_all(lib.abs("2008/05")).unwrap();
+    std::fs::copy(&made, lib.abs(rel)).unwrap();
+    let original = std::fs::read(lib.abs(rel)).unwrap();
+    lib.db()
+        .conn()
+        .execute(
+            "INSERT INTO items (rel_path, hash, size, kind, format, category, capture, original_path, original_name, added_at)
+             VALUES (?1, ?2, ?3, 'video', 'mp4', 'dated', '2008-05-10 14:00:00', 'C:/camara/MOV001.MP4', 'MOV001.MP4', 'ahora')",
+            (rel, vec![7u8; 32], original.len() as i64),
+        )
+        .unwrap();
+    let source_id: i64 = lib.db().conn().query_row("SELECT id FROM items", [], |r| r.get(0)).unwrap();
+
+    let s = probe_source(&lib.abs(rel), PROBE_TIMEOUT).unwrap();
+    let p = plan(&s, &c, &EnhanceOptions::default()).unwrap();
+    let batch = begin_batch(&lib, &[lib.abs(rel).display().to_string()]).unwrap();
+    let res = reserve(&lib, &StdFs, batch, source_id).unwrap();
+    let (src, partial) = (lib.abs(rel), res.partial.clone());
+    let r = within(TEST_TIMEOUT, move || {
+        enhance(&src, &partial, &p, EnhanceRunOptions::default(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {}))
+    })
+    .unwrap();
+    let item = commit(&lib, &StdFs, &res, GeneratedMeta { width: r.width, height: r.height, duration_ms: r.duration_100ns / 10_000 }).unwrap();
+    finish_batch(&lib, batch).unwrap();
+    assert_eq!(res.rel, "2008/05/2008-05-10 14.00.00 (mejorada).mp4");
+    let out = probe(&lib.abs(&res.rel), PROBE_TIMEOUT).unwrap();
+    assert_eq!((out.width, out.height), (1440, 1080));
+    let kind: String = lib.db().conn().query_row("SELECT version_kind FROM items WHERE id = ?1", [item], |r| r.get(0)).unwrap();
+    assert_eq!(kind, "enhanced");
+
+    let undo = undo_batch(&lib, batch, &StdFs, &|_| {}).unwrap();
+    assert!(undo.problems.is_empty(), "{:?}", undo.problems);
+    assert!(!lib.abs(&res.rel).exists());
+    assert_eq!(std::fs::read(lib.abs(rel)).unwrap(), original, "el original queda byte a byte igual");
+}

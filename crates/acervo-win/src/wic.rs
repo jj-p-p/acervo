@@ -22,6 +22,11 @@ use windows::Win32::System::Variant::{VARIANT, VT_R4, VT_UI2};
 
 use crate::util::{ensure_com, long_path, to_io};
 
+/// Píxeles de origen máximos para decodificar sin un escalado del propio códec: una imagen
+/// más grande (o un archivo armado para agotar la memoria) se rechaza antes de reservar nada
+/// y quien llama cae a la vista previa incrustada o al Shell (ADR-0024).
+pub const MAX_DECODE_PIXELS: u64 = 250_000_000;
+
 /// Imagen decodificada, todavía sin orientar, y la orientación EXIF que declara el archivo
 /// según WIC (1 si no declara).
 pub struct Decoded {
@@ -139,6 +144,7 @@ fn decode_frame(
     f: &IWICImagingFactory,
     decoder: &IWICBitmapDecoder,
     max_px: u32,
+    max_pixels: u64,
 ) -> io::Result<Decoded> {
     unsafe {
         let frame = decoder.GetFrame(0).map_err(to_io)?;
@@ -164,6 +170,7 @@ fn decode_frame(
                     && ch >= th
                     && cw <= w
                     && ch <= h
+                    && cw as u64 * ch as u64 <= max_pixels
                 {
                     let stride = stride_for(cw);
                     let mut buf = vec![0u8; stride * ch as usize];
@@ -189,6 +196,7 @@ fn decode_frame(
                     }
                 }
             }
+            check_budget(w, h, max_pixels)?;
             let scaler = f.CreateBitmapScaler().map_err(to_io)?;
             scaler
                 .Initialize(&frame, tw, th, WICBitmapInterpolationModeFant)
@@ -196,9 +204,20 @@ fn decode_frame(
             let image = copy_bgr(f, &scaler.cast::<IWICBitmapSource>().map_err(to_io)?)?;
             return Ok(Decoded { image, orientation });
         }
+        check_budget(w, h, max_pixels)?;
         let image = copy_bgr(f, &frame.cast::<IWICBitmapSource>().map_err(to_io)?)?;
         Ok(Decoded { image, orientation })
     }
+}
+
+fn check_budget(w: u32, h: u32, max_pixels: u64) -> io::Result<()> {
+    if w as u64 * h as u64 > max_pixels {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("imagen demasiado grande para decodificarla entera ({w}x{h})"),
+        ));
+    }
+    Ok(())
 }
 
 /// Decodifica un archivo de imagen (cualquier formato con códec WIC instalado).
@@ -214,11 +233,16 @@ pub fn decode_file(path: &Path, max_px: u32) -> io::Result<Decoded> {
         )
     }
     .map_err(to_io)?;
-    decode_frame(&f, &decoder, max_px)
+    decode_frame(&f, &decoder, max_px, MAX_DECODE_PIXELS)
 }
 
 /// Decodifica una imagen en memoria (p. ej. la vista previa JPEG incrustada en un RAW).
 pub fn decode_memory(bytes: &[u8], max_px: u32) -> io::Result<Decoded> {
+    decode_memory_limited(bytes, max_px, MAX_DECODE_PIXELS)
+}
+
+/// [`decode_memory`] con un tope de píxeles de origen propio.
+pub fn decode_memory_limited(bytes: &[u8], max_px: u32, max_pixels: u64) -> io::Result<Decoded> {
     let f = factory()?;
     unsafe {
         let stream = f.CreateStream().map_err(to_io)?;
@@ -227,7 +251,7 @@ pub fn decode_memory(bytes: &[u8], max_px: u32) -> io::Result<Decoded> {
         let decoder = f
             .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
             .map_err(to_io)?;
-        decode_frame(&f, &decoder, max_px)
+        decode_frame(&f, &decoder, max_px, max_pixels)
     }
 }
 

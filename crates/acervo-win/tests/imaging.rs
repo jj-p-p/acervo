@@ -239,3 +239,18 @@ fn decoding_from_many_threads_at_once() {
         }
     });
 }
+
+#[test]
+fn images_over_the_pixel_budget_are_refused_before_a_full_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("a.jpg");
+    wic::encode_jpeg(&halves(400, 300), &out, 90).unwrap();
+    let bytes = std::fs::read(&out).unwrap();
+    // Entera: 120 000 píxeles. Con un tope menor se rechaza sin decodificar.
+    let e = wic::decode_memory_limited(&bytes, 4000, 100_000).err().expect("supera el tope");
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
+    assert!(wic::decode_memory_limited(&bytes, 4000, 120_000).is_ok(), "justo en el tope");
+    // Reducida por el propio códec (JPEG): no hace falta la imagen entera.
+    let d = wic::decode_memory_limited(&bytes, 100, 100_000).unwrap();
+    assert_eq!((d.image.width, d.image.height), (100, 75));
+}

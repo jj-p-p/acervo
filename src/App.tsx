@@ -1,11 +1,14 @@
 // Raíz de la interfaz: bienvenida si no hay biblioteca abierta; si no, barra lateral y vistas.
 
 import { useCallback, useEffect, useState } from "react";
-import type { AppState, ImportMode } from "./api/types.ts";
+import type { AppState, ImportMode, RecoveryReport } from "./api/types.ts";
 import { applyTheme } from "./lib/theme.ts";
 import { useApp, useCall } from "./context.tsx";
 import { Icon, type IconName } from "./components/Icon.tsx";
 import { Loading } from "./components/ui.tsx";
+import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
+import { RecoveryDialog } from "./components/RecoveryDialog.tsx";
+import { needsAttention } from "./lib/recovery.ts";
 import { Welcome } from "./views/Welcome.tsx";
 import { LibraryView } from "./views/library/LibraryView.tsx";
 import { ImportView } from "./views/import/ImportView.tsx";
@@ -44,6 +47,8 @@ export function App() {
   // Cambia cuando la biblioteca cambió (importar, deshacer, liberar) para recargar vistas.
   const [revision, setRevision] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Lo que la recuperación encontró al abrir la biblioteca (ADR-0024).
+  const [recovery, setRecovery] = useState<RecoveryReport | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -81,15 +86,20 @@ export function App() {
     );
   }
   if (!state) return <Loading label="Abriendo Acervo" />;
+  const recoveryDialog = recovery && <RecoveryDialog report={recovery} onClose={() => setRecovery(null)} />;
   if (!state.library) {
     return (
-      <Welcome
-        state={state}
-        onOpened={() => {
-          setRoute({ view: "library" });
-          changed();
-        }}
-      />
+      <>
+        <Welcome
+          state={state}
+          onOpened={(info) => {
+            setRoute({ view: "library" });
+            setRecovery(info.recovery && needsAttention(info.recovery) ? info.recovery : null);
+            changed();
+          }}
+        />
+        {recoveryDialog}
+      </>
     );
   }
 
@@ -135,33 +145,54 @@ export function App() {
         </div>
       </nav>
       <main className="main">
-        {route.view === "library" && <LibraryView revision={revision} onChanged={changed} />}
+        {/* Cada vista con su propio límite de errores: un fallo al dibujar el visor no
+            desmonta Importar ni el resto (ADR-0024). */}
+        {route.view === "library" && (
+          <ErrorBoundary inline>
+            <LibraryView revision={revision} onChanged={changed} />
+          </ErrorBoundary>
+        )}
         {/* Importar y Eliminar clones siguen montadas al cambiar de pestaña: su trabajo corre en
             segundo plano y al volver deben mostrar el progreso, no el paso 1. */}
         <div style={{ display: route.view === "import" ? "contents" : "none" }}>
-          <ImportView
-            onChanged={changed}
-            onRelease={(id, mode) => setRoute({ view: "release", importBatchId: id, mode })}
-            onDone={() => setRoute({ view: "library" })}
-          />
+          <ErrorBoundary inline>
+            <ImportView
+              onChanged={changed}
+              onRelease={(id, mode) => setRoute({ view: "release", importBatchId: id, mode })}
+              onDone={() => setRoute({ view: "library" })}
+            />
+          </ErrorBoundary>
         </div>
-        {route.view === "people" && <PeopleView revision={revision} onChanged={changed} />}
-        {route.view === "history" && (
-          <HistoryView revision={revision} onChanged={changed} onRelease={(id, mode) => setRoute({ view: "release", importBatchId: id, mode })} />
+        {route.view === "people" && (
+          <ErrorBoundary inline>
+            <PeopleView revision={revision} onChanged={changed} />
+          </ErrorBoundary>
         )}
-        {route.view === "settings" && <SettingsView version={state.version} />}
+        {route.view === "history" && (
+          <ErrorBoundary inline>
+            <HistoryView revision={revision} onChanged={changed} onRelease={(id, mode) => setRoute({ view: "release", importBatchId: id, mode })} />
+          </ErrorBoundary>
+        )}
+        {route.view === "settings" && (
+          <ErrorBoundary inline>
+            <SettingsView version={state.version} />
+          </ErrorBoundary>
+        )}
         {release && (
           <div style={{ display: route.view === "release" ? "contents" : "none" }}>
-            <ReleaseView
-              key={release.importBatchId}
-              importBatchId={release.importBatchId}
-              mode={release.mode}
-              onChanged={changed}
-              onBack={() => setRoute({ view: "history" })}
-            />
+            <ErrorBoundary inline>
+              <ReleaseView
+                key={release.importBatchId}
+                importBatchId={release.importBatchId}
+                mode={release.mode}
+                onChanged={changed}
+                onBack={() => setRoute({ view: "history" })}
+              />
+            </ErrorBoundary>
           </div>
         )}
       </main>
+      {recoveryDialog}
     </div>
   );
 }

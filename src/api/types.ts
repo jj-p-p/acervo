@@ -32,12 +32,31 @@ export interface LibraryInfo {
   path: string;
   name: string;
   itemCount: number;
+  /** Informe de la recuperación al abrir, solo si hay algo que avisar (ADR-0024). */
+  recovery?: RecoveryReport | null;
+}
+
+/** Lo que la recuperación hizo al abrir la biblioteca (operaciones a medias). */
+export interface RecoveryReport {
+  completed: number;
+  failed: number;
+  reverted: number;
+  postponed: number;
+  problems: Problem[];
+  /** Problemas graves: un original que ya no está y cuya copia falta o no coincide. */
+  alerts: Problem[];
 }
 
 export interface AppState {
   library: LibraryInfo | null;
   recentLibraries: string[];
   version: string;
+  /** Hay un trabajo largo en curso (ADR-0024). */
+  busy?: boolean;
+  /** Último avance del trabajo en curso, para retomarlo tras recargar la pantalla. */
+  busyJob?: JobProgress | null;
+  /** Hay un plan de importación en revisión en el backend. */
+  hasSession?: boolean;
 }
 
 export type VersionKind = "raw" | "camera_jpeg" | "export" | "resized";

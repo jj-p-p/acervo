@@ -123,3 +123,47 @@ test("etiquetas de las etapas", () => {
   assert.equal(stageLabel("execute", "copy"), "Copiando y verificando");
   assert.equal(stageLabel("dedupe"), "Comparando duplicados byte a byte");
 });
+
+const prog = (job: "analyze" | "execute", done = 3) => ({
+  job, stage: job === "analyze" ? "analyze" : "execute", done, total: 10, detail: null, bytesDone: 0, bytesTotal: 0,
+}) as const;
+
+test("tras recargar la pantalla se retoma el trabajo en curso y luego el plan", () => {
+  let s = importReducer(INITIAL_IMPORT, { type: "resume", progress: prog("analyze") });
+  assert.equal(s.step, "analyzing");
+  assert.equal(s.resumed, true);
+  s = importReducer(s, { type: "resume", progress: prog("analyze", 7) });
+  assert.equal(s.progress?.done, 7, "el sondeo actualiza el avance");
+  s = importReducer(s, { type: "restorePlan", plan: plan({ mode: "move", sources: ["E:\SD"] }) });
+  assert.equal(s.step, "review");
+  assert.equal(s.mode, "move");
+  assert.deepEqual(s.sources, ["E:\SD"]);
+  assert.equal(s.resumed, false);
+  assert.equal(s.moveConfirmed, false, "mover se vuelve a confirmar");
+});
+
+test("retomar no pisa un flujo propio en curso", () => {
+  const mine = review();
+  assert.equal(importReducer(mine, { type: "resume", progress: prog("execute") }), mine);
+  assert.equal(importReducer(mine, { type: "restorePlan", plan: plan() }), mine);
+  const faces = importReducer(INITIAL_IMPORT, { type: "resume", progress: { ...prog("analyze"), job: "faces" } });
+  assert.equal(faces, INITIAL_IMPORT, "otros trabajos no son de Importar");
+});
+
+test("un trabajo retomado que termina sin plan vuelve al origen con un aviso", () => {
+  let s = importReducer(INITIAL_IMPORT, { type: "resume", progress: prog("execute") });
+  s = importReducer(s, { type: "resumedEnded" });
+  assert.equal(s.step, "select");
+  assert.match(s.info ?? "", /Historial/);
+  assert.equal(importReducer(review(), { type: "resumedEnded" }).step, "review", "sin retomar no hace nada");
+});
+
+test("una importación interrumpida no vuelve a ofrecer el mismo plan", () => {
+  let s = importReducer(review({ moveConfirmed: true }), { type: "execute" });
+  s = importReducer(s, { type: "failed", error: "la importación se interrumpió" });
+  assert.equal(s.step, "review");
+  s = importReducer(s, { type: "sessionLost" });
+  assert.equal(s.step, "select");
+  assert.equal(s.plan, null);
+  assert.equal(s.error, "la importación se interrumpió", "el error queda a la vista");
+});

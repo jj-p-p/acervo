@@ -23,6 +23,10 @@ export interface ImportState {
   error: string | null;
   /** El usuario confirmó que entiende el modo mover. */
   moveConfirmed: boolean;
+  /** Se retomó un trabajo que empezó antes de recargar la pantalla (ADR-0024). */
+  resumed: boolean;
+  /** Aviso informativo (no es un error). */
+  info: string | null;
 }
 
 export const INITIAL_IMPORT: ImportState = {
@@ -35,6 +39,8 @@ export const INITIAL_IMPORT: ImportState = {
   report: null,
   error: null,
   moveConfirmed: false,
+  resumed: false,
+  info: null,
 };
 
 export type ImportAction =
@@ -50,7 +56,13 @@ export type ImportAction =
   | { type: "confirmMove"; value: boolean }
   | { type: "execute" }
   | { type: "executed"; report: ImportReport }
-  | { type: "reset" };
+  | { type: "reset" }
+  // Rehidratación tras recargar la pantalla: el backend sigue con un trabajo o un plan.
+  | { type: "resume"; progress: JobProgress }
+  | { type: "restorePlan"; plan: PlanView }
+  | { type: "resumedEnded" }
+  // El backend ya no tiene el plan (la importación se interrumpió a mitad de camino).
+  | { type: "sessionLost" };
 
 /** Margen de espacio libre exigido además de lo que se escribe (ADR-0007). */
 export const SPACE_MARGIN = 1024 ** 3;
@@ -79,7 +91,7 @@ export function importReducer(s: ImportState, a: ImportAction): ImportState {
       return { ...s, mode: a.mode, moveConfirmed: false };
     case "start":
       if (s.step !== "select" || s.sources.length === 0) return s;
-      return { ...s, step: "analyzing", progress: null, error: null, plan: null };
+      return { ...s, step: "analyzing", progress: null, error: null, info: null, plan: null };
     case "progress":
       if (s.step !== "analyzing" && s.step !== "executing") return s;
       return { ...s, progress: a.progress };
@@ -95,8 +107,28 @@ export function importReducer(s: ImportState, a: ImportAction): ImportState {
       return { ...s, step: back, error: a.error, progress: null };
     }
     case "cancelled":
-      if (s.step === "analyzing") return { ...s, step: "select", progress: null };
+      if (s.step === "analyzing") return { ...s, step: "select", progress: null, resumed: false };
       return s;
+    case "resume": {
+      if (a.progress.job !== "analyze" && a.progress.job !== "execute") return s;
+      if (s.step !== "select" && !s.resumed) return s;
+      const step: Step = a.progress.job === "analyze" ? "analyzing" : "executing";
+      return { ...s, step, progress: a.progress, resumed: true, error: null, info: null };
+    }
+    case "restorePlan":
+      if (s.step !== "select" && !(s.resumed && s.step === "analyzing")) return s;
+      return { ...s, step: "review", plan: a.plan, mode: a.plan.mode, sources: a.plan.sources, progress: null, resumed: false, moveConfirmed: false };
+    case "resumedEnded": {
+      if (!s.resumed) return s;
+      const info =
+        s.step === "executing"
+          ? "La importación terminó mientras la pantalla se recargaba. Revisa el resultado en Historial."
+          : "El análisis terminó sin un plan (se canceló o falló). Puedes volver a analizar: lo ya leído no se repite.";
+      return { ...s, step: "select", progress: null, resumed: false, info };
+    }
+    case "sessionLost":
+      if (s.step !== "review") return s;
+      return { ...s, step: "select", plan: null, progress: null, moveConfirmed: false };
     case "confirmMove":
       return { ...s, moveConfirmed: a.value };
     case "execute":

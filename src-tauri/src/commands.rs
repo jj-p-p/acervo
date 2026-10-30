@@ -1,9 +1,10 @@
 //! Comandos Tauri: una función por comando del contrato (`src/api/backend.ts`), con los mismos
 //! nombres y argumentos. Son delgados: validan, llaman al núcleo y serializan.
 //!
-//! Todo comando que toque la base de la biblioteca es `async` y corre en [`blocking`]: un
-//! comando síncrono corre en el hilo de la ventana, y si la base está ocupada por un trabajo
-//! largo la ventana deja de responder y Windows la cierra.
+//! Todo comando que toque la base de la biblioteca o la sesión de importación es `async` y
+//! corre en [`blocking`]: un comando síncrono corre en el hilo de la ventana, y si la base
+//! está ocupada por un trabajo largo la ventana deja de responder y Windows la cierra. La
+//! prueba `sync_commands_never_touch_the_library` lo vigila (ADR-0024).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,11 +12,11 @@ use std::sync::Arc;
 use acervo_core::adjust::{adjust_dates, AdjustPreview, AdjustReport, DateAdjustment};
 use acervo_core::analysis_cache::AnalysisCache;
 use acervo_core::db::faces::{Cluster, FaceRef, Person, PersonTarget};
-use acervo_core::execute::{self, BatchInfo, ImportReport, UndoReport};
+use acervo_core::execute::{self, BatchInfo, ImportReport, RecoveryReport, UndoReport};
 use acervo_core::library::{Library, META_DIR};
 use acervo_core::model::{ImportMode, RetentionPolicy};
 use acervo_core::pipeline::{self, AnalyzeContext};
-use acervo_core::platform::{FaceEngine, FsOps, Platform};
+use acervo_core::platform::{FaceEngine, Platform};
 use acervo_core::query::{self, Facets, ItemDetail, ItemPatch, MediaQuery, MonthBucket, QueryResult, TagCount};
 use acervo_core::release::{self, ReleaseCandidate, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleaseReport};
 use acervo_core::scan::{self, ScanOptions};
@@ -27,7 +28,7 @@ use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::config::Settings;
-use crate::session::{ImportSession, PlanView};
+use crate::session::{ImportSession, PlanView, SessionOwner};
 use crate::state::{AppState, JobProgress};
 use crate::worker;
 
@@ -43,12 +44,15 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) 
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| format!("el trabajo terminó de forma inesperada: {e}"))?
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryInfo {
     path: String,
     name: String,
     item_count: u64,
+    /// Informe de la recuperación al abrir, solo si hubo algo que el usuario deba saber
+    /// (alertas graves o problemas). `None` en `app_state`.
+    recovery: Option<RecoveryReport>,
 }
 
 fn info(lib: &Library) -> LibraryInfo {
@@ -56,8 +60,35 @@ fn info(lib: &Library) -> LibraryInfo {
         path: lib.root().display().to_string(),
         name: lib.name(),
         item_count: lib.db().item_count().unwrap_or(0),
+        recovery: None,
     }
 }
+
+/// Anota en `registro.log` lo que la recuperación encontró y devuelve el informe si el
+/// usuario debe verlo (ADR-0024).
+fn report_recovery(root: &Path, r: RecoveryReport) -> Option<RecoveryReport> {
+    if r.completed + r.failed + r.reverted + r.postponed > 0 {
+        crate::crashlog::line(&format!(
+            "recuperación de {}: {} completadas, {} fallidas, {} revertidas, {} pospuestas",
+            root.display(),
+            r.completed,
+            r.failed,
+            r.reverted,
+            r.postponed
+        ));
+    }
+    for a in &r.alerts {
+        crate::crashlog::line(&format!("recuperación, ALERTA: {}: {}", a.path, a.error));
+    }
+    for p in &r.problems {
+        crate::crashlog::line(&format!("recuperación, problema: {}: {}", p.path, p.error));
+    }
+    (!r.alerts.is_empty() || !r.problems.is_empty()).then_some(r)
+}
+
+/// Cuánto se espera a que una instancia anterior de la misma biblioteca termine de cerrarse
+/// (el trabajador o el protocolo pueden tenerla un momento más).
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Valida una carpeta que viene de la interfaz: absoluta, sin `..`.
 pub fn checked_dir(p: &str) -> R<PathBuf> {
@@ -79,20 +110,43 @@ pub async fn app_state(state: St<'_>) -> R<Value> {
             "library": lib.as_deref().map(info),
             "recentLibraries": st.config().recent_libraries.clone(),
             "version": env!("CARGO_PKG_VERSION"),
+            // Para que la interfaz retome lo que estaba haciendo tras recargarse (ADR-0024).
+            "busyJob": st.current_job(),
+            "busy": st.is_busy(),
+            "hasSession": st.session().is_some(),
         }))
     })
     .await
 }
 
-fn open_library(state: &AppState, root: &Path) -> R<LibraryInfo> {
-    let (lib, recovery) = Library::open(root, &state.fs).map_err(err)?;
+/// Abre la biblioteca. Quien llama tiene reservado el trabajo ([`AppState::begin_job`]): ni
+/// la recuperación ni el cambio de biblioteca corren con un trabajo vivo (ADR-0024).
+fn open_library_no_config(state: &AppState, root: &Path) -> R<LibraryInfo> {
+    // Se suelta la biblioteca actual antes de abrir: si es la misma, su bloqueo se libera
+    // en cuanto el trabajador y el protocolo terminan lo que tienen entre manos.
+    *state.session() = None;
+    state.set_library(None);
+    state.forget_free_space();
+    let started = std::time::Instant::now();
+    let (lib, recovery) = loop {
+        match Library::open(root, &state.fs) {
+            Err(acervo_core::db::Error::Locked(_)) if started.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            r => break r.map_err(err)?,
+        }
+    };
     let _ = acervo_win::set_hidden(&lib.root().join(META_DIR));
-    if !recovery.problems.is_empty() {
-        eprintln!("recuperación con problemas: {:?}", recovery.problems);
-    }
-    let i = info(&lib);
+    let mut i = info(&lib);
+    i.recovery = report_recovery(lib.root(), recovery);
     *state.session() = None;
     state.set_library(Some(Arc::new(lib)));
+    Ok(i)
+}
+
+/// [`open_library_no_config`] y la anota primera en las recientes.
+fn open_library(state: &AppState, root: &Path) -> R<LibraryInfo> {
+    let i = open_library_no_config(state, root)?;
     {
         let mut cfg = state.config();
         cfg.touch_recent(&i.path);
@@ -106,27 +160,39 @@ pub async fn library_open(state: St<'_>, path: String) -> R<LibraryInfo> {
     let st = state.inner().clone();
     blocking(move || {
         let root = checked_dir(&path)?;
+        let _job = st.begin_job().map_err(|_| BUSY_LIBRARY.to_string())?;
         open_library(&st, &root)
     })
     .await
 }
+
+const BUSY_LIBRARY: &str = "hay un trabajo en curso; espera a que termine o cancélalo antes de cambiar de biblioteca";
 
 #[tauri::command]
 pub async fn library_create(state: St<'_>, path: String) -> R<LibraryInfo> {
     let st = state.inner().clone();
     blocking(move || {
         let root = checked_dir(&path)?;
+        let _job = st.begin_job().map_err(|_| BUSY_LIBRARY.to_string())?;
         drop(Library::create(&root).map_err(err)?);
         open_library(&st, &root)
     })
     .await
 }
 
+/// Cierra la biblioteca. Se niega con un trabajo en curso: hay que esperarlo o cancelarlo.
 #[tauri::command]
-pub fn library_close(state: St<'_>) {
-    state.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+pub async fn library_close(state: St<'_>) -> R<()> {
+    let st = state.inner().clone();
+    blocking(move || close_library(&st)).await
+}
+
+fn close_library(state: &AppState) -> R<()> {
+    let _job = state.begin_job().map_err(|_| BUSY_LIBRARY.to_string())?;
     *state.session() = None;
     state.set_library(None);
+    state.forget_free_space();
+    Ok(())
 }
 
 #[tauri::command]
@@ -147,16 +213,25 @@ pub async fn pick_folders(app: tauri::AppHandle, title: String) -> R<Vec<String>
     .await
 }
 
-#[tauri::command]
-pub fn settings_get(state: St<'_>) -> Settings {
-    state.settings()
+/// Comando síncrono protegido: un pánico se convierte en error en vez de cerrar la app.
+fn guarded<T>(f: impl FnOnce() -> R<T>) -> R<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("fallo interno; quedó anotado en el registro de diagnóstico".into()))
 }
 
 #[tauri::command]
-pub fn settings_set(state: St<'_>, settings: Settings) -> R<()> {
-    let s = settings.sanitized()?;
-    state.config().settings = s;
-    state.save_config()
+pub fn settings_get(state: St<'_>) -> R<Settings> {
+    guarded(|| Ok(state.settings()))
+}
+
+#[tauri::command]
+pub async fn settings_set(state: St<'_>, settings: Settings) -> R<()> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let s = settings.sanitized()?;
+        st.config().settings = s;
+        st.save_config()
+    })
+    .await
 }
 
 // ------------------------------------------------------------------ biblioteca: consultas
@@ -258,7 +333,7 @@ fn now_unix() -> i64 {
 }
 
 fn bytes_free(state: &AppState, lib: &Library) -> u64 {
-    state.fs.free_space(lib.root()).unwrap_or(0)
+    state.free_space_cached(lib.root())
 }
 
 fn with_session<T>(state: &AppState, f: impl FnOnce(&mut ImportSession) -> R<T>) -> R<T> {
@@ -267,16 +342,27 @@ fn with_session<T>(state: &AppState, f: impl FnOnce(&mut ImportSession) -> R<T>)
     f(s)
 }
 
+/// Resumen del plan. El espacio libre se consulta fuera del candado de la sesión.
 fn plan_view(state: &AppState) -> R<PlanView> {
     let lib = state.require_library()?;
     let free = bytes_free(state, &lib);
     with_session(state, |s| Ok(s.view(free)))
 }
 
+/// Corre `f` sobre la sesión en un hilo de trabajo (replanificar puede tardar segundos con
+/// cientos de miles de archivos).
+async fn session_cmd<T: Send + 'static>(
+    state: &Arc<AppState>,
+    f: impl FnOnce(&AppState) -> R<T> + Send + 'static,
+) -> R<T> {
+    let st = state.clone();
+    blocking(move || f(&st)).await
+}
+
 #[tauri::command]
 pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMode) -> R<PlanView> {
     let st = state.inner().clone();
-    let lib = state.require_library()?;
+    let (lib, generation) = st.library_with_generation().ok_or_else(|| "no hay una biblioteca abierta".to_string())?;
     blocking(move || {
         let _job = st.begin_job()?;
         if sources.is_empty() {
@@ -343,7 +429,7 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
         }
         analysis.errors.extend(scanned.errors);
         let platform = st.platform;
-        let session = ImportSession::new(
+        let mut session = ImportSession::new(
             roots,
             mode,
             analysis,
@@ -352,9 +438,16 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
             Box::new(move |u| platform.utc_to_local(u)),
             now_unix(),
         );
+        session.owner = Some(SessionOwner { root: lib.root().to_path_buf(), generation });
         let view = session.view(bytes_free(&st, &lib));
+        // La sesión solo se guarda si la biblioteca sigue siendo la misma apertura.
+        let mut g = st.session();
+        let current = st.library_with_generation().map(|(l, g)| (l.root().to_path_buf(), g));
+        if current != Some((lib.root().to_path_buf(), generation)) {
+            return Err("la biblioteca cambió durante el análisis; vuelve a analizar".into());
+        }
         st.cancel.info("Análisis terminado: el plan está listo para revisar");
-        *st.session() = Some(session);
+        *g = Some(session);
         Ok(view)
     })
     .await
@@ -381,81 +474,106 @@ pub fn job_resume(state: St<'_>) {
 /// necesita permisos de plugins).
 #[tauri::command]
 pub fn logs_open_folder() -> R<()> {
-    let dir = crate::config::logs_dir();
-    std::fs::create_dir_all(&dir).map_err(err)?;
-    tauri_plugin_opener::open_path(dir, None::<&str>).map_err(err)
-}
-
-#[tauri::command]
-pub fn import_plan_view(state: St<'_>) -> R<PlanView> {
-    plan_view(&state)
-}
-
-#[tauri::command]
-pub fn import_plan_rows(state: St<'_>, section: String, offset: u64, limit: u64) -> R<Value> {
-    with_session(&state, |s| {
-        let p = s.rows(&section, offset, limit)?;
-        Ok(json!({ "total": p.total, "rows": p.rows }))
+    guarded(|| {
+        let dir = crate::config::logs_dir();
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        tauri_plugin_opener::open_path(dir, None::<&str>).map_err(err)
     })
 }
 
 #[tauri::command]
-pub fn import_near_groups(state: St<'_>) -> R<Value> {
-    with_session(&state, |s| Ok(json!(s.near_groups())))
+pub async fn import_plan_view(state: St<'_>) -> R<PlanView> {
+    session_cmd(state.inner(), plan_view).await
 }
 
 #[tauri::command]
-pub fn import_set_near_decision(state: St<'_>, group_id: u32, discard: Vec<usize>) -> R<PlanView> {
-    with_session(&state, |s| s.set_near_decision(group_id, &discard))?;
-    plan_view(&state)
-}
-
-#[tauri::command]
-pub fn import_clone_families(state: St<'_>, offset: u64, limit: u64) -> R<Value> {
-    with_session(&state, |s| {
-        let p = s.families(offset, limit);
-        Ok(json!({ "total": p.total, "families": p.rows }))
+pub async fn import_plan_rows(state: St<'_>, section: String, offset: u64, limit: u64) -> R<Value> {
+    session_cmd(state.inner(), move |st| {
+        with_session(st, |s| {
+            let p = s.rows(&section, offset, limit)?;
+            Ok(json!({ "total": p.total, "rows": p.rows }))
+        })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn import_set_retention(state: St<'_>, policy: RetentionPolicy) -> R<PlanView> {
-    with_session(&state, |s| s.set_retention(policy))?;
-    plan_view(&state)
+pub async fn import_near_groups(state: St<'_>) -> R<Value> {
+    session_cmd(state.inner(), |st| with_session(st, |s| Ok(json!(s.near_groups())))).await
 }
 
 #[tauri::command]
-pub fn import_set_member_kept(state: St<'_>, index: i64, kept: Option<bool>) -> R<PlanView> {
-    with_session(&state, |s| s.set_member_kept(index, kept))?;
-    plan_view(&state)
+pub async fn import_set_near_decision(state: St<'_>, group_id: u32, discard: Vec<usize>) -> R<PlanView> {
+    session_cmd(state.inner(), move |st| {
+        with_session(st, |s| s.set_near_decision(group_id, &discard))?;
+        plan_view(st)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn import_set_master(state: St<'_>, family_id: u32, index: i64) -> R<PlanView> {
-    with_session(&state, |s| s.set_master(family_id, index))?;
-    plan_view(&state)
+pub async fn import_clone_families(state: St<'_>, offset: u64, limit: u64) -> R<Value> {
+    session_cmd(state.inner(), move |st| {
+        with_session(st, |s| {
+            let p = s.families(offset, limit);
+            Ok(json!({ "total": p.total, "families": p.rows }))
+        })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn import_set_excluded_dirs(state: St<'_>, dirs: Vec<String>) -> R<PlanView> {
+pub async fn import_set_retention(state: St<'_>, policy: RetentionPolicy) -> R<PlanView> {
+    session_cmd(state.inner(), move |st| {
+        with_session(st, |s| s.set_retention(policy))?;
+        plan_view(st)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_set_member_kept(state: St<'_>, index: i64, kept: Option<bool>) -> R<PlanView> {
+    session_cmd(state.inner(), move |st| {
+        with_session(st, |s| s.set_member_kept(index, kept))?;
+        plan_view(st)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_set_master(state: St<'_>, family_id: u32, index: i64) -> R<PlanView> {
+    session_cmd(state.inner(), move |st| {
+        with_session(st, |s| s.set_master(family_id, index))?;
+        plan_view(st)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_set_excluded_dirs(state: St<'_>, dirs: Vec<String>) -> R<PlanView> {
     let dirs = dirs.iter().map(|d| checked_dir(d)).collect::<R<Vec<_>>>()?;
-    with_session(&state, |s| {
-        s.set_excluded_dirs(dirs);
-        Ok(())
-    })?;
-    plan_view(&state)
+    session_cmd(state.inner(), move |st| {
+        with_session(st, |s| {
+            s.set_excluded_dirs(dirs);
+            Ok(())
+        })?;
+        plan_view(st)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
     let st = state.inner().clone();
-    let lib = state.require_library()?;
+    let (lib, generation) = st.library_with_generation().ok_or_else(|| "no hay una biblioteca abierta".to_string())?;
     blocking(move || {
         let _job = st.begin_job()?;
         let session = st.session().take().ok_or_else(|| "no hay una importación en revisión".to_string())?;
+        // Un plan solo se ejecuta en la biblioteca y la apertura para la que se analizó.
+        session.check_owner(lib.root(), generation)?;
         let _log = st.start_log("execute");
         let emit = |p| st.emit_progress(JobProgress::from_core("execute", p));
-        match execute::execute(
+        let result = execute::execute(
             &lib,
             &session.plan,
             &session.analysis.analyzed,
@@ -464,13 +582,24 @@ pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
             &st.fs,
             &emit,
             &st.cancel,
-        ) {
+        );
+        st.forget_free_space();
+        match result {
             Ok(r) => Ok(r),
-            Err(e) => {
-                // Nada se ejecutó o quedó registrado en el diario: el plan sigue disponible.
+            Err(e) if !matches!(e, acervo_core::db::Error::Interrupted { .. }) => {
+                // Nada se ejecutó ni quedó registrado en el diario: el plan sigue disponible.
                 st.cancel.error(&format!("La importación no pudo empezar: {e}"));
                 *st.session() = Some(session);
                 Err(err(e))
+            }
+            Err(e) => {
+                // El lote ya empezó: el plan no se vuelve a ofrecer (ADR-0024). Lo hecho
+                // queda en el historial y la recuperación termina lo que falte.
+                crate::crashlog::line(&format!("importación interrumpida: {e}"));
+                st.cancel.error(&format!("{e}"));
+                Err(format!(
+                    "{e}. Revisa el historial; si el problema sigue, cierra y vuelve a abrir la biblioteca."
+                ))
             }
         }
     })
@@ -478,8 +607,13 @@ pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
 }
 
 #[tauri::command]
-pub fn import_discard(state: St<'_>) {
-    *state.session() = None;
+pub async fn import_discard(state: St<'_>) -> R<()> {
+    let st = state.inner().clone();
+    blocking(move || {
+        *st.session() = None;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -581,8 +715,15 @@ pub async fn library_verify(state: St<'_>) -> R<VerifyReport> {
 /// Tras cambiar personas: actualiza los `.xmp` de los ítems y las sugerencias.
 fn after_people_change(lib: &Library, items: &[i64]) -> R<()> {
     let problems = xmp::write_sidecars(lib, items);
-    let _ = worker::recluster(lib);
+    recluster_logged(lib);
     problems_to_result(problems)
+}
+
+/// Reagrupa las caras; si falla, lo anota (las sugerencias quedan como estaban).
+fn recluster_logged(lib: &Library) {
+    if let Err(e) = worker::recluster(lib) {
+        crate::crashlog::line(&format!("caras: no se pudo reagrupar: {e}"));
+    }
 }
 
 #[tauri::command]
@@ -695,7 +836,7 @@ pub async fn faces_reject(state: St<'_>, face_ids: Vec<i64>, person_id: i64) -> 
     let lib = state.require_library()?;
     blocking(move || {
         lib.db().faces_reject(&face_ids, person_id).map_err(err)?;
-        let _ = worker::recluster(&lib);
+        recluster_logged(&lib);
         Ok(())
     })
     .await
@@ -751,5 +892,61 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(e, "a: x\nb: y");
+    }
+
+    /// Cuerpo (texto) de la función `name` en `src`: desde su firma hasta la próxima función
+    /// de nivel superior.
+    pub(crate) fn fn_body<'a>(src: &'a str, name: &str) -> &'a str {
+        let start = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no está {name}"));
+        let rest = &src[start..];
+        let end = rest[1..].find("
+#[").or_else(|| rest[1..].find("
+fn ")).or_else(|| rest[1..].find("
+pub ")).map_or(rest.len(), |e| e + 1);
+        &rest[..end]
+    }
+
+    /// Abrir, crear o cerrar una biblioteca reservan el trabajo: con uno en curso se niegan
+    /// y la recuperación nunca corre sobre un trabajo vivo (ADR-0024). `AppState` arrastra la
+    /// ventana y no se puede crear en una prueba, así que se revisa el código.
+    #[test]
+    fn changing_the_library_is_refused_while_a_job_runs() {
+        let src = include_str!("commands.rs");
+        for f in ["library_open", "library_create", "close_library"] {
+            let body = fn_body(src, f);
+            assert!(body.contains(".begin_job()"), "{f} debe reservar el trabajo:
+{body}");
+        }
+        let close = fn_body(src, "close_library");
+        let reserve = close.find(".begin_job()").unwrap();
+        assert!(reserve < close.find("set_library(None)").unwrap(), "reserva antes de soltar la biblioteca");
+        let open = fn_body(src, "open_library_no_config");
+        assert!(open.contains("Error::Locked"), "espera a que la instancia anterior se suelte");
+    }
+
+    /// Ningún comando síncrono (corre en el hilo de la ventana) toca la base, la biblioteca
+    /// ni la sesión de importación: si un trabajo largo las tiene ocupadas, la ventana se
+    /// congela y Windows la cierra (ADR-0024).
+    #[test]
+    fn sync_commands_never_touch_the_library() {
+        const FORBIDDEN: [&str; 9] =
+            ["require_library", ".db()", ".library()", "library_with_generation", "session()", "with_session", "plan_view", "video_item", "serve::item"];
+        let mut checked = 0;
+        for (file, src) in [("commands.rs", include_str!("commands.rs")), ("video.rs", include_str!("video.rs"))] {
+            let src = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+            for (i, _) in src.match_indices("#[tauri::command]") {
+                let after = src[i..].lines().nth(1).unwrap_or("");
+                if after.contains("async fn") {
+                    continue;
+                }
+                let name = after.split("fn ").nth(1).and_then(|r| r.split('(').next()).unwrap_or("?");
+                let body = fn_body(&src[i..], name);
+                for bad in FORBIDDEN {
+                    assert!(!body.contains(bad), "{file}: el comando síncrono {name} usa {bad}");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked >= 5, "la revisión encontró los comandos síncronos ({checked})");
     }
 }

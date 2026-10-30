@@ -42,6 +42,10 @@ pub fn run() {
                 let _ = state.resources.set(if res.is_dir() { res } else { dir });
             }
             let _ = state.app.set(app.handle().clone());
+            let handle = app.handle().clone();
+            let _ = state.progress_sink.set(Box::new(move |p| {
+                let _ = tauri::Emitter::emit(&handle, "job-progress", p);
+            }));
             let st = state.clone();
             std::thread::Builder::new().name("acervo-trabajador".into()).spawn(move || worker::run(st))?;
             Ok(())

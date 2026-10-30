@@ -28,9 +28,32 @@ pub enum Error {
     Invalid(String),
     #[error("espacio insuficiente: se necesitan {needed} bytes y hay {free} libres")]
     NoSpace { needed: u64, free: u64 },
+    /// Otra instancia (esta app u otro proceso) tiene abierta la biblioteca (ADR-0024).
+    #[error("la biblioteca {0} ya está abierta en otra ventana de Acervo o todavía se está cerrando; espera unos segundos y vuelve a intentarlo")]
+    Locked(String),
+    /// Error grave a mitad de una importación, con el lote ya empezado (ADR-0024). Lo hecho
+    /// quedó en el diario; el plan no se puede volver a ejecutar tal cual.
+    #[error("la importación se interrumpió por un error grave ({cause}); lo ya hecho quedó registrado en el lote {batch}{}", interrupted_tail(*.recovered))]
+    Interrupted { batch: i64, cause: String, recovered: bool },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+fn interrupted_tail(recovered: bool) -> &'static str {
+    if recovered {
+        " y se cerró"
+    } else {
+        "; se terminará de cerrar al volver a abrir la biblioteca"
+    }
+}
+
+/// Estados de `items.thumb_state` y `items.faces_state` (trabajo en segundo plano).
+pub const WORK_PENDING: i64 = 0;
+pub const WORK_DONE: i64 = 1;
+pub const WORK_FAILED: i64 = 2;
+/// El trabajador lo está procesando: se anota (y se confirma) antes de decodificar, para que
+/// un cierre abrupto en un códec no lo reintente en cada arranque (ADR-0024).
+pub const WORK_IN_PROGRESS: i64 = 3;
 
 /// Versión del esquema que entiende este código.
 pub const SCHEMA_VERSION: i64 = 4;
@@ -332,6 +355,21 @@ impl Db {
     pub fn set_faces_state(&self, item_id: i64, state: i64) -> Result<()> {
         self.conn().execute("UPDATE items SET faces_state = ?1 WHERE id = ?2", params![state, item_id])?;
         Ok(())
+    }
+
+    /// Marca como fallidas las miniaturas y caras que quedaron "en curso"
+    /// ([`WORK_IN_PROGRESS`]) por un cierre abrupto. Devuelve cuántas cambió.
+    pub fn fail_interrupted_work(&self) -> Result<usize> {
+        let conn = self.conn();
+        let a = conn.execute(
+            "UPDATE items SET thumb_state = ?1 WHERE thumb_state = ?2",
+            params![WORK_FAILED, WORK_IN_PROGRESS],
+        )?;
+        let b = conn.execute(
+            "UPDATE items SET faces_state = ?1 WHERE faces_state = ?2",
+            params![WORK_FAILED, WORK_IN_PROGRESS],
+        )?;
+        Ok(a + b)
     }
 
     pub fn set_thumb_state(&self, item_id: i64, state: i64) -> Result<()> {

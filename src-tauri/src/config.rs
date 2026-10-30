@@ -63,10 +63,25 @@ pub struct Config {
 
 impl Config {
     /// Lee la configuración. Un archivo ausente o dañado da la configuración por defecto
-    /// (nunca impide abrir la app).
+    /// (nunca impide abrir la app). El dañado se aparta como `config.json.bad` en vez de
+    /// perderse al guardar (ADR-0024).
     pub fn load(path: &Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
-        let mut cfg: Config = serde_json::from_str(&text).unwrap_or_default();
+        let mut cfg: Config = match serde_json::from_str(&text) {
+            Ok(c) => c,
+            Err(e) => {
+                let bad = path.with_extension("json.bad");
+                let moved = std::fs::rename(path, &bad);
+                crate::crashlog::line(&format!(
+                    "configuración dañada ({e}); {}",
+                    match moved {
+                        Ok(()) => format!("se apartó como {}", bad.display()),
+                        Err(m) => format!("no se pudo apartar: {m}"),
+                    }
+                ));
+                Self::default()
+            }
+        };
         cfg.settings = cfg.settings.clone().sanitized().unwrap_or_default();
         cfg.recent_libraries.truncate(MAX_RECENT);
         cfg
@@ -77,7 +92,12 @@ impl Config {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
+        {
+            let mut f = std::fs::File::create(&tmp)?;
+            std::io::Write::write_all(&mut f, &serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
+            // En el disco antes de reemplazar: un corte de luz no deja un archivo vacío.
+            f.sync_all()?;
+        }
         // Reemplazar es correcto aquí: el archivo es de la app, no del usuario.
         std::fs::rename(&tmp, path)
     }
@@ -122,6 +142,9 @@ mod tests {
         assert_eq!(Config::load(&p), Config::default());
         std::fs::write(&p, b"{ no es json").unwrap();
         assert_eq!(Config::load(&p), Config::default());
+        // El dañado no se pierde: queda aparte para revisarlo.
+        assert_eq!(std::fs::read(p.with_extension("json.bad")).unwrap(), b"{ no es json");
+        assert!(!p.exists());
     }
 
     #[test]

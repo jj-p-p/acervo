@@ -419,3 +419,56 @@ fn undo_never_puts_back_a_library_copy_that_changed() {
     partial.push(".acervo-parcial");
     assert!(!std::path::Path::new(&partial).exists());
 }
+
+/// Un error grave de la base a mitad de la importación (ADR-0024): el lote ya empezó, así que
+/// el error lo dice (para que la interfaz no vuelva a ofrecer el mismo plan), el lote no
+/// queda "en curso" y al reabrir ningún archivo copiado queda huérfano en la biblioteca.
+#[test]
+fn a_fatal_error_mid_run_reports_an_interrupted_batch_and_orphans_nothing() {
+    let mut env = Env::new();
+    let b = typical(&env);
+    let before = snapshot(&env.src);
+    // La segunda operación no se puede cerrar en el diario: la base "deja de responder".
+    env.lib
+        .db()
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER falla BEFORE UPDATE OF state ON ops WHEN NEW.state = 'done' AND OLD.seq = 1
+             BEGIN SELECT RAISE(ABORT, 'la base no responde'); END;",
+        )
+        .unwrap();
+    let src = std::slice::from_ref(&env.src);
+    let fs = TestFs::default();
+    let r = acervo_core::execute::execute_with_workers(
+        &env.lib, &b.plan, &b.analyzed, ImportMode::Copy, src, &fs, &no_progress, &not_cancelled(), 1,
+    );
+    let batch = match r {
+        Err(Error::Interrupted { batch, cause, .. }) => {
+            assert!(!cause.is_empty());
+            batch
+        }
+        other => panic!("se esperaba un lote interrumpido: {other:?}"),
+    };
+    let state: String =
+        env.lib.db().conn().query_row("SELECT state FROM batches WHERE id = ?1", [batch], |r| r.get(0)).unwrap();
+    assert_ne!(state, "running", "el lote se cierra enseguida");
+    assert_eq!(snapshot(&env.src), before, "copiar no toca el origen");
+
+    // La base vuelve a responder: al reabrir, todo archivo de la biblioteca tiene su fila.
+    env.lib.db().conn().execute_batch("DROP TRIGGER falla;").unwrap();
+    env.reopen(&StdFs);
+    for rel in snapshot(env.lib.root()).keys() {
+        let rows: i64 = env
+            .lib
+            .db()
+            .conn()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM items WHERE rel_path = ?1 AND pending = 0)
+                      + (SELECT COUNT(*) FROM companions WHERE rel_path = ?1 AND pending = 0)",
+                [rel],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1, "{rel} quedó huérfano en la biblioteca");
+    }
+}

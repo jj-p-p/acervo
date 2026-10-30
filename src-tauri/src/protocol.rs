@@ -343,7 +343,7 @@ mod tests {
         let pool = Pool::new("prueba", 3);
         pool.submit(Box::new(|| panic!("tarea rota")));
         let max = max_concurrency(|j| pool.submit(j), 12);
-        assert!(max <= 3 && max >= 2, "a lo sumo 3 a la vez: {max}");
+        assert!((2..=3).contains(&max), "a lo sumo 3 a la vez: {max}");
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -325,8 +325,41 @@ impl Drop for FacesRunning<'_> {
     }
 }
 
-/// Ítems por lote de caras. La cola entrega primero las fotos y después los videos.
-const FACES_BATCH: u32 = 8;
+/// Ítems por lote de caras. La cola entrega primero las fotos y después los videos. Con
+/// varios hilos un lote de fotos dura segundos; reagrupar entre lotes cuesta ~0,1 s.
+const FACES_BATCH: u32 = 32;
+
+/// Hilos que buscan caras en fotos a la vez (ADR-0025). Decodificar un RAW toma ~0,55 s de
+/// CPU y detectar ~0,06 s de GPU: con un solo hilo la GPU pasa casi todo el tiempo
+/// esperando. El motor atiende una evaluación a la vez; los hilos solo superponen la
+/// decodificación.
+fn photo_threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| (n.get() / 4).clamp(2, 4))
+}
+
+/// Procesa `items` con hasta `threads` hilos, cada ítem una sola vez, mientras `go()` lo
+/// permita. Si `work` devuelve `false` (la base no responde) todos se detienen.
+pub fn run_parallel<T: Sync>(
+    items: &[T],
+    threads: usize,
+    go: &(dyn Fn() -> bool + Sync),
+    work: &(dyn Fn(&T) -> bool + Sync),
+) {
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..threads.clamp(1, items.len().max(1)) {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) && go() {
+                    let Some(it) = items.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                    if !work(it) {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+}
 /// Videos por lote: cada uno cuesta una docena de fotos, así que el lote se acorta para que
 /// el agrupamiento y el avance se actualicen seguido (ADR-0020).
 const VIDEO_BATCH: usize = 2;
@@ -380,16 +413,15 @@ fn step(state: &AppState) -> bool {
     state.faces_running.store(true, Ordering::Relaxed);
     let _running = FacesRunning(state);
     let faces_dir = state.faces_dir();
-    for it in &items {
-        if state.generation.load(Ordering::SeqCst) != generation
-            || state.faces_paused.load(Ordering::Relaxed)
-            || !background_allowed(state.is_busy())
-        {
-            break;
-        }
+    let go = || {
+        state.generation.load(Ordering::SeqCst) == generation
+            && !state.faces_paused.load(Ordering::Relaxed)
+            && background_allowed(state.is_busy())
+    };
+    let one = |it: &WorkItem| {
         if let Err(e) = lib.db().set_faces_state(it.id, STATE_IN_PROGRESS) {
             crate::crashlog::line(&format!("caras: la base no responde: {e}"));
-            break;
+            return false;
         }
         let st = match faces_for_item(&lib, &state.platform, engine.as_ref(), it, &faces_dir) {
             Ok(_) => STATE_DONE,
@@ -401,7 +433,12 @@ fn step(state: &AppState) -> bool {
         if let Err(e) = lib.db().set_faces_state(it.id, st) {
             crate::crashlog::line(&format!("caras: no se pudo anotar el estado de {}: {e}", it.rel_path));
         }
-    }
+        true
+    };
+    // Fotos en paralelo; los videos, de a uno (cada uno ya reparte su trabajo en fotogramas).
+    let (videos, photos): (Vec<WorkItem>, Vec<WorkItem>) = items.into_iter().partition(|i| i.kind == MediaKind::Video);
+    run_parallel(&photos, photo_threads(), &go, &one);
+    run_parallel(&videos, 1, &go, &one);
     if let Err(e) = recluster(&lib) {
         crate::crashlog::line(&format!("caras: no se pudo reagrupar: {e}"));
     }
@@ -521,6 +558,54 @@ mod tests {
         let none = |_: i64, _: i64| false;
         assert!(auto_assignments(&rows, &none).is_empty());
         assert_eq!(suggestions(&rows, &none), vec![(2, None)]);
+    }
+
+    #[test]
+    fn parallel_pass_handles_each_item_once_and_overlaps_the_work() {
+        let items: Vec<u32> = (0..40).collect();
+        let seen = Mutex::new(Vec::new());
+        let (now, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        run_parallel(&items, 4, &|| true, &|&i| {
+            let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(n, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(5));
+            now.fetch_sub(1, Ordering::SeqCst);
+            seen.lock().unwrap().push(i);
+            true
+        });
+        let mut seen = seen.into_inner().unwrap();
+        seen.sort();
+        assert_eq!(seen, items, "cada ítem exactamente una vez");
+        assert!(peak.load(Ordering::SeqCst) > 1, "los hilos trabajan a la vez");
+        // Un solo hilo y sin ítems también funcionan.
+        let count = AtomicUsize::new(0);
+        run_parallel(&items, 1, &|| true, &|_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            true
+        });
+        assert_eq!(count.load(Ordering::SeqCst), 40);
+        run_parallel(&[] as &[u32], 4, &|| true, &|_| panic!("no hay ítems"));
+    }
+
+    #[test]
+    fn parallel_pass_stops_on_pause_and_when_the_database_fails() {
+        let items: Vec<u32> = (0..100).collect();
+        // Pausa: tras 10 ítems `go` se niega y nadie toma otro.
+        let done = AtomicUsize::new(0);
+        run_parallel(&items, 4, &|| done.load(Ordering::SeqCst) < 10, &|_| {
+            done.fetch_add(1, Ordering::SeqCst);
+            true
+        });
+        let n = done.load(Ordering::SeqCst);
+        assert!((10..=13).contains(&n), "se detuvo al pausar, a lo sumo un ítem en vuelo por hilo: {n}");
+        // La base falla en el ítem 5: los demás hilos terminan el que tenían y paran.
+        let done = AtomicUsize::new(0);
+        run_parallel(&items, 4, &|| true, &|&i| {
+            done.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(2));
+            i != 5
+        });
+        assert!(done.load(Ordering::SeqCst) < 20, "no siguió tras el fallo: {}", done.load(Ordering::SeqCst));
     }
 
     fn work(id: i64, kind: MediaKind) -> WorkItem {

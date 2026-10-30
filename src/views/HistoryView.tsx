@@ -1,4 +1,4 @@
-// Historial de lotes (importaciones, ajustes de fecha, liberaciones) con deshacer.
+// Historial de lotes (importaciones, ajustes de fecha, liberaciones, mejoras de video) con deshacer.
 
 import { useCallback, useEffect, useState } from "react";
 import type { BatchInfo, JobProgress, UndoReport } from "../api/types.ts";
@@ -12,6 +12,7 @@ const KIND: Record<BatchInfo["kind"], string> = {
   import: "Importación",
   adjust: "Ajuste de fecha",
   release: "Eliminación de clones",
+  enhance: "Mejora de videos",
 };
 
 const STATE: Record<BatchInfo["state"], { label: string; cls: string }> = {
@@ -102,7 +103,7 @@ export function HistoryView({ revision, onChanged, onRelease }: Props) {
           <div className="stack">
             {batches.map((b) => (
               <div key={b.id} className="card row" style={{ alignItems: "flex-start", gap: 14 }}>
-                <Icon name={b.kind === "import" ? "import" : b.kind === "adjust" ? "clock" : "shield"} size={22} />
+                <Icon name={b.kind === "import" ? "import" : b.kind === "adjust" ? "clock" : b.kind === "enhance" ? "sparkle" : "shield"} size={22} />
                 <div className="stack" style={{ gap: 3, flex: 1, minWidth: 0 }}>
                   <div className="row">
                     <strong>
@@ -159,6 +160,8 @@ export function HistoryView({ revision, onChanged, onRelease }: Props) {
               {confirm.kind === "import" && confirm.mode === "move" && "Los archivos movidos vuelven a su carpeta original (los que venían de otro disco se copian de vuelta con verificación). Si un archivo no puede volver, su copia se conserva en la biblioteca."}
               {confirm.kind === "import" && confirm.mode !== "move" && "Se quitan de la biblioteca solo las copias cuyo original sigue intacto en su lugar. Si borraste o cambiaste un original, su copia se conserva en la biblioteca. Los originales no se tocan."}
               {confirm.kind === "adjust" && "Los archivos recuperan su nombre y su fecha anteriores."}
+              {confirm.kind === "enhance" &&
+                "Se quitan de la biblioteca las versiones mejoradas que siguen intactas. Los originales no se tocan; si un original ya no está, su versión mejorada se conserva."}
               {confirm.kind === "release" &&
                 "Los archivos preparados vuelven a su carpeta original. Lo que ya se eliminó definitivamente no se puede recuperar."}
             </p>

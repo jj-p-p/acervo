@@ -52,7 +52,8 @@ export type IconName =
   | "stack"
   | "clock"
   | "spinner"
-  | "sliders";
+  | "sliders"
+  | "sparkle";
 
 const PATHS: Record<IconName, string> = {
   logo: "M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z M4 7.5 12 12l8-4.5 M12 12v9 M8.5 14.5l2-2.5 2 2 1.5-1.5 2 2.5",
@@ -107,6 +108,7 @@ const PATHS: Record<IconName, string> = {
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2",
   spinner: "M12 3a9 9 0 1 0 9 9",
   sliders: "M4 6h10 M18 6h2 M16 4v4 M4 12h4 M12 12h8 M10 10v4 M4 18h12 M20 18h0 M18 16v4",
+  sparkle: "M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8z M18.5 14.5l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6z",
 };
 
 const FILLED: ReadonlySet<IconName> = new Set<IconName>(["star-filled", "heart-filled", "play", "pause"]);

@@ -20,8 +20,9 @@ import {
   kindLabel,
 } from "../../lib/format.ts";
 import { TagEditor } from "../TagEditor.tsx";
-import { KIND_LABELS } from "../../lib/retention.ts";
+import { versionKindLabel } from "../../lib/enhance.ts";
 import { AdjustDateDialog } from "../AdjustDateDialog.tsx";
+import { EnhanceDialog } from "../EnhanceDialog.tsx";
 import { VideoStage } from "./VideoStage.tsx";
 
 interface Props {
@@ -50,6 +51,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   const [marked, setMarked] = useState<number | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [adjusting, setAdjusting] = useState(false);
+  const [enhancing, setEnhancing] = useState(false);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
@@ -100,7 +102,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || adjusting) return;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || adjusting || enhancing) return;
       if (e.key === "Escape") onClose();
       else if (e.key === "ArrowRight") onIndex(stepIndex(index, 1, total));
       else if (e.key === "ArrowLeft") onIndex(stepIndex(index, -1, total));
@@ -251,7 +253,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
                       style={{ justifyContent: "flex-start", borderColor: v.id === detail.id ? "var(--accent)" : undefined }}
                       onClick={() => setVersionId(v.id)}
                     >
-                      <span className="badge">{v.kind ? KIND_LABELS[v.kind] : "Versión"}</span>
+                      <span className="badge">{versionKindLabel(v.kind)}</span>
                       <span className="ellipsis">{v.name}</span>
                       {v.master && <span className="badge badge-accent">maestro</span>}
                     </button>
@@ -337,6 +339,11 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
               <button className="btn btn-sm" onClick={() => void call(() => backend.itemOpenExternal(detail.id))}>
                 <Icon name="external" size={14} /> Abrir con…
               </button>
+              {detail.kind === "video" && (
+                <button className="btn btn-sm" onClick={() => setEnhancing(true)}>
+                  <Icon name="sparkle" size={14} /> Mejorar calidad
+                </button>
+              )}
             </div>
 
             <div>
@@ -387,6 +394,19 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
           </>
         )}
       </aside>
+      {enhancing && detail && (
+        <EnhanceDialog
+          ids={[detail.id]}
+          onClose={() => setEnhancing(false)}
+          onDone={async (r) => {
+            setEnhancing(false);
+            onChanged();
+            // Muestra la versión mejorada; la lista "Versiones de esta toma" permite volver al original.
+            if (r.enhanced.length > 0) setVersionId(r.enhanced[0].itemId);
+            else await reloadDetail();
+          }}
+        />
+      )}
       {adjusting && detail && (
         <AdjustDateDialog
           ids={[detail.id]}

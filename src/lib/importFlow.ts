@@ -166,6 +166,7 @@ const STAGES: Record<JobStage, string> = {
   stage: "Comparando byte a byte y preparando",
   delete: "Verificando y eliminando",
   verify: "Releyendo y comparando cada archivo",
+  enhance: "Mejorando videos",
 };
 
 export function stageLabel(stage: JobStage, mode: ImportMode | null = null): string {

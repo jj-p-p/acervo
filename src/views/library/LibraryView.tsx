@@ -22,12 +22,13 @@ import { FiltersPanel } from "./Filters.tsx";
 import { Viewer } from "../viewer/Viewer.tsx";
 import { AdjustDateDialog } from "../AdjustDateDialog.tsx";
 import { TagDialog } from "../TagDialog.tsx";
+import { EnhanceDialog } from "../EnhanceDialog.tsx";
 
 const PAGE = 240;
 const ZOOMS = [110, 160, 230];
 
 export function LibraryView({ revision, onChanged }: { revision: number; onChanged: () => void }) {
-  const { backend } = useApp();
+  const { backend, toast } = useApp();
   const call = useCall();
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [textDraft, setTextDraft] = useState("");
@@ -39,7 +40,7 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
   const [cursor, setCursor] = useState<number | null>(null);
   const [viewer, setViewer] = useState<number | null>(null);
-  const [dialog, setDialog] = useState<null | "adjust" | "tag">(null);
+  const [dialog, setDialog] = useState<null | "adjust" | "tag" | "enhance">(null);
   const [dialogIds, setDialogIds] = useState<number[]>([]);
   const [zoom, setZoom] = useState(1);
   const [section, setSection] = useState<string | null>(null);
@@ -134,8 +135,14 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
     }
   };
 
-  const openDialog = async (kind: "adjust" | "tag") => {
-    const ids = await call(selectedIds);
+  const openDialog = async (kind: "adjust" | "tag" | "enhance") => {
+    let ids = await call(selectedIds);
+    // Mejorar calidad: solo videos (los que no están cargados los descarta el backend).
+    if (ids && kind === "enhance") ids = ids.filter((id) => (findById(pages.current, id)?.kind ?? "video") === "video");
+    if (ids && kind === "enhance" && ids.length === 0) {
+      toast("error", "La selección no tiene videos.");
+      return;
+    }
     if (ids && ids.length) {
       setDialogIds(ids);
       setDialog(kind);
@@ -227,6 +234,9 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
           <button className="btn btn-sm" onClick={() => void openDialog("adjust")}>
             <Icon name="clock" size={14} /> Ajustar fecha
           </button>
+          <button className="btn btn-sm" onClick={() => void openDialog("enhance")}>
+            <Icon name="sparkle" size={14} /> Mejorar calidad
+          </button>
         </div>
       )}
 
@@ -312,6 +322,17 @@ export function LibraryView({ revision, onChanged }: { revision: number; onChang
           ids={dialogIds}
           sample={selection.all ? [] : dialogIds.map((id) => findById(pages.current, id)).filter((x): x is ItemSummary => !!x)}
           onlyUndated={filters.categories.length === 1 && filters.categories[0] === "undated"}
+          onClose={() => setDialog(null)}
+          onDone={() => {
+            setDialog(null);
+            void reload();
+            onChanged();
+          }}
+        />
+      )}
+      {dialog === "enhance" && (
+        <EnhanceDialog
+          ids={dialogIds}
           onClose={() => setDialog(null)}
           onDone={() => {
             setDialog(null);

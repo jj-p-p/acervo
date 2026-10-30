@@ -804,6 +804,7 @@ pub fn build(input: &PlanInput) -> Plan {
             VersionKind::CameraJpeg if has_raw => ExclusionReason::RawTwin,
             VersionKind::CameraJpeg | VersionKind::Export => ExclusionReason::Export,
             VersionKind::Resized => ExclusionReason::Resized,
+            VersionKind::Enhanced => ExclusionReason::Export,
         };
         let content = |ci: usize| all[cands[ci].rep].content_id;
         let library_master = cands[anchor].library;
@@ -969,6 +970,7 @@ pub fn build(input: &PlanInput) -> Plan {
             VersionKind::CameraJpeg => "jpg",
             VersionKind::Export => "export",
             VersionKind::Resized => "reducida",
+            VersionKind::Enhanced => crate::enhance::ENHANCED_LABEL,
         };
         // Primera etiqueta libre respecto de lo que ya hay en la biblioteca y en el lote:
         // `(export)`, `(export 2)`, `(export 3)`…

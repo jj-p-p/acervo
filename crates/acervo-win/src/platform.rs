@@ -2,7 +2,10 @@
 //! miniaturas del Shell para video y zona horaria de Windows.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use acervo_core::faces::resize;
 use acervo_core::model::{DateTime, MediaKind, MediaMeta, RgbImage};
@@ -17,6 +20,33 @@ use crate::{shell, tz, video};
 const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
 /// Calidad JPEG de las miniaturas.
 const THUMB_QUALITY: u8 = 85;
+/// Tope de una decodificación (WIC o miniatura del Shell). Un códec que se cuelga con un
+/// archivo dañado no detiene el análisis, el trabajador ni el visor: pasado el tope se
+/// abandona su hilo y el archivo queda sin miniatura (ADR-0024).
+pub const DECODE_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Corre `f` en un hilo propio y espera como mucho `timeout`. Un pánico dentro es un error;
+/// si se pasa del tope, el hilo queda abandonado (no hay forma segura de detener un códec).
+pub fn with_timeout<T: Send + 'static>(
+    timeout: Duration,
+    f: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("acervo-decodificar".into())
+        .spawn(move || {
+            let r = catch_unwind(AssertUnwindSafe(f))
+                .unwrap_or_else(|_| Err(io::Error::other("fallo interno al decodificar")));
+            let _ = tx.send(r);
+        })?;
+    match rx.recv_timeout(timeout) {
+        Ok(r) => r,
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("Windows tardó más de {} s en decodificar la imagen", timeout.as_secs()),
+        )),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WinPlatform;
@@ -165,7 +195,10 @@ impl Platform for WinPlatform {
             let previews = meta.map(|m| m.previews.as_slice()).unwrap_or(&[]);
             return self.thumbnail(path, kind, previews, out_jpeg, max_px);
         }
-        let img = decode_still_bytes(bytes, path, kind, meta, max_px)?;
+        // Copia propia para el hilo con tope: si se abandona, no puede apuntar a memoria de
+        // quien llama.
+        let (bytes, path, meta) = (bytes.to_vec(), path.to_path_buf(), meta.cloned());
+        let img = with_timeout(DECODE_TIMEOUT, move || decode_still_bytes(&bytes, &path, kind, meta.as_ref(), max_px))?;
         wic::encode_jpeg(&img, out_jpeg, THUMB_QUALITY)?;
         Ok(img)
     }
@@ -194,12 +227,13 @@ impl Platform for WinPlatform {
         previews: &[Preview],
         max_px: u32,
     ) -> io::Result<RgbImage> {
-        match kind {
+        let (path, previews) = (path.to_path_buf(), previews.to_vec());
+        with_timeout(DECODE_TIMEOUT, move || match kind {
             MediaKind::Video => {
-                shell::thumbnail(path, max_px.clamp(16, 1024)).map(|img| fit_image(img, max_px))
+                shell::thumbnail(&path, max_px.clamp(16, 1024)).map(|img| fit_image(img, max_px))
             }
-            MediaKind::Image | MediaKind::Raw => decode_still(path, previews, max_px),
-        }
+            MediaKind::Image | MediaKind::Raw => decode_still(&path, &previews, max_px),
+        })
     }
 
     fn encode_jpeg(&self, img: &RgbImage, out: &Path, quality: u8) -> io::Result<()> {
@@ -214,5 +248,29 @@ impl Platform for WinPlatform {
         pick: &dyn Fn(Option<u64>) -> Vec<u64>,
     ) -> io::Result<Vec<VideoFrame>> {
         video::video_frames(path, max_px, tolerance_ms, pick)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn a_hung_decode_is_abandoned_after_the_timeout() {
+        let t0 = Instant::now();
+        let r: io::Result<()> = with_timeout(Duration::from_millis(100), || {
+            std::thread::sleep(Duration::from_secs(5));
+            Ok(())
+        });
+        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(t0.elapsed() < Duration::from_secs(2), "no espera al hilo colgado");
+    }
+
+    #[test]
+    fn results_and_panics_come_back_as_values() {
+        assert_eq!(with_timeout(Duration::from_secs(5), || Ok(7)).unwrap(), 7);
+        let e = with_timeout::<()>(Duration::from_secs(5), || panic!("códec roto")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::Other);
     }
 }

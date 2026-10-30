@@ -256,6 +256,25 @@ fn companions_of_an_excluded_file_and_discarded_raws_appear_under_excluded() {
 }
 
 #[test]
+fn a_session_only_belongs_to_the_library_opening_it_was_made_for() {
+    let mut s = session(vec![file(r"D:\F\a.jpg", 1)], &[r"D:\F"]);
+    let root = PathBuf::from(r"E:\Biblioteca");
+    assert!(s.check_owner(&root, 3).is_err(), "sin dueño no se acepta");
+    s.owner = Some(SessionOwner { root: root.clone(), generation: 3 });
+    assert!(s.check_owner(&root, 3).is_ok());
+    assert!(s.check_owner(&root, 4).is_err(), "otra apertura de la misma biblioteca");
+    assert!(s.check_owner(Path::new(r"E:\Otra"), 3).is_err(), "otra biblioteca");
+}
+
+#[test]
+fn files_are_found_by_content_hash() {
+    let s = session(vec![file(r"D:\F\a.jpg", 1), file(r"D:\F\b.jpg", 2), file(r"D:\F\c.jpg", 2)], &[r"D:\F"]);
+    assert_eq!(s.analyzed_by_hash(&Hash32([2; 32])).unwrap().file.path, PathBuf::from(r"D:\F\b.jpg"), "el primero");
+    assert_eq!(s.analyzed_by_hash(&Hash32([1; 32])).unwrap().file.path, PathBuf::from(r"D:\F\a.jpg"));
+    assert!(s.analyzed_by_hash(&Hash32([9; 32])).is_none());
+}
+
+#[test]
 fn families_can_be_filtered_by_clone_class_so_pages_match_the_filter() {
     let mut s = sample();
     assert_eq!(s.families(0, 10, None).total, 1);

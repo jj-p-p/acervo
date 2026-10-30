@@ -62,6 +62,39 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
   // Análisis empezado en otra sesión y todavía no importado ni descartado.
   const [pending, setPending] = useState<PendingAnalysis | null>(() => loadPending());
 
+  // Al montar (también tras recargar la pantalla o tras un error de la vista), retoma lo que
+  // el backend tenga: un análisis o una importación en curso, o un plan en revisión. Mientras
+  // el trabajo retomado sigue, se consulta cada tanto hasta que termine (ADR-0024).
+  useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    const sync = async (polling: boolean) => {
+      const st = await backend.appState().catch(() => null);
+      if (!alive || !st) return;
+      const job = st.busyJob && (st.busyJob.job === "analyze" || st.busyJob.job === "execute") ? st.busyJob : null;
+      if (job) {
+        dispatch({ type: "resumeJob", progress: job });
+        timer = window.setTimeout(() => void sync(true), 1500);
+        return;
+      }
+      if (st.hasSession) {
+        const plan = await backend.importPlanView().catch(() => null);
+        if (alive && plan) dispatch({ type: "restorePlan", plan });
+        return;
+      }
+      if (polling) {
+        dispatch({ type: "resumedEnded" });
+        onChanged();
+      }
+    };
+    void sync(false);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+    // Solo al montar: el resto del flujo lo llevan las acciones del usuario.
+  }, [backend]);
+
   useEffect(() => {
     let off: (() => void) | undefined;
     let alive = true;
@@ -120,6 +153,12 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
       onChanged();
     } catch (e) {
       dispatch({ type: "failed", error: errorText(e) });
+      // Si se interrumpió a mitad de camino, el backend ya no ofrece el mismo plan.
+      const st = await backend.appState().catch(() => null);
+      if (st && st.hasSession === false) {
+        dispatch({ type: "sessionLost" });
+        onChanged();
+      }
     }
   };
 
@@ -162,6 +201,11 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
         {s.error && (
           <div style={{ marginBottom: 14 }}>
             <Notice kind="danger">{s.error}</Notice>
+          </div>
+        )}
+        {s.info && (
+          <div style={{ marginBottom: 14 }}>
+            <Notice>{s.info}</Notice>
           </div>
         )}
 

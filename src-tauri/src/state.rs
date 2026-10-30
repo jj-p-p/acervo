@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use acervo_core::geo::GeoIndex;
 use acervo_core::library::Library;
@@ -76,6 +77,11 @@ pub struct AppState {
     pub cancel: Arc<JobControl>,
     /// Último avance emitido, para volver a emitirlo al pausar o reanudar.
     last_progress: Mutex<Option<JobProgress>>,
+    /// Limitador de eventos de avance (ADR-0024).
+    throttle: Mutex<ProgressThrottle>,
+    /// Espacio libre del disco de la biblioteca, consultado hace poco (un disco dormido o de
+    /// red puede tardar segundos en responder).
+    free_space: Mutex<Option<(PathBuf, u64, Instant)>>,
     /// Registro de actividad del trabajo en curso.
     job_log: Mutex<Option<Arc<JobLog>>>,
     busy: AtomicBool,
@@ -85,12 +91,17 @@ pub struct AppState {
     pub platform: WinPlatform,
     pub fs: WinFs,
     pub faces: Mutex<FaceSlot>,
+    /// Serializa la creación del motor de caras sin tomar `faces` (que consulta el estado).
+    faces_init: Mutex<()>,
     pub faces_paused: AtomicBool,
     pub faces_running: AtomicBool,
     /// Reproducción de videos: decisiones y copias compatibles (ADR-0021).
     pub videos: Arc<crate::video::Videos>,
     geo: OnceLock<Option<GeoIndex>>,
     pub app: OnceLock<AppHandle>,
+    /// Envío de `job-progress` a la interfaz. Se instala al arrancar (`lib.rs`); así el
+    /// código que reserva trabajos no arrastra la ventana a las pruebas.
+    pub progress_sink: OnceLock<Box<dyn Fn(JobProgress) + Send + Sync>>,
 }
 
 /// Cierra el registro de actividad del trabajo al salir del alcance.
@@ -107,8 +118,9 @@ impl Drop for LogGuard<'_> {
 }
 
 /// Marca un trabajo largo en curso; lo libera al salir del alcance (también si el trabajo
-/// entra en pánico). Mientras existe, el equipo no entra en suspensión y la barra de tareas
-/// muestra el avance; al soltarlo todo vuelve a la normalidad.
+/// entra en pánico) y emite el último avance si el limitador lo había retenido. Mientras
+/// existe, el equipo no entra en suspensión y la barra de tareas muestra el avance; al soltarlo
+/// todo vuelve a la normalidad.
 pub struct BusyGuard<'a> {
     state: &'a AppState,
     _awake: KeepAwake,
@@ -116,8 +128,45 @@ pub struct BusyGuard<'a> {
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
+        self.state.flush_progress();
         self.state.busy.store(false, Ordering::SeqCst);
         self.state.clear_taskbar();
+    }
+}
+
+/// Intervalo mínimo entre eventos `job-progress` de una misma etapa (unos 10 por segundo).
+pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Decide qué avances se emiten: siempre el primero, los cambios de trabajo, etapa o pausa, y
+/// el final de la etapa (`done >= total`); el resto, como mucho uno cada [`PROGRESS_INTERVAL`].
+#[derive(Default)]
+pub struct ProgressThrottle {
+    last: Option<(&'static str, &'static str, bool, Instant)>,
+    /// Hay un avance retenido que todavía no se emitió.
+    pub held: bool,
+}
+
+impl ProgressThrottle {
+    pub fn should_emit(&mut self, p: &JobProgress, now: Instant) -> bool {
+        let emit = match self.last {
+            None => true,
+            Some((job, stage, paused, at)) => {
+                job != p.job
+                    || stage != p.stage
+                    || paused != p.paused
+                    || (p.total > 0 && p.done >= p.total)
+                    || now.saturating_duration_since(at) >= PROGRESS_INTERVAL
+            }
+        };
+        if emit {
+            self.last = Some((p.job, p.stage, p.paused, now));
+        }
+        self.held = !emit;
+        emit
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -134,17 +183,21 @@ impl AppState {
             session: Mutex::new(None),
             cancel: Arc::new(JobControl::new(false)),
             last_progress: Mutex::new(None),
+            throttle: Mutex::new(ProgressThrottle::default()),
+            free_space: Mutex::new(None),
             job_log: Mutex::new(None),
             busy: AtomicBool::new(false),
             taskbar_shown: Mutex::new(None),
             platform: WinPlatform,
             fs: WinFs,
             faces: Mutex::new(FaceSlot::default()),
+            faces_init: Mutex::new(()),
             faces_paused: AtomicBool::new(false),
             faces_running: AtomicBool::new(false),
             videos: Arc::new(crate::video::Videos::default()),
             geo: OnceLock::new(),
             app: OnceLock::new(),
+            progress_sink: OnceLock::new(),
         }
     }
 
@@ -218,18 +271,63 @@ impl AppState {
         self.cancel.store(false, Ordering::SeqCst);
         self.cancel.set_paused(false);
         *self.last_progress.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.throttle.lock().unwrap_or_else(|e| e.into_inner()).reset();
         Ok(BusyGuard { state: self, _awake: KeepAwake::new() })
     }
 
+    /// Avance del trabajo en curso, si hay uno (para que la interfaz lo retome tras
+    /// recargarse).
+    pub fn current_job(&self) -> Option<JobProgress> {
+        if !self.is_busy() {
+            return None;
+        }
+        self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Emite un avance, limitado a unos 10 por segundo (ADR-0024). El último siempre queda
+    /// guardado para pausar, reanudar o retomar.
     pub fn emit_progress(&self, mut p: JobProgress) {
         p.paused = self.cancel.is_paused();
         *self.last_progress.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
         if self.is_busy() {
             self.show_taskbar(&p);
         }
-        if let Some(app) = self.app.get() {
-            let _ = app.emit("job-progress", p);
+        let emit = self.throttle.lock().unwrap_or_else(|e| e.into_inner()).should_emit(&p, Instant::now());
+        if emit {
+            if let Some(sink) = self.progress_sink.get() {
+                sink(p);
+            }
         }
+    }
+
+    /// Emite el último avance si el limitador lo había retenido (al terminar el trabajo).
+    fn flush_progress(&self) {
+        let held = std::mem::take(&mut self.throttle.lock().unwrap_or_else(|e| e.into_inner()).held);
+        if !held {
+            return;
+        }
+        let last = self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let (Some(p), Some(sink)) = (last, self.progress_sink.get()) {
+            sink(p);
+        }
+    }
+
+    /// Espacio libre del disco de `root`, consultado como mucho cada 30 s.
+    pub fn free_space_cached(&self, root: &std::path::Path) -> u64 {
+        const FRESH: Duration = Duration::from_secs(30);
+        if let Some((r, free, at)) = self.free_space.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if r == root && at.elapsed() < FRESH {
+                return *free;
+            }
+        }
+        let free = acervo_core::platform::FsOps::free_space(&self.fs, root).unwrap_or(0);
+        *self.free_space.lock().unwrap_or_else(|e| e.into_inner()) = Some((root.to_path_buf(), free, Instant::now()));
+        free
+    }
+
+    /// Olvida el espacio libre guardado (tras una importación o al cambiar de biblioteca).
+    pub fn forget_free_space(&self) {
+        *self.free_space.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Porcentaje en el botón de la barra de tareas y en el título de la ventana. Solo toca la
@@ -319,33 +417,76 @@ impl AppState {
     }
 
     /// Motor de caras compartido, creado la primera vez (o de nuevo si cambió el uso de GPU).
+    /// Se crea sin tomar `faces`: cargar los modelos tarda y `faces_status` no debe esperar.
     pub fn face_engine(&self, prefer_gpu: bool) -> Option<Arc<WinFaceEngine>> {
-        let mut slot = self.faces.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.tried_gpu == Some(prefer_gpu) {
-            return slot.engine.clone();
+        let slot = || self.faces.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let g = slot();
+            if g.tried_gpu == Some(prefer_gpu) {
+                return g.engine.clone();
+            }
         }
-        slot.tried_gpu = Some(prefer_gpu);
-        let Some(dir) = self.models_dir() else {
-            slot.error = Some("no se encontraron los modelos de caras".into());
-            slot.engine = None;
-            return None;
+        let _init = self.faces_init.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            // Otro hilo pudo crearlo mientras se esperaba el turno.
+            let g = slot();
+            if g.tried_gpu == Some(prefer_gpu) {
+                return g.engine.clone();
+            }
+        }
+        let built = match self.models_dir() {
+            None => Err("no se encontraron los modelos de caras".to_string()),
+            Some(dir) => WinFaceEngine::new(&dir, prefer_gpu)
+                .map(Arc::new)
+                .map_err(|e| format!("el reconocimiento de caras no está disponible: {e}")),
         };
-        match WinFaceEngine::new(&dir, prefer_gpu) {
+        let mut g = slot();
+        g.tried_gpu = Some(prefer_gpu);
+        match built {
             Ok(e) => {
-                slot.engine = Some(Arc::new(e));
-                slot.error = None;
+                g.engine = Some(e);
+                g.error = None;
             }
             Err(e) => {
-                slot.engine = None;
-                slot.error = Some(format!("el reconocimiento de caras no está disponible: {e}"));
+                crate::crashlog::line(&format!("caras: {e}"));
+                g.engine = None;
+                g.error = Some(e);
             }
         }
-        slot.engine.clone()
+        g.engine.clone()
     }
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(stage: &'static str, done: u64, total: u64) -> JobProgress {
+        JobProgress::new("analyze", stage, done, total, None)
+    }
+
+    #[test]
+    fn progress_is_throttled_but_stage_changes_and_the_end_always_pass() {
+        let mut t = ProgressThrottle::default();
+        let t0 = Instant::now();
+        assert!(t.should_emit(&p("scan", 1, 100), t0), "el primero pasa");
+        assert!(!t.should_emit(&p("scan", 2, 100), t0 + Duration::from_millis(10)));
+        assert!(t.held, "queda retenido");
+        assert!(!t.should_emit(&p("scan", 3, 100), t0 + Duration::from_millis(90)));
+        assert!(t.should_emit(&p("scan", 4, 100), t0 + Duration::from_millis(101)), "pasado el intervalo");
+        assert!(!t.held);
+        assert!(t.should_emit(&p("analyze", 0, 50), t0 + Duration::from_millis(102)), "cambio de etapa");
+        assert!(t.should_emit(&p("analyze", 50, 50), t0 + Duration::from_millis(103)), "fin de la etapa");
+        let mut paused = p("analyze", 50, 50);
+        paused.paused = true;
+        assert!(t.should_emit(&paused, t0 + Duration::from_millis(104)), "pausa");
+        t.reset();
+        assert!(t.should_emit(&p("analyze", 1, 50), t0 + Duration::from_millis(105)), "tras reiniciar");
     }
 }

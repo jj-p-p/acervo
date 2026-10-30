@@ -13,12 +13,18 @@ use crate::platform::FsOps;
 /// Carpeta interna de la biblioteca.
 pub const META_DIR: &str = ".acervo";
 const DB_FILE: &str = "acervo.db";
+/// Archivo de bloqueo: mientras una `Library` vive, lo mantiene bloqueado en exclusiva para
+/// que ninguna otra instancia (otra ventana, otro proceso o una reapertura apurada) corra la
+/// recuperación sobre un trabajo vivo (ADR-0024).
+pub const LOCK_FILE: &str = "lock";
 /// Sufijo de las copias en curso (ADR-0007).
 pub const PARTIAL_SUFFIX: &str = ".acervo-parcial";
 
 pub struct Library {
     root: PathBuf,
     db: Db,
+    /// Bloqueo exclusivo de `.acervo/lock`; se libera al soltar la biblioteca.
+    _lock: std::fs::File,
     /// Trabajo que modifica archivos en curso (importar, deshacer, preparar o eliminar clones,
     /// ajustar fechas). Solo uno a la vez (revisión independiente, hallazgo 7).
     job: std::sync::Mutex<Option<&'static str>>,
@@ -52,8 +58,9 @@ impl Library {
         }
         std::fs::create_dir_all(root.join(META_DIR))?;
         let root = std::path::absolute(root)?;
+        let lock = lock_library(&root)?;
         let db = Db::open(&root.join(META_DIR).join(DB_FILE))?;
-        Ok(Self { root, db, job: std::sync::Mutex::new(None) })
+        Ok(Self { root, db, _lock: lock, job: std::sync::Mutex::new(None) })
     }
 
     /// Abre una biblioteca existente y reconcilia las operaciones que quedaron a medias
@@ -64,8 +71,14 @@ impl Library {
             return Err(Error::Invalid(format!("{} no es una biblioteca de Acervo", root.display())));
         }
         let root = std::path::absolute(root)?;
-        let lib = Self { db: Db::open(&db_path)?, root, job: std::sync::Mutex::new(None) };
+        // El bloqueo va antes que todo: la recuperación nunca corre mientras otra instancia
+        // trabaja en la misma biblioteca.
+        let lock = lock_library(&root)?;
+        let lib = Self { db: Db::open(&db_path)?, root, _lock: lock, job: std::sync::Mutex::new(None) };
         let report = crate::execute::recover(&lib, fs)?;
+        // Miniaturas o caras que estaban en curso cuando la app se cerró de golpe (un códec
+        // que se cae, por ejemplo) quedan como fallidas: no se reintentan en bucle.
+        lib.db.fail_interrupted_work()?;
         Ok((lib, report))
     }
 
@@ -167,6 +180,18 @@ impl Library {
             }
         }
         Ok(LibraryIndex { files, taken_stems: taken })
+    }
+}
+
+/// Bloquea `.acervo/lock` en exclusiva sin esperar. Si otra instancia lo tiene, falla con
+/// [`Error::Locked`].
+fn lock_library(root: &Path) -> Result<std::fs::File> {
+    let path = root.join(META_DIR).join(LOCK_FILE);
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Error::Locked(root.display().to_string())),
+        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
     }
 }
 
@@ -410,6 +435,55 @@ mod tests {
             params![batch, dst, vec![0u8; 32], src],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_library_can_only_be_open_once_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("bib");
+        let first = Library::create(&root).unwrap();
+        // Mientras la primera instancia vive, ni abrir ni crear otra pasa (la recuperación
+        // no corre sobre un trabajo vivo).
+        assert!(matches!(Library::open(&root, &StdFs), Err(Error::Locked(_))));
+        drop(first);
+        let (second, _) = Library::open(&root, &StdFs).unwrap();
+        assert!(matches!(Library::open(&root, &StdFs), Err(Error::Locked(_))));
+        drop(second);
+        assert!(Library::open(&root, &StdFs).is_ok(), "al soltarla, el bloqueo se libera");
+    }
+
+    #[test]
+    fn work_left_in_progress_by_a_crash_is_failed_on_open() {
+        use crate::db::{WORK_DONE, WORK_FAILED, WORK_IN_PROGRESS, WORK_PENDING};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("bib");
+        let lib = Library::create(&root).unwrap();
+        let ids: Vec<i64> = (0..3)
+            .map(|i| {
+                let conn = lib.db().conn();
+                conn.execute(
+                    "INSERT INTO items (rel_path, hash, size, kind, format, category, original_path, original_name, added_at)
+                     VALUES (?1, ?2, 1, 'image', 'jpeg', 'dated', 'x', 'x', 'x')",
+                    params![format!("{i}.jpg"), vec![i as u8; 32]],
+                )
+                .unwrap();
+                conn.last_insert_rowid()
+            })
+            .collect();
+        lib.db().set_thumb_state(ids[0], WORK_IN_PROGRESS).unwrap();
+        lib.db().set_faces_state(ids[1], WORK_IN_PROGRESS).unwrap();
+        lib.db().set_faces_state(ids[2], WORK_DONE).unwrap();
+        drop(lib);
+        let (lib, _) = Library::open(&root, &StdFs).unwrap();
+        let st = |id: i64| -> (i64, i64) {
+            lib.db()
+                .conn()
+                .query_row("SELECT thumb_state, faces_state FROM items WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+        };
+        assert_eq!(st(ids[0]), (WORK_FAILED, WORK_PENDING));
+        assert_eq!(st(ids[1]), (WORK_PENDING, WORK_FAILED));
+        assert_eq!(st(ids[2]), (WORK_PENDING, WORK_DONE), "lo terminado no se toca");
     }
 
     #[test]

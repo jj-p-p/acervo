@@ -4,8 +4,14 @@ interface State {
   error: Error | null;
 }
 
-/** Último recurso: si una vista falla al renderizar, se muestra el error y cómo seguir. */
-export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
+interface Props {
+  children: ReactNode;
+  /** Dentro de una vista: el error ocupa solo esa vista y el resto de la app sigue (ADR-0024). */
+  inline?: boolean;
+}
+
+/** Si una vista falla al renderizar, se muestra el error y cómo seguir. */
+export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null };
 
   static getDerivedStateFromError(error: Error): State {
@@ -19,7 +25,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <div className="welcome">
+      <div className={this.props.inline ? "page" : "welcome"}>
         <div className="welcome-card">
           <h1>Algo se rompió en la interfaz</h1>
           <p className="muted">

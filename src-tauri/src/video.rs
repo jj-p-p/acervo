@@ -222,13 +222,17 @@ impl Videos {
             let _awake = (!background).then(crate::power::KeepAwake::new);
             let progress = job.progress.clone();
             let opts = TranscodeOptions { low_priority: background, ..TranscodeOptions::default() };
-            let r = transcode::transcode(
-                &src,
-                &tmp,
-                opts,
-                job.cancel.clone(),
-                Arc::new(move |f: f64| progress.store(if f < 0.0 { u64::MAX } else { (f * 1000.0) as u64 }, Ordering::Relaxed)),
-            );
+            // Un pánico en la conversión termina como error: el visor no queda esperando.
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                transcode::transcode(
+                    &src,
+                    &tmp,
+                    opts,
+                    job.cancel.clone(),
+                    Arc::new(move |f: f64| progress.store(if f < 0.0 { u64::MAX } else { (f * 1000.0) as u64 }, Ordering::Relaxed)),
+                )
+            }))
+            .unwrap_or_else(|_| Err(std::io::Error::other("fallo interno de la conversión")));
             let outcome = r.and_then(|_| {
                 if job.cancel.load(Ordering::SeqCst) {
                     return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "conversión cancelada"));
@@ -333,17 +337,27 @@ pub async fn video_prepare(state: St<'_>, id: i64) -> Result<ProxyStatus, String
     .await
 }
 
+// Asíncronos: `video_item` consulta la base, y un comando síncrono la esperaría en el hilo de
+// la ventana (ADR-0024).
 #[tauri::command]
-pub fn video_status(state: St<'_>, id: i64) -> Result<ProxyStatus, String> {
-    let (_, hash) = video_item(&state, id)?;
-    Ok(state.videos.status(&state.videos_dir(), &hash))
+pub async fn video_status(state: St<'_>, id: i64) -> Result<ProxyStatus, String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let (_, hash) = video_item(&state, id)?;
+        Ok(state.videos.status(&state.videos_dir(), &hash))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn video_cancel(state: St<'_>, id: i64) -> Result<(), String> {
-    let (_, hash) = video_item(&state, id)?;
-    state.videos.cancel(&hash);
-    Ok(())
+pub async fn video_cancel(state: St<'_>, id: i64) -> Result<(), String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let (_, hash) = video_item(&state, id)?;
+        state.videos.cancel(&hash);
+        Ok(())
+    })
+    .await
 }
 
 /// Paso del trabajador en segundo plano: si el usuario lo activó, no hay un trabajo largo en

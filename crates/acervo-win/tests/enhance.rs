@@ -151,6 +151,13 @@ fn source(dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Turno de GPU: el controlador aplica la superresolución RTX a un solo video a la vez, así
+/// que las pruebas que la usan (y las que compiten con ellas) corren de a una.
+fn gpu_turn() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: Mutex<()> = Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn caps() -> Option<EnhanceCaps> {
     let c = within(TEST_TIMEOUT, capabilities).expect("el sondeo de capacidades no debe fallar");
     eprintln!("capacidades: {c:?}");
@@ -184,6 +191,7 @@ fn probe_reports_what_the_machine_can_do() {
 
 #[test]
 fn low_res_video_is_upscaled_to_1080p_with_audio_and_original_untouched() {
+    let _gpu = gpu_turn();
     let dir = tempfile::tempdir().unwrap();
     let Some(src) = source(dir.path()) else { return };
     let Some(c) = caps() else { return };
@@ -216,6 +224,7 @@ fn low_res_video_is_upscaled_to_1080p_with_audio_and_original_untouched() {
 
 #[test]
 fn super_resolution_off_uses_standard_scaling_and_no_measurement() {
+    let _gpu = gpu_turn();
     let dir = tempfile::tempdir().unwrap();
     let Some(src) = source(dir.path()) else { return };
     let Some(c) = caps() else { return };
@@ -230,6 +239,7 @@ fn super_resolution_off_uses_standard_scaling_and_no_measurement() {
 
 #[test]
 fn hevc_output_when_the_machine_has_an_encoder() {
+    let _gpu = gpu_turn();
     let dir = tempfile::tempdir().unwrap();
     let Some(src) = source(dir.path()) else { return };
     let Some(c) = caps() else { return };
@@ -247,6 +257,7 @@ fn hevc_output_when_the_machine_has_an_encoder() {
 
 #[test]
 fn cancelling_stops_without_output_and_progress_grows() {
+    let _gpu = gpu_turn();
     let dir = tempfile::tempdir().unwrap();
     let Some(src) = source(dir.path()) else { return };
     let Some(c) = caps() else { return };
@@ -329,6 +340,7 @@ fn gpu_frame(gpu: &acervo_win::enhance::Gpu, w: u32, h: u32) -> acervo_win::enha
 /// controlador nuevo cambia el mínimo, esta prueba lo avisa.
 #[test]
 fn rtx_super_resolution_acts_from_the_measured_minimum_input() {
+    let _gpu = gpu_turn();
     use acervo_core::enhance::{GpuVendor, RTX_VSR_MIN_PIXELS};
     use acervo_win::enhance::{EnhanceStage, Gpu, VideoProcessorStage, VpConfig};
     use windows::Win32::Graphics::Dxgi::Common::*;
@@ -376,6 +388,7 @@ fn rtx_super_resolution_acts_from_the_measured_minimum_input() {
 /// peine si no.
 #[test]
 fn deinterlacing_removes_combing() {
+    let _gpu = gpu_turn();
     use acervo_win::enhance::{read_texture, EnhanceStage, FieldOrder, Gpu, GpuFrame, VideoProcessorStage, VpConfig};
     use windows::Win32::Graphics::Direct3D11::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
@@ -453,6 +466,7 @@ fn deinterlacing_removes_combing() {
 /// versión "(mejorada)" de su original, y deshacer la quita dejando el original idéntico.
 #[test]
 fn enhanced_video_is_stored_as_a_version_and_undo_removes_it() {
+    let _gpu = gpu_turn();
     use acervo_core::derived::{begin_batch, commit, finish_batch, reserve, GeneratedMeta};
     use acervo_core::execute::undo_batch;
     use acervo_core::library::Library;

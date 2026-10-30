@@ -1038,8 +1038,16 @@ fn interrupted() -> Failure {
     fatal(io::Error::new(io::ErrorKind::Interrupted, "mejora cancelada"))
 }
 
-/// Cuadro en el que se mide el efecto de la superresolución (deja asentarse al controlador).
-const MEASURE_FRAME: u64 = 3;
+/// Cuadros en los que se mide el efecto de la superresolución: el tercero (deja asentarse al
+/// controlador) y luego uno de cada `MEASURE_EVERY`. Se informa el mayor: un cuadro negro o liso
+/// da 0 aunque actúe, y el controlador la aplica a un solo video a la vez (si otra app o el
+/// visor la usan, puede faltar un rato).
+const MEASURE_FIRST: u64 = 3;
+const MEASURE_EVERY: u64 = 300;
+
+fn measure_now(frame: u64) -> bool {
+    frame == MEASURE_FIRST || (frame > MEASURE_FIRST && frame % MEASURE_EVERY == 0)
+}
 
 #[allow(clippy::too_many_arguments)]
 fn run(src: &Path, dst: &Path, plan: &EnhancePlan, hardware: bool, codec: OutputCodec, want_audio: bool, cancel: &AtomicBool, tick: &dyn Fn(f64)) -> Result<EnhanceReport, Failure> {
@@ -1103,8 +1111,10 @@ fn run(src: &Path, dst: &Path, plan: &EnhancePlan, hardware: bool, codec: Output
                     frame = st.process(&frame).map_err(fatal)?;
                 }
                 let pixels = readback.read(&gpu, &frame).map_err(fatal)?;
-                if measure && effect.is_none() && frames + 1 >= MEASURE_FRAME {
-                    effect = stages.iter_mut().find_map(|st| st.super_resolution_effect()).and_then(|r| r.ok());
+                if measure && measure_now(frames + 1) {
+                    if let Some(d) = stages.iter_mut().find_map(|st| st.super_resolution_effect()).and_then(|r| r.ok()) {
+                        effect = Some(effect.map_or(d, |e: f64| e.max(d)));
+                    }
                 }
                 let ns = streaming(nv12_sample(&pixels, rel, d), "cuadro")?;
                 unsafe { w.writer.WriteSample(out, &ns) }.map_err(|e| Failure {
@@ -1232,6 +1242,12 @@ mod tests {
             s.SetUINT32(&MFSampleExtension_Interlaced, 0).unwrap();
             assert_eq!(fields_of(&s, Interlace::TopFirst), FieldOrder::Progressive);
         }
+    }
+
+    #[test]
+    fn super_resolution_is_measured_on_the_third_frame_and_then_periodically() {
+        let at: Vec<u64> = (1..=1000).filter(|f| measure_now(*f)).collect();
+        assert_eq!(at, vec![3, 300, 600, 900]);
     }
 
     #[test]

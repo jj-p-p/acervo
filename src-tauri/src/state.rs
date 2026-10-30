@@ -83,6 +83,8 @@ pub struct AppState {
     pub faces_running: AtomicBool,
     /// Reproducción de videos: decisiones y copias compatibles (ADR-0021).
     pub videos: Arc<crate::video::Videos>,
+    /// Capacidades del equipo para mejorar videos (ADR-0022), sondeadas una vez.
+    pub enhance_caps: crate::enhance::CapsCache,
     geo: OnceLock<Option<GeoIndex>>,
     pub app: OnceLock<AppHandle>,
 }
@@ -130,6 +132,7 @@ impl AppState {
             faces_paused: AtomicBool::new(false),
             faces_running: AtomicBool::new(false),
             videos: Arc::new(crate::video::Videos::default()),
+            enhance_caps: crate::enhance::CapsCache::default(),
             geo: OnceLock::new(),
             app: OnceLock::new(),
         }

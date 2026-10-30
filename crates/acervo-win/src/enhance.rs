@@ -1046,7 +1046,7 @@ const MEASURE_FIRST: u64 = 3;
 const MEASURE_EVERY: u64 = 300;
 
 fn measure_now(frame: u64) -> bool {
-    frame == MEASURE_FIRST || (frame > MEASURE_FIRST && frame % MEASURE_EVERY == 0)
+    frame == MEASURE_FIRST || (frame > MEASURE_FIRST && frame.is_multiple_of(MEASURE_EVERY))
 }
 
 #[allow(clippy::too_many_arguments)]

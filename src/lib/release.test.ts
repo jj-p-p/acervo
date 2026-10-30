@@ -5,6 +5,7 @@ import {
   groupByKeeper,
   available,
   canStage,
+  classSections,
   deleteEnabled,
   initialSelection,
   markReviewed,
@@ -38,12 +39,36 @@ test("in_library solo existe para lotes importados copiando", () => {
   assert.equal(available("duplicates", "move"), true);
 });
 
-test("selección inicial: clases con archivos salvo gemelos y RAW descartados, in_library según el modo", () => {
+test("selección inicial: clases con archivos salvo gemelos, RAW descartados y originales copiados", () => {
   const move = initialSelection(overview(), "move");
   assert.deepEqual([...move.selected].sort(), ["duplicates", "exports", "resized"]);
+  // Tras importar copiando, los originales nunca vienen marcados: serían la única copia fuera.
   const copy = initialSelection(overview(), "copy");
-  assert.ok(copy.selected.has("in_library"));
+  assert.deepEqual([...copy.selected].sort(), ["duplicates", "exports", "resized"]);
   assert.equal(copy.reviewed.size, 0);
+  // Se pueden marcar a mano.
+  assert.ok(toggleClass(copy, "in_library", "copy").selected.has("in_library"));
+});
+
+test("secciones: copias exactas, versiones a revisar y originales solo al copiar", () => {
+  const move = classSections("move");
+  assert.deepEqual(
+    move.map((s) => s.key),
+    ["exact", "versions"],
+  );
+  assert.deepEqual(move[0].classes, ["duplicates"]);
+  assert.deepEqual(move[1].classes, ["raw_twins", "raw_discarded", "exports", "resized", "near_discarded"]);
+  const copy = classSections("copy");
+  assert.deepEqual(
+    copy.map((s) => s.key),
+    ["exact", "versions", "originals"],
+  );
+  assert.deepEqual(copy[2].classes, ["in_library"]);
+  assert.equal(copy[2].warn, true);
+  assert.equal(copy[0].warn, false);
+  // Cada clase disponible aparece exactamente una vez.
+  const all = copy.flatMap((s) => s.classes).sort();
+  assert.deepEqual(all, ["duplicates", "exports", "in_library", "near_discarded", "raw_discarded", "raw_twins", "resized"]);
 });
 
 test("exportaciones y reescaladas exigen revisión antes de preparar", () => {

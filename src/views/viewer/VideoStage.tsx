@@ -116,7 +116,9 @@ export function VideoStage({ id, thumb }: { id: number; thumb: string }) {
           </div>
           <p className="video-state-note">
             {view.reason ? `${view.reason[0].toUpperCase()}${view.reason.slice(1)}. ` : ""}La copia se guarda para la próxima vez; el original no se modifica.
+            Si cierras el visor, la preparación se detiene.
           </p>
+          <BackgroundToggle />
           {openExternal}
         </div>
       );
@@ -129,4 +131,40 @@ export function VideoStage({ id, thumb }: { id: number; thumb: string }) {
         </div>
       );
   }
+}
+
+/**
+ * Ofrece preparar los videos en segundo plano (ajuste `videoProxiesBackground`) para no tener
+ * que esperar con el visor abierto. Desaparece si ya está activado.
+ */
+function BackgroundToggle() {
+  const { backend } = useApp();
+  const call = useCall();
+  const [state, setState] = useState<"unknown" | "off" | "on" | "enabled">("unknown");
+  useEffect(() => {
+    let alive = true;
+    backend.settingsGet().then(
+      (s) => alive && setState(s.videoProxiesBackground ? "on" : "off"),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [backend]);
+  if (state === "unknown" || state === "on") return null;
+  if (state === "enabled") {
+    return <p className="video-state-note">Listo: los videos se prepararán en segundo plano mientras no haya una importación en curso.</p>;
+  }
+  return (
+    <button
+      className="btn btn-ghost btn-sm"
+      onClick={async () => {
+        const s = await call(() => backend.settingsGet());
+        if (!s) return;
+        if (await call(() => backend.settingsSet({ ...s, videoProxiesBackground: true }).then(() => true))) setState("enabled");
+      }}
+    >
+      Preparar los videos en segundo plano
+    </button>
+  );
 }

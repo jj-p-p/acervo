@@ -2,6 +2,7 @@
 // llama al backend según el paso.
 
 import type {
+  NearGroupView,
   ImportMode,
   ImportReport,
   JobProgress,
@@ -48,6 +49,8 @@ export type ImportAction =
   | { type: "removeSource"; path: string }
   | { type: "setMode"; mode: ImportMode }
   | { type: "start" }
+  /** Retoma un análisis sin terminar: reemplaza origen y modo y empieza a analizar. */
+  | { type: "resume"; sources: string[]; mode: ImportMode }
   | { type: "progress"; progress: JobProgress }
   | { type: "analyzed"; plan: PlanView }
   | { type: "planUpdated"; plan: PlanView }
@@ -58,7 +61,7 @@ export type ImportAction =
   | { type: "executed"; report: ImportReport }
   | { type: "reset" }
   // Rehidratación tras recargar la pantalla: el backend sigue con un trabajo o un plan.
-  | { type: "resume"; progress: JobProgress }
+  | { type: "resumeJob"; progress: JobProgress }
   | { type: "restorePlan"; plan: PlanView }
   | { type: "resumedEnded" }
   // El backend ya no tiene el plan (la importación se interrumpió a mitad de camino).
@@ -92,6 +95,9 @@ export function importReducer(s: ImportState, a: ImportAction): ImportState {
     case "start":
       if (s.step !== "select" || s.sources.length === 0) return s;
       return { ...s, step: "analyzing", progress: null, error: null, info: null, plan: null };
+    case "resume":
+      if (s.step !== "select" || a.sources.length === 0) return s;
+      return { ...s, sources: [...a.sources], mode: a.mode, moveConfirmed: false, step: "analyzing", progress: null, error: null, info: null, plan: null };
     case "progress":
       if (s.step !== "analyzing" && s.step !== "executing") return s;
       return { ...s, progress: a.progress };
@@ -109,7 +115,7 @@ export function importReducer(s: ImportState, a: ImportAction): ImportState {
     case "cancelled":
       if (s.step === "analyzing") return { ...s, step: "select", progress: null, resumed: false };
       return s;
-    case "resume": {
+    case "resumeJob": {
       if (a.progress.job !== "analyze" && a.progress.job !== "execute") return s;
       if (s.step !== "select" && !s.resumed) return s;
       const step: Step = a.progress.job === "analyze" ? "analyzing" : "executing";
@@ -203,4 +209,49 @@ const STAGES: Record<JobStage, string> = {
 export function stageLabel(stage: JobStage, mode: ImportMode | null = null): string {
   if (stage === "execute" && mode === "move") return "Moviendo y verificando";
   return STAGES[stage] ?? stage;
+}
+
+/** Análisis empezado y todavía no importado ni descartado (se guarda para retomarlo). */
+export interface PendingAnalysis {
+  sources: string[];
+  mode: ImportMode;
+}
+
+export const PENDING_ANALYSIS_KEY = "acervo.analisisPendiente";
+
+/** Lee lo guardado; cualquier cosa que no tenga la forma esperada se ignora. */
+export function parsePendingAnalysis(raw: string | null): PendingAnalysis | null {
+  if (!raw) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object") return null;
+  const o = v as { sources?: unknown; mode?: unknown };
+  if (o.mode !== "copy" && o.mode !== "move") return null;
+  if (!Array.isArray(o.sources)) return null;
+  const sources = o.sources.filter((x): x is string => typeof x === "string" && x.trim() !== "");
+  if (sources.length === 0) return null;
+  return { sources, mode: o.mode };
+}
+
+/**
+ * Aplica localmente la decisión de un grupo de parecidas (índices descartados) sin volver a
+ * pedir todos los grupos: los demás grupos se devuelven tal cual (misma referencia).
+ */
+export function applyNearDecision(groups: NearGroupView[], groupId: number, discard: number[]): NearGroupView[] {
+  const set = new Set(discard);
+  return groups.map((g) =>
+    g.id === groupId ? { ...g, members: g.members.map((m) => ({ ...m, discarded: set.has(m.index) })) } : g,
+  );
+}
+
+/** Texto de la barra fija de confirmación: "Se importan 48.210 (612 GB) · Clones: 9.344, no se tocan ahora". */
+export function confirmSummary(sum: PlanSummary, bytesText: string, countText: (n: number) => string): string {
+  const parts = [`Se importan ${countText(sum.toImport)} (${bytesText})`];
+  const clones = cloneCount(sum);
+  if (clones > 0) parts.push(`Clones: ${countText(clones)}, no se tocan ahora`);
+  return parts.join(" · ");
 }

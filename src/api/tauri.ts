@@ -44,7 +44,7 @@ export function createTauriBackend(): Backend {
     importPlanRows: (section, offset, limit) => invoke("import_plan_rows", { section, offset, limit }),
     importNearGroups: () => invoke("import_near_groups"),
     importSetNearDecision: (groupId, discard) => invoke("import_set_near_decision", { groupId, discard }),
-    importCloneFamilies: (offset, limit) => invoke("import_clone_families", { offset, limit }),
+    importCloneFamilies: (offset, limit, reason) => invoke("import_clone_families", { offset, limit, reason }),
     importSetRetention: (policy) => invoke("import_set_retention", { policy }),
     importSetMemberKept: (index, kept) => invoke("import_set_member_kept", { index, kept }),
     importSetMaster: (familyId, index) => invoke("import_set_master", { familyId, index }),
@@ -59,6 +59,7 @@ export function createTauriBackend(): Backend {
     // El contrato nombra el argumento `class` (palabra reservada en TS, por eso `cls` aquí).
     releaseGroups: (importBatchId, cls, offset, limit) =>
       invoke("release_groups", { importBatchId, class: cls, offset, limit }),
+    releasePending: () => invoke("release_pending"),
     releaseStage: (importBatchId, classes) => invoke("release_stage", { importBatchId, classes }),
     releaseDelete: (releaseBatchId, confirmCount) => invoke("release_delete", { releaseBatchId, confirmCount }),
     libraryVerify: () => invoke("library_verify"),

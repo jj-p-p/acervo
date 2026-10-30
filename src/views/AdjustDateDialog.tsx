@@ -2,7 +2,8 @@
 // del archivo, con vista previa.
 
 import { useEffect, useState } from "react";
-import type { AdjustPreview, DateAdjustment, ItemSummary, JobProgress } from "../api/types.ts";
+import type { AdjustPreview, AdjustReport, DateAdjustment, ItemSummary, JobProgress } from "../api/types.ts";
+import { trackJob } from "../jobStore.ts";
 import { useApp, useCall } from "../context.tsx";
 import { Dialog, JobProgressView, Notice } from "../components/ui.tsx";
 import { applyAdjustment, countAdjustable, fromDatetimeLocal, libraryStem, offsetSeconds, type Offset } from "../lib/datetime.ts";
@@ -10,6 +11,8 @@ import { basename, formatCapture, formatCount, plural } from "../lib/format.ts";
 
 /** Ítems que se consultan al backend para la vista previa de "fecha del nombre". */
 const NAME_PREVIEW_LIMIT = 500;
+/** Problemas que se listan al terminar. */
+const RESULT_SHOWN = 200;
 
 interface Props {
   ids: number[];
@@ -29,6 +32,7 @@ export function AdjustDateDialog({ ids, sample, onlyUndated = false, onClose, on
   const [offset, setOffset] = useState<Offset>({ negative: false, days: 0, hours: 0, minutes: 0, seconds: 0 });
   const [fixed, setFixed] = useState("");
   const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<AdjustReport | null>(null);
   const [progress, setProgress] = useState<JobProgress | null>(null);
   const [namePreview, setNamePreview] = useState<AdjustPreview[] | null>(null);
   const previewIds = ids.slice(0, NAME_PREVIEW_LIMIT).join(",");
@@ -79,17 +83,13 @@ export function AdjustDateDialog({ ids, sample, onlyUndated = false, onClose, on
     if (!adjustment) return;
     setProgress(null);
     setBusy(true);
-    const r = await call(() => backend.itemsAdjustDate(ids, adjustment));
+    const r = await call(() => trackJob("adjust", backend.itemsAdjustDate(ids, adjustment)));
     setBusy(false);
     setProgress(null);
     if (!r) return;
-    if (r.problems.length) {
-      window.alert(
-        `Se ajustaron ${r.renamed}. No se pudieron ajustar ${r.problems.length}:\n\n` +
-          r.problems.slice(0, 10).map((p) => `${p.path}: ${p.error}`).join("\n"),
-      );
-    }
-    onDone();
+    // Con problemas, el resultado se muestra en el mismo diálogo antes de cerrar.
+    if (r.problems.length) setResult(r);
+    else onDone();
   };
 
   const num = (key: keyof Omit<Offset, "negative">, label: string, max: number) => (
@@ -108,6 +108,47 @@ export function AdjustDateDialog({ ids, sample, onlyUndated = false, onClose, on
       />
     </label>
   );
+
+  if (result) {
+    return (
+      <Dialog
+        title="Resultado del ajuste de fecha"
+        icon="clock"
+        wide
+        onClose={onDone}
+        footer={
+          <button className="btn btn-primary" onClick={onDone}>
+            Cerrar
+          </button>
+        }
+      >
+        <div className="stack">
+          <Notice kind="warn">
+            <strong>
+              {plural(result.renamed, "elemento ajustado", "elementos ajustados")};{" "}
+              {plural(result.problems.length, "no se pudo ajustar", "no se pudieron ajustar")}.
+            </strong>
+            <span>Los que no se pudieron ajustar conservan su fecha y su nombre.</span>
+          </Notice>
+          <table className="rows">
+            <tbody>
+              {result.problems.slice(0, RESULT_SHOWN).map((p) => (
+                <tr key={p.path}>
+                  <td className="mono ellipsis selectable" title={p.path}>
+                    {p.path}
+                  </td>
+                  <td className="selectable">{p.error}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {result.problems.length > RESULT_SHOWN && (
+            <span className="muted">y {formatCount(result.problems.length - RESULT_SHOWN)} más.</span>
+          )}
+        </div>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog

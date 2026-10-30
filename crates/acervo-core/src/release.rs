@@ -606,6 +606,60 @@ fn staged_files(lib: &Library, batch: i64) -> Result<Vec<Staged>> {
     Ok(out)
 }
 
+/// Estado de un lote de liberación: lo que sigue preparado esperando la eliminación
+/// definitiva y lo que ya se eliminó. Permite terminar otro día una preparación.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleasePending {
+    pub release_batch_id: i64,
+    /// Lote de importación del que salieron los clones.
+    pub import_batch_id: i64,
+    /// Archivos preparados (trasladados) que todavía no se eliminaron ni se devolvieron.
+    pub staged: u64,
+    pub staged_bytes: u64,
+    /// Archivos ya eliminados definitivamente.
+    pub deleted: u64,
+    pub deleted_bytes: u64,
+}
+
+/// Lotes de liberación con algo preparado o eliminado, del más nuevo al más viejo. Solo lee
+/// el diario: no toca ningún archivo. Los lotes deshechos o todavía en curso no aparecen.
+pub fn release_pending(lib: &Library) -> Result<Vec<ReleasePending>> {
+    let conn = lib.db().conn();
+    let mut stmt = conn.prepare(
+        "SELECT b.id, b.parent_batch,
+                COALESCE(SUM(CASE WHEN o.kind = 'stage' AND NOT EXISTS (
+                    SELECT 1 FROM ops d WHERE d.batch_id = o.batch_id AND d.kind = 'delete'
+                      AND d.state = 'done' AND d.src = o.dst) THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN o.kind = 'stage' AND NOT EXISTS (
+                    SELECT 1 FROM ops d WHERE d.batch_id = o.batch_id AND d.kind = 'delete'
+                      AND d.state = 'done' AND d.src = o.dst) THEN o.size ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN o.kind = 'delete' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN o.kind = 'delete' THEN o.size ELSE 0 END), 0)
+         FROM batches b JOIN ops o ON o.batch_id = b.id AND o.state = 'done'
+         WHERE b.kind = 'release' AND b.state NOT IN ('undone', 'running')
+         GROUP BY b.id ORDER BY b.id DESC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(ReleasePending {
+            release_batch_id: r.get(0)?,
+            import_batch_id: r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+            staged: r.get::<_, i64>(2)? as u64,
+            staged_bytes: r.get::<_, i64>(3)? as u64,
+            deleted: r.get::<_, i64>(4)? as u64,
+            deleted_bytes: r.get::<_, i64>(5)? as u64,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let p = row?;
+        if p.staged > 0 || p.deleted > 0 {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
 /// `true` si `path` se preparó en `batch` y luego se eliminó definitivamente.
 pub fn was_deleted(lib: &Library, batch: i64, path: &str) -> Result<bool> {
     let n: i64 = lib.db().conn().query_row(

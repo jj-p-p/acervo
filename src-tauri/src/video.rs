@@ -218,6 +218,8 @@ impl Videos {
         let tmp = dir.join(format!("{}.{}-{seq}.tmp", video::proxy_file_name(&hash), std::process::id()));
         let (me, src, dir) = (self.clone(), src.to_path_buf(), dir.to_path_buf());
         let spawned = std::thread::Builder::new().name("acervo-copia-video".into()).spawn(move || {
+            // Mientras se prepara un video que se está mirando, el equipo no se suspende.
+            let _awake = (!background).then(crate::power::KeepAwake::new);
             let progress = job.progress.clone();
             let opts = TranscodeOptions { low_priority: background, ..TranscodeOptions::default() };
             // Un pánico en la conversión termina como error: el visor no queda esperando.

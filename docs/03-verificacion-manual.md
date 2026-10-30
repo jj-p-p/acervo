@@ -135,3 +135,23 @@ en vertical, un MTS de la a6000, un AVI y un MPG:
    el visor dice que el archivo está incompleto y ofrece "Abrir con la app de Windows".
 6. Ajustes, activar "Copias de video compatibles en segundo plano": con la app quieta, las
    copias aparecen de a una en la carpeta de la caché; al iniciar una importación se detienen.
+
+## 8. Mejorar calidad de videos (ADR-0022)
+
+Con una biblioteca de prueba (nunca la real) que tenga un MTS 1080i, un AVI o MPG de 576i y un
+3GP de teléfono de 176x144 o 320x240:
+
+1. En el panel de NVIDIA, "Mejora de video RTX", activar "Superresolución".
+2. Abrir el MTS en el visor y elegir "Mejorar calidad": el diálogo dice "Superresolución RTX
+   disponible en NVIDIA GeForce RTX 5060" y la vista previa muestra desentrelazar y el tamaño
+   de salida. Mejorar: el avance crece, Pausar espera al final del video y Cancelar lo detiene
+   sin dejar `.acervo-parcial` en la carpeta.
+3. Al terminar, el visor muestra la versión "(mejorada)"; en "Versiones de esta toma" pasar al
+   original y comparar: sin peine en los movimientos, menos ruido y bordes más definidos.
+4. Seleccionar el AVI y el 3GP en la biblioteca, "Mejorar calidad": se mejoran de a uno; el
+   registro dice para cada uno si la superresolución actuó. El 3GP muestra la nota de que se
+   agranda primero con el escalado común.
+5. Repetir con la superresolución apagada en el panel de NVIDIA: el resultado avisa que la
+   superresolución no cambió la imagen.
+6. Historial: deshacer el lote "Mejora de videos": las versiones desaparecen y los originales
+   siguen iguales (comparar su hash con `certutil -hashfile`).

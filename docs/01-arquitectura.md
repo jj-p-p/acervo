@@ -161,6 +161,9 @@ Los tipos compartidos viven en `crates/acervo-core/src/model.rs` y
   la interfaz no puede pedir archivos arbitrarios del disco.
 - Los videos que `<video>` no reproduce se convierten con Media Foundation a una copia H.264 +
   AAC en la caché de la app (`/proxy/<id>`), sin tocar el original (ADR-0021).
+- "Mejorar calidad" genera una versión nueva del video (desentrelazado, ruido, superresolución
+  RTX con el procesador de video D3D11) que entra a la biblioteca con diario y se deshace desde
+  el Historial; el original no se toca (ADR-0022).
 - Las rutas que vienen de la interfaz (carpetas de origen, biblioteca) se canonicalizan y se
   validan en Rust; las operaciones destructivas no existen como comando.
 - Sin `assetProtocol`, sin `shell` ni `fs` de Tauri; solo `dialog` (elegir carpetas) y

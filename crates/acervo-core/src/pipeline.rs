@@ -162,6 +162,15 @@ impl Budget {
     }
 }
 
+/// Reserva del presupuesto que se devuelve al soltarse, también ante un pánico (ADR-0024).
+struct Reserved<'a>(&'a Budget, u64);
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        self.0.release(self.1);
+    }
+}
+
 /// Un grupo de lectura: los archivos de un disco, en orden de ruta, y cuántos lectores.
 #[derive(Debug, PartialEq, Eq)]
 struct DiskGroup {
@@ -403,34 +412,43 @@ pub fn analyze(
                     Ok(item) => item,
                     Err(_) => break,
                 };
+                let reserved = Reserved(budget, item.reserved);
                 let file = slots[item.index].lock().unwrap().take().expect("cada archivo se procesa una vez");
                 if !cancel.wait_if_paused() {
                     // Se vacía la cola sin procesar para que los lectores terminen.
-                    budget.release(item.reserved);
                     continue;
                 }
                 let (size, detail) = (file.size, file.path.to_string_lossy().into_owned());
+                let path = file.path.clone();
                 let r = match item.payload {
-                    Ok(p) => {
-                        let a = process(file, p, ctx);
-                        if let Some(cache) = ctx.cache {
-                            let had_thumb = matches!(a.file.class, FileClass::Media(_))
-                                && a.media_kind().is_some()
-                                && thumb_path(ctx.thumbs_dir, &a.hash).is_file();
-                            cache.put(&a, had_thumb);
+                    // Un pánico con un archivo (un códec, un formato raro) es un error de ese
+                    // archivo, no el fin del análisis (ADR-0024).
+                    Ok(p) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| process(file, p, ctx))) {
+                        Ok(a) => {
+                            if let Some(cache) = ctx.cache {
+                                let had_thumb = matches!(a.file.class, FileClass::Media(_))
+                                    && a.media_kind().is_some()
+                                    && thumb_path(ctx.thumbs_dir, &a.hash).is_file();
+                                cache.put(&a, had_thumb);
+                            }
+                            match &a.meta_error {
+                                Some(e) => cancel.warn(&format!("Sin metadatos legibles en {detail}: {e}")),
+                                None => cancel.info(&format!("Analizado {detail}")),
+                            }
+                            Ok(a)
                         }
-                        match &a.meta_error {
-                            Some(e) => cancel.warn(&format!("Sin metadatos legibles en {detail}: {e}")),
-                            None => cancel.info(&format!("Analizado {detail}")),
+                        Err(_) => {
+                            let e = "fallo interno al analizar el archivo".to_string();
+                            cancel.error(&format!("No se pudo analizar {detail}: {e}"));
+                            Err((path, e))
                         }
-                        Ok(a)
-                    }
+                    },
                     Err(e) => {
                         cancel.error(&format!("No se pudo leer {detail}: {e}"));
-                        Err((file.path, e))
+                        Err((path, e))
                     }
                 };
-                budget.release(item.reserved);
+                drop(reserved);
                 *results[item.index].lock().unwrap() = Some(r);
                 let mut t = tally.lock().unwrap();
                 t.done += 1;

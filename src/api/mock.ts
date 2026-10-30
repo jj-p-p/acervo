@@ -35,12 +35,14 @@ import type {
   ReleaseCandidate,
   ReleaseClass,
   ReleaseOverview,
+  ReleasePending,
   Settings,
   ProxyStatus,
 } from "./types.ts";
 import { formatCivil, fromSeconds, parseCivil, shiftText, toSeconds } from "../lib/datetime.ts";
 import { fold } from "../lib/view.ts";
 import { groupByKeeper } from "../lib/release.ts";
+import { filterFamilies } from "../lib/clones.ts";
 import { DEFAULT_POLICY, evaluate, isValidPolicy, type VersionCandidate } from "../lib/retention.ts";
 
 // ------------------------------------------------------------------ utilidades
@@ -632,6 +634,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
   let facesPending = 412;
   const listeners = new Set<(p: JobProgress) => void>();
   const releaseStaged = new Map<number, number>();
+  const releaseInfo = new Map<number, ReleasePending>();
   const releaseOverview = (importBatchId: number): ReleaseOverview => ({
     importBatchId,
     classes: [
@@ -970,11 +973,14 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       recompute(plan);
       return plan.view;
     },
-    importCloneFamilies: async (offset, limit) => {
+    importCloneFamilies: async (offset, limit, reason) => {
       await sleep(60);
       if (!plan) throw new Error("No hay un plan en curso.");
       const p = plan;
-      const all = p.families.map((f) => familyView(f, p.view.retention)).filter((f) => f.members.length > 1);
+      const all = filterFamilies(
+        p.families.map((f) => familyView(f, p.view.retention)).filter((f) => f.members.length > 1),
+        reason,
+      );
       return { total: all.length, families: all.slice(offset, offset + limit) };
     },
     importSetRetention: async (policy) => {
@@ -1114,6 +1120,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       });
       releaseStaged.set(releaseBatchId, staged);
       const bytes = chosen.reduce((n, c) => n + c.bytes, 0);
+      releaseInfo.set(releaseBatchId, { releaseBatchId, importBatchId, staged, stagedBytes: bytes, deleted: 0, deletedBytes: 0 });
       return { releaseBatchId, staged, deleted: 0, bytes, skipped, cancelled: false };
     },
     releaseDelete: async (releaseBatchId, confirmCount) => {
@@ -1130,8 +1137,14 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
         await sleep(60);
       }
       releaseStaged.delete(releaseBatchId);
+      const info = releaseInfo.get(releaseBatchId);
+      if (info) releaseInfo.set(releaseBatchId, { ...info, staged: 0, stagedBytes: 0, deleted: staged, deletedBytes: info.stagedBytes });
       return { releaseBatchId, staged, deleted: staged, bytes: staged * 8_700_000, skipped: [], cancelled: false };
     },
+    releasePending: async () =>
+      [...releaseInfo.values()]
+        .filter((r) => db.batches.find((b) => b.id === r.releaseBatchId)?.state !== "undone")
+        .sort((a, b) => b.releaseBatchId - a.releaseBatchId),
 
     libraryVerify: async () => {
       // Simulación: todo coincide salvo el primer ítem, cuyo contenido cambió.

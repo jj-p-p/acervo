@@ -9,10 +9,13 @@ use acervo_core::library::Library;
 use acervo_core::model::{JobControl, LogLevel, Progress};
 use acervo_win::{WinFaceEngine, WinFs, WinPlatform};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::activity::{JobLog, LogBatch};
 use crate::config::{cache_dir, config_path, logs_dir, Config, Settings};
+use crate::power::KeepAwake;
+use crate::taskbar;
 use crate::session::ImportSession;
 
 /// Evento `job-progress` (contrato `JobProgress`).
@@ -76,6 +79,9 @@ pub struct AppState {
     /// Registro de actividad del trabajo en curso.
     job_log: Mutex<Option<Arc<JobLog>>>,
     busy: AtomicBool,
+    /// Último estado mostrado en la barra de tareas (porcentaje, pausa, título), para no
+    /// tocar la ventana en cada evento.
+    taskbar_shown: Mutex<Option<(Option<u8>, bool, String)>>,
     pub platform: WinPlatform,
     pub fs: WinFs,
     pub faces: Mutex<FaceSlot>,
@@ -100,12 +106,18 @@ impl Drop for LogGuard<'_> {
     }
 }
 
-/// Marca un trabajo largo en curso; lo libera al salir del alcance.
-pub struct BusyGuard<'a>(&'a AtomicBool);
+/// Marca un trabajo largo en curso; lo libera al salir del alcance (también si el trabajo
+/// entra en pánico). Mientras existe, el equipo no entra en suspensión y la barra de tareas
+/// muestra el avance; al soltarlo todo vuelve a la normalidad.
+pub struct BusyGuard<'a> {
+    state: &'a AppState,
+    _awake: KeepAwake,
+}
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.state.busy.store(false, Ordering::SeqCst);
+        self.state.clear_taskbar();
     }
 }
 
@@ -124,6 +136,7 @@ impl AppState {
             last_progress: Mutex::new(None),
             job_log: Mutex::new(None),
             busy: AtomicBool::new(false),
+            taskbar_shown: Mutex::new(None),
             platform: WinPlatform,
             fs: WinFs,
             faces: Mutex::new(FaceSlot::default()),
@@ -205,14 +218,53 @@ impl AppState {
         self.cancel.store(false, Ordering::SeqCst);
         self.cancel.set_paused(false);
         *self.last_progress.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        Ok(BusyGuard(&self.busy))
+        Ok(BusyGuard { state: self, _awake: KeepAwake::new() })
     }
 
     pub fn emit_progress(&self, mut p: JobProgress) {
         p.paused = self.cancel.is_paused();
         *self.last_progress.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
+        if self.is_busy() {
+            self.show_taskbar(&p);
+        }
         if let Some(app) = self.app.get() {
             let _ = app.emit("job-progress", p);
+        }
+    }
+
+    /// Porcentaje en el botón de la barra de tareas y en el título de la ventana. Solo toca la
+    /// ventana cuando cambia lo que se ve.
+    fn show_taskbar(&self, p: &JobProgress) {
+        let pct = taskbar::percent(p);
+        let title = taskbar::title(p);
+        let next = (pct, p.paused, title.clone());
+        {
+            let mut shown = self.taskbar_shown.lock().unwrap_or_else(|e| e.into_inner());
+            if shown.as_ref() == Some(&next) {
+                return;
+            }
+            *shown = Some(next);
+        }
+        let Some(win) = self.app.get().and_then(|a| a.get_webview_window("main")) else {
+            return;
+        };
+        let status = match (pct, p.paused) {
+            (_, true) => ProgressBarStatus::Paused,
+            (None, false) => ProgressBarStatus::Indeterminate,
+            (Some(_), false) => ProgressBarStatus::Normal,
+        };
+        let _ = win.set_progress_bar(ProgressBarState { status: Some(status), progress: pct.map(u64::from) });
+        let _ = win.set_title(&title);
+    }
+
+    fn clear_taskbar(&self) {
+        let had = self.taskbar_shown.lock().unwrap_or_else(|e| e.into_inner()).take().is_some();
+        if !had {
+            return;
+        }
+        if let Some(win) = self.app.get().and_then(|a| a.get_webview_window("main")) {
+            let _ = win.set_progress_bar(ProgressBarState { status: Some(ProgressBarStatus::None), progress: None });
+            let _ = win.set_title(taskbar::APP_TITLE);
         }
     }
 

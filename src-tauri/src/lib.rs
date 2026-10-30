@@ -5,10 +5,12 @@ pub mod activity;
 pub mod commands;
 pub mod config;
 pub mod crashlog;
+pub mod power;
 pub mod protocol;
 pub mod serve;
 pub mod session;
 pub mod state;
+pub mod taskbar;
 pub mod video;
 pub mod worker;
 
@@ -87,6 +89,7 @@ pub fn run() {
             commands::batch_undo,
             commands::release_overview,
             commands::release_groups,
+            commands::release_pending,
             commands::release_stage,
             commands::release_delete,
             commands::library_verify,

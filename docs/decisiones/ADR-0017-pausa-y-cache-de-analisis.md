@@ -136,3 +136,20 @@ mientras dura:
   (`analysis_cache/tests.rs`, `tests/e2e_cache.rs`); lotes, tope y rotación del registro
   (`src-tauri/src/activity/tests.rs`); tiempo restante en pausa y registro en la interfaz
   (`eta.test.ts`, `activityLog.test.ts`).
+
+## Trabajos largos visibles fuera de su pantalla (2026-10-29)
+
+- Mientras un trabajo largo reserva `begin_job` (análisis, importación, deshacer, liberar,
+  verificar) el equipo no entra en suspensión: el guardián del trabajo llama a
+  `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` en el hilo del trabajo y lo
+  restablece al soltarse, también si el trabajo entra en pánico (`src-tauri/src/power.rs`).
+  Las conversiones de video que el usuario espera en el visor hacen lo mismo. Se usa la
+  función de Win32 directamente, sin dependencias nuevas.
+- El avance se ve con la ventana minimizada: porcentaje en el botón de la barra de tareas
+  (`set_progress_bar`, en pausa con el estado "Paused") y en el título, "42 % · Importando ·
+  Acervo" (`src-tauri/src/taskbar.rs`, con los mismos pesos de etapa que la interfaz). Solo se
+  toca la ventana cuando cambia lo que se ve, y al terminar vuelve a "Acervo".
+- En la interfaz, el trabajo en curso vive fuera de las pantallas (`src/jobStore.ts`): la barra
+  lateral muestra el avance junto a la sección del trabajo, "Cambiar de biblioteca" se
+  deshabilita mientras corre y Cancelar pide confirmación tras un minuto de trabajo,
+  explicando qué queda hecho.

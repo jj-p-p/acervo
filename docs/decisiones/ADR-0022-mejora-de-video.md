@@ -76,9 +76,13 @@ Media Foundation (lector)  ->  NV12 en memoria, al tamaño codificado, ya girado
   que la superresolución actúe (diferencia medida 2,97).
 
 **Comprobación por video**: aceptar la extensión no garantiza que actúe (por ejemplo, con la
-"Mejora de video RTX: superresolución" apagada en el panel de NVIDIA). En el tercer cuadro se
-procesa la misma entrada con un procesador gemelo sin la extensión y se comparan las salidas
-(`mean_abs_diff > 0,05`). El informe y el registro dicen si la superresolución actuó; si no,
+"Mejora de video RTX: superresolución" apagada en el panel de NVIDIA). Además, **el controlador
+la aplica a un solo video a la vez**: medido con dos mejoras simultáneas, una actúa y la otra
+sale igual al escalado común. Un video reproducido a la vez en otra app (o en el visor, si
+WebView2 usa la superresolución) puede quitársela a la mejora. Por eso, en el tercer cuadro y
+luego uno de cada 300 se procesa la misma entrada con un procesador gemelo sin la extensión y
+se comparan las salidas (`mean_abs_diff > 0,05`); se informa el mayor efecto medido (un cuadro
+negro o liso da 0 aunque actúe). El informe y el registro dicen si la superresolución actuó; si no,
 la interfaz sugiere revisar el panel de NVIDIA.
 
 ### 3. Sin superresolución
@@ -160,6 +164,8 @@ Pausar/Cancelar y el registro. Al terminar en el visor se abre la versión mejor
 - La cadencia no se duplica al desentrelazar (50i sale 25p).
 - La superresolución RTX necesita el ajuste del panel de NVIDIA y no actúa por debajo de unos
   480x360 (de ahí la etapa previa); la calidad final con entradas muy chicas es limitada.
+- La superresolución RTX se aplica a un solo video a la vez en todo el equipo; las pruebas de
+  integración que la usan corren de a una.
 - La extensión de Intel no está probada en hardware Intel.
 - Subtítulos, pistas extra y metadatos del contenedor no se copian (la fecha y el resto quedan
   en la base y en el `.xmp`).

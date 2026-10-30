@@ -33,5 +33,6 @@ pub mod faces;
 pub mod video_faces;
 pub mod geo;
 pub mod video;
+pub mod enhance;
 
 pub use model::*;

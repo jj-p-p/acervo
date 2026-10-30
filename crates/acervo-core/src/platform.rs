@@ -135,6 +135,15 @@ pub trait FsOps: Send + Sync {
         self.copy_no_replace(src, dst)
     }
 
+    /// Como [`FsOps::copy_no_replace_unflushed`], y además devuelve el BLAKE3 del contenido
+    /// de la copia. Las implementaciones reales lo calculan con los bytes que leen del origen
+    /// y escriben, mientras copian ([`crate::hash::copy_new_file_hashed`]), sin releer la
+    /// copia (ADR-0023). Por defecto, copia y luego `hash_file(dst)`.
+    fn copy_no_replace_unflushed_hashed(&self, src: &Path, dst: &Path) -> io::Result<Hash32> {
+        self.copy_no_replace_unflushed(src, dst)?;
+        self.hash_file(dst)
+    }
+
     /// Relee `copy` del disco físico (sin caché) y la compara byte a byte con `original`.
     /// Por defecto, `hash_file_uncached(copy)` más `files_equal(original, copy)`; las
     /// implementaciones reales lo hacen en una sola pasada
@@ -194,6 +203,10 @@ impl FsOps for StdFs {
 
     fn copy_no_replace_unflushed(&self, src: &Path, dst: &Path) -> io::Result<()> {
         crate::hash::copy_new_file(src, dst, false)
+    }
+
+    fn copy_no_replace_unflushed_hashed(&self, src: &Path, dst: &Path) -> io::Result<Hash32> {
+        crate::hash::copy_new_file_hashed(src, dst)
     }
 
     fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<CopyCheck> {

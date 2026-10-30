@@ -2,8 +2,10 @@
 //!
 //! Garantías:
 //! - Ningún destino existente se reemplaza (`copy_no_replace`, `rename_no_replace`).
-//! - Toda copia se verifica releyendo el destino y comparando el BLAKE3 antes de darla por
-//!   buena; el destino final solo aparece por renombre desde `.acervo-parcial`.
+//! - Toda copia se verifica comparando su BLAKE3 con el del análisis antes de darla por buena
+//!   (al copiar, releyendo el destino; al mover entre volúmenes, con los bytes copiados, que
+//!   después se releen del disco físico antes de quitar el origen; ADR-0023); el destino
+//!   final solo aparece por renombre desde `.acervo-parcial`.
 //! - Mover en el mismo volumen es un renombre, que no toca los datos: antes y después se
 //!   comprueba que tamaño y fecha de modificación son los del análisis (o, si el análisis no
 //!   tiene la fecha, se relee el archivo y se compara el BLAKE3); si no, el archivo queda en
@@ -372,7 +374,13 @@ impl Drop for StopOnPanic<'_> {
 
 /// Copia verificada `src → <dst>.acervo-parcial → <dst>`. Si algo falla, limpia el parcial
 /// propio (por la salvaguarda) y devuelve el error.
-fn verified_copy(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()> {
+///
+/// Al copiar, la copia se relee y su BLAKE3 se compara con el del análisis. Al mover entre
+/// volúmenes, el BLAKE3 se calcula mientras se copia, sobre los bytes leídos del origen y
+/// escritos (ADR-0023): esa relectura solo leía la caché del sistema (o, en un archivo más
+/// grande que la caché, el disco entero otra vez), y la verificación que de verdad lee el
+/// disco físico viene después, antes de quitar el origen, comparando byte a byte con él.
+fn verified_copy(ctx: &Ctx, i: usize, action: Action, dst_rel: &str, hash: Hash32) -> Result<()> {
     let (lib, fs) = (ctx.lib, ctx.fs);
     let src = &ctx.plan.entries[i].source;
     let dst = lib.abs(dst_rel);
@@ -386,19 +394,29 @@ fn verified_copy(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()>
     // Turno del disco de origen solo mientras se leen sus datos.
     let copied = {
         let _slot = ctx.disks.slots[ctx.disks.of_entry[i]].enter();
-        fs.copy_no_replace_unflushed(src, &tmp)
-    };
-    if let Err(e) = copied {
-        // Un parcial que ya estaba (AlreadyExists) no es de esta copia: no se toca.
-        if e.kind() != std::io::ErrorKind::AlreadyExists && fs.exists(&tmp) {
-            let _ = remove_own_file(lib, fs, ctx.batch, dst_rel, OwnFile::Partial);
+        if action == Action::CrossMove {
+            fs.copy_no_replace_unflushed_hashed(src, &tmp).map(Some)
+        } else {
+            fs.copy_no_replace_unflushed(src, &tmp).map(|()| None)
         }
-        return Err(e.into());
-    }
+    };
+    let written = match copied {
+        Ok(h) => h,
+        Err(e) => {
+            // Un parcial que ya estaba (AlreadyExists) no es de esta copia: no se toca.
+            if e.kind() != std::io::ErrorKind::AlreadyExists && fs.exists(&tmp) {
+                let _ = remove_own_file(lib, fs, ctx.batch, dst_rel, OwnFile::Partial);
+            }
+            return Err(e.into());
+        }
+    };
     let result = (|| -> Result<()> {
         // Los datos al disco físico antes de verificar (revisión, hallazgo 2).
         fs.flush_file(&tmp)?;
-        let got = fs.hash_file(&tmp)?;
+        let got = match written {
+            Some(h) => h,
+            None => fs.hash_file(&tmp)?,
+        };
         if got != hash {
             return Err(Error::Invalid(
                 "la copia no coincide con el original (el archivo cambió desde el análisis o la copia falló)".into(),
@@ -836,7 +854,7 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
 
     // b. Disco.
     let disk = match action {
-        Action::Copy | Action::CrossMove => verified_copy(ctx, i, &dst_rel, e.hash),
+        Action::Copy | Action::CrossMove => verified_copy(ctx, i, action, &dst_rel, e.hash),
         Action::Move => verified_move(ctx, i, &dst_rel, e.hash),
     };
 

@@ -211,6 +211,10 @@ impl FsOps for WinFs {
         acervo_core::hash::copy_new_file(src, dst, false)
     }
 
+    fn copy_no_replace_unflushed_hashed(&self, src: &Path, dst: &Path) -> io::Result<Hash32> {
+        acervo_core::hash::copy_new_file_hashed(src, dst)
+    }
+
     fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<acervo_core::platform::CopyCheck> {
         acervo_core::hash::check_copy_uncached(copy, original)
     }

@@ -4,6 +4,7 @@
 
 mod util;
 
+pub mod enhance;
 pub mod fs;
 pub mod ml;
 pub mod orient;

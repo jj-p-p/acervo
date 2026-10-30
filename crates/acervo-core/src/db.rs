@@ -285,6 +285,28 @@ impl Db {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Ejecuta `f` en una transacción cuyo cierre no espera al disco (`synchronous=NORMAL`
+    /// solo para ella; ADR-0023). En WAL la base nunca queda inconsistente, pero un corte de
+    /// luz puede deshacer esta transacción: úsese SOLO para marcar como hecha una operación
+    /// cuyo resultado la recuperación vuelve a comprobar en el disco (una operación
+    /// pendiente se da por hecha si el disco lo confirma). La siguiente transacción normal
+    /// lleva también esta al disco.
+    pub fn relaxed_tx<T>(&self, f: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T>) -> Result<T> {
+        let mut conn = self.conn();
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        let result = (|| -> Result<T> {
+            let tx = conn.transaction()?;
+            let v = f(&tx)?;
+            tx.commit()?;
+            Ok(v)
+        })();
+        // Siempre vuelve a FULL, también si la transacción falló.
+        let restored = conn.pragma_update(None, "synchronous", "FULL");
+        let v = result?;
+        restored?;
+        Ok(v)
+    }
+
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn()
@@ -664,6 +686,32 @@ pub fn rel_stem(rel: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relaxed_tx_commits_and_always_restores_full_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = super::Db::open(&dir.path().join("a.db")).unwrap();
+        let sync = |db: &super::Db| -> i64 { db.conn().query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap() };
+        assert_eq!(sync(&db), 2, "FULL al abrir");
+        db.relaxed_tx(|tx| {
+            tx.execute("INSERT INTO settings (key, value) VALUES ('a', '1')", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(sync(&db), 2, "vuelve a FULL");
+        // Un error dentro deshace la transacción y también vuelve a FULL.
+        let err = db.relaxed_tx(|tx| {
+            tx.execute("INSERT INTO settings (key, value) VALUES ('b', '2')", [])?;
+            Err::<(), _>(super::Error::Invalid("falla".into()))
+        });
+        assert!(err.is_err());
+        assert_eq!(sync(&db), 2);
+        drop(db);
+        // Lo confirmado está en la base al reabrir; lo fallido no.
+        let db = super::Db::open(&dir.path().join("a.db")).unwrap();
+        assert_eq!(db.setting("a").unwrap().as_deref(), Some("1"));
+        assert_eq!(db.setting("b").unwrap(), None);
+    }
+
     use super::*;
 
     #[test]

@@ -578,3 +578,50 @@ pub fn list_files(root: &Path) -> Vec<String> {
     out.sort();
     out
 }
+
+/// `StdFs` tal cual (las funciones reales de `acervo_core::hash`, incluida la copia con hash
+/// y la verificación sin caché), pero con el origen en "otro volumen": la importación en modo
+/// mover copia, verifica byte a byte y elimina el origen (ADR-0023).
+pub struct CrossFs;
+
+impl FsOps for CrossFs {
+    fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        StdFs.copy_no_replace(src, dst)
+    }
+    fn copy_no_replace_unflushed(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        StdFs.copy_no_replace_unflushed(src, dst)
+    }
+    fn copy_no_replace_unflushed_hashed(&self, src: &Path, dst: &Path) -> io::Result<Hash32> {
+        StdFs.copy_no_replace_unflushed_hashed(src, dst)
+    }
+    fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<acervo_core::platform::CopyCheck> {
+        StdFs.check_copy(copy, original)
+    }
+    fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        StdFs.rename_no_replace(src, dst)
+    }
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        StdFs.remove_file(path)
+    }
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        StdFs.create_dir_all(path)
+    }
+    fn same_volume(&self, _: &Path, _: &Path) -> io::Result<bool> {
+        Ok(false)
+    }
+    fn free_space(&self, _: &Path) -> io::Result<u64> {
+        Ok(u64::MAX / 2)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        StdFs.exists(path)
+    }
+    fn hash_file(&self, path: &Path) -> io::Result<Hash32> {
+        StdFs.hash_file(path)
+    }
+    fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool> {
+        StdFs.files_equal(a, b)
+    }
+    fn file_stamp(&self, path: &Path) -> io::Result<acervo_core::platform::FileStamp> {
+        StdFs.file_stamp(path)
+    }
+}

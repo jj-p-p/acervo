@@ -89,7 +89,7 @@ export function reportSummary(r: EnhanceReport): { kind: "ok" | "warn"; title: s
   const idle = r.enhanced.filter((e) => /Superresolución/.test(e.upscaler) && !e.superResolutionEngaged).length;
   if (idle > 0) {
     lines.push(
-      `En ${plural(idle, "video", "videos")} la superresolución no cambió la imagen. Revisa que "Superresolución" esté activada en la mejora de video RTX del panel de NVIDIA.`,
+      `En ${plural(idle, "video", "videos")} la superresolución no cambió la imagen. Revisa que "Superresolución" esté activada en la mejora de video RTX del panel de NVIDIA y no reproduzcas otros videos mientras se mejoran: el controlador la aplica a un solo video a la vez.`,
     );
   }
   for (const p of r.problems.slice(0, 10)) lines.push(`${p.path}: ${p.error}`);

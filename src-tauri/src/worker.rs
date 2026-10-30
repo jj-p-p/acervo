@@ -276,9 +276,22 @@ pub fn limit_videos(items: &mut Vec<WorkItem>) {
     }
 }
 
+/// Si el trabajo en segundo plano (lugares, miniaturas, caras) puede avanzar: no mientras
+/// corre un trabajo sobre los archivos (ADR-0023).
+pub fn background_allowed(job_running: bool) -> bool {
+    !job_running
+}
+
 /// Un paso de trabajo. `true` si hizo algo (para seguir sin esperar).
 fn step(state: &AppState) -> bool {
     let Some((lib, generation)) = state.library_with_generation() else { return false };
+    // Mientras corre un trabajo (análisis, importación, deshacer, liberar espacio), nada en
+    // segundo plano: leer fotos y videos de la biblioteca o escribir en su base movería el
+    // cabezal del disco de la biblioteca y frenaría el trabajo (ADR-0023). Se retoma solo.
+    if !background_allowed(state.is_busy()) {
+        crate::video::background_pass(state);
+        return false;
+    }
     let mut did = false;
     if let Some(geo) = state.geo() {
         did |= place_pass(&lib, geo) > 0;
@@ -303,7 +316,10 @@ fn step(state: &AppState) -> bool {
     state.faces_running.store(true, Ordering::Relaxed);
     let faces_dir = state.faces_dir();
     for it in &items {
-        if state.generation.load(Ordering::SeqCst) != generation || state.faces_paused.load(Ordering::Relaxed) {
+        if state.generation.load(Ordering::SeqCst) != generation
+            || state.faces_paused.load(Ordering::Relaxed)
+            || !background_allowed(state.is_busy())
+        {
             break;
         }
         let st = match faces_for_item(&lib, &state.platform, engine.as_ref(), it, &faces_dir) {
@@ -327,6 +343,12 @@ mod tests {
 
     fn row(id: i64, e: &[f32], person: Option<i64>, cluster: Option<i64>, dismissed: bool) -> FaceRow {
         FaceRow { id, item_id: id, embedding: e.to_vec(), person_id: person, cluster_id: cluster, dismissed, auto_assigned: false }
+    }
+
+    #[test]
+    fn background_work_waits_while_a_job_runs() {
+        assert!(!background_allowed(true), "con un trabajo en curso no se lee la biblioteca");
+        assert!(background_allowed(false));
     }
 
     const A: [f32; 3] = [1.0, 0.0, 0.0];

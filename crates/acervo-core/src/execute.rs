@@ -1147,6 +1147,12 @@ fn finish_undo(lib: &Library, op: &Op) -> Result<()> {
                 tx.execute("DELETE FROM items WHERE id = ?1", [it])?;
             }
         }
+        "generate" => {
+            if let Some(it) = op.item_id {
+                tx.execute("DELETE FROM items WHERE id = ?1", [it])?;
+            }
+            crate::derived::unlink_family(&tx, op.data.as_deref())?;
+        }
         "rename" => {
             if let Some(c) = op.companion_id {
                 tx.execute("UPDATE companions SET rel_path = ?1 WHERE id = ?2", params![op.src, c])?;
@@ -1180,6 +1186,10 @@ fn revert_on_disk(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<bool> {
     match op.kind.as_str() {
         "copy" => {
             remove_own_file(lib, fs, op.batch, &op.dst, OwnFile::VerifiedCopy(op.hash))?;
+            Ok(true)
+        }
+        "generate" => {
+            remove_own_file(lib, fs, op.batch, &op.dst, OwnFile::Generated(op.hash))?;
             Ok(true)
         }
         "remove_source" => {
@@ -1349,9 +1359,17 @@ fn volume_present(p: &Path) -> bool {
 
 /// Primer lote posterior a `batch` con operaciones hechas sobre sus mismos ítems.
 fn later_batch(lib: &Library, batch: i64) -> Result<Option<i64>> {
+    // También cuenta un lote que generó una versión a partir de un ítem de este lote
+    // (ADR-0022): la versión mejorada se deshace antes que la importación de su original.
     Ok(lib.db().conn().query_row(
-        "SELECT MIN(o2.batch_id) FROM ops o1 JOIN ops o2 ON o2.item_id = o1.item_id
-         WHERE o1.batch_id = ?1 AND o1.state = 'done' AND o2.batch_id > ?1 AND o2.state = 'done'",
+        "SELECT MIN(b) FROM (
+           SELECT o2.batch_id AS b FROM ops o1 JOIN ops o2 ON o2.item_id = o1.item_id
+            WHERE o1.batch_id = ?1 AND o1.state = 'done' AND o2.batch_id > ?1 AND o2.state = 'done'
+           UNION ALL
+           SELECT g.batch_id FROM ops g
+            WHERE g.kind = 'generate' AND g.state = 'done' AND g.batch_id > ?1
+              AND EXISTS (SELECT 1 FROM ops o1 WHERE o1.item_id = json_extract(g.data, '$.source_item')
+                            AND o1.batch_id = ?1 AND o1.state = 'done'))",
         [batch],
         |r| r.get(0),
     )?)
@@ -1421,6 +1439,27 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
     let dst = op_dst(lib, op);
     let src = op_src(lib, op);
     match op.kind.as_str() {
+        "generate" => {
+            // Completa solo si el hash ya está en el diario (se registra antes de renombrar) y
+            // el destino lo tiene; si no, se descarta el parcial y el ítem pendiente.
+            let complete = !crate::derived::unhashed(&op.hash)
+                && fs.exists(&dst)
+                && fs.hash_file(&dst).map(|h| h == op.hash).unwrap_or(false);
+            if fs.exists(&partial_path(lib, &op.dst)) {
+                remove_own_file(lib, fs, op.batch, &op.dst, OwnFile::Partial)?;
+            }
+            if complete {
+                mark_pending_done(lib, op)?;
+                report.completed += 1;
+            } else {
+                mark_pending_failed(lib, op, "interrumpida antes de terminar la versión generada")?;
+                let mut conn = lib.db().conn();
+                let tx = conn.transaction()?;
+                crate::derived::unlink_family(&tx, op.data.as_deref())?;
+                tx.commit()?;
+                report.failed += 1;
+            }
+        }
         "copy" => {
             let complete = fs.exists(&dst) && fs.hash_file(&dst).map(|h| h == op.hash).unwrap_or(false);
             if fs.exists(&partial_path(lib, &op.dst)) {
@@ -1513,6 +1552,7 @@ fn recover_undoing(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
     let dst = op_dst(lib, op);
     let reverted = match op.kind.as_str() {
         "copy" => !fs.exists(&dst),
+        "generate" => !fs.exists(&dst),
         "remove_source" => {
             // Devuelto solo si el origen está completo; un parcial propio se descarta.
             let src = op_src(lib, op);

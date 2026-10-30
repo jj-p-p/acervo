@@ -26,10 +26,10 @@ pub const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Media Foundation iniciado en este hilo; se apaga al salir del alcance. Debe declararse
 /// antes que cualquier objeto de Media Foundation para soltarse después de ellos.
-struct MfSession;
+pub(crate) struct MfSession;
 
 impl MfSession {
-    fn start() -> io::Result<Self> {
+    pub(crate) fn start() -> io::Result<Self> {
         ensure_com();
         unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }.map_err(to_io)?;
         Ok(MfSession)
@@ -46,7 +46,7 @@ impl Drop for MfSession {
 
 /// Corre `f` en un hilo propio y espera como mucho `timeout`. Un pánico dentro se convierte
 /// en error.
-fn with_timeout<T: Send + 'static>(
+pub(crate) fn with_timeout<T: Send + 'static>(
     timeout: Duration,
     what: &'static str,
     f: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -175,15 +175,15 @@ pub fn audio_codec(subtype: &GUID) -> AudioCodec {
     }
 }
 
-fn hi_lo(v: u64) -> (u32, u32) {
+pub(crate) fn hi_lo(v: u64) -> (u32, u32) {
     ((v >> 32) as u32, v as u32)
 }
 
-fn pack(hi: u32, lo: u32) -> u64 {
+pub(crate) fn pack(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
 
-fn open_reader(path: &Path, attrs: Option<&IMFAttributes>) -> io::Result<IMFSourceReader> {
+pub(crate) fn open_reader(path: &Path, attrs: Option<&IMFAttributes>) -> io::Result<IMFSourceReader> {
     let meta = std::fs::metadata(path)?;
     if !meta.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "no es un archivo"));
@@ -203,7 +203,7 @@ fn open_reader(path: &Path, attrs: Option<&IMFAttributes>) -> io::Result<IMFSour
 }
 
 /// Índices de la primera pista de video y de audio.
-fn find_streams(reader: &IMFSourceReader) -> (Option<u32>, Option<u32>) {
+pub(crate) fn find_streams(reader: &IMFSourceReader) -> (Option<u32>, Option<u32>) {
     let (mut video, mut audio) = (None, None);
     for i in 0..64u32 {
         let Ok(t) = (unsafe { reader.GetNativeMediaType(i, 0) }) else { break };
@@ -217,7 +217,7 @@ fn find_streams(reader: &IMFSourceReader) -> (Option<u32>, Option<u32>) {
     (video, audio)
 }
 
-fn duration_of(reader: &IMFSourceReader) -> u64 {
+pub(crate) fn duration_of(reader: &IMFSourceReader) -> u64 {
     unsafe {
         let Ok(mut pv) = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) else {
             return 0;
@@ -233,7 +233,7 @@ fn duration_of(reader: &IMFSourceReader) -> u64 {
 /// describe como la rotación antihoraria que tiene el contenido, que es el giro horario que
 /// hay que aplicarle para verlo derecho (un teléfono en vertical da 90). La prueba
 /// `rotated_phone_video_comes_out_upright` fija este sentido con un archivo real.
-fn rotation_of(t: &IMFMediaType) -> u32 {
+pub(crate) fn rotation_of(t: &IMFMediaType) -> u32 {
     normalize_rotation(unsafe { t.GetUINT32(&MF_MT_VIDEO_ROTATION) }.unwrap_or(0) as i64)
 }
 
@@ -353,13 +353,13 @@ struct Plan {
     audio_in: Option<IMFMediaType>,
 }
 
-fn attributes(n: u32) -> windows::core::Result<IMFAttributes> {
+pub(crate) fn attributes(n: u32) -> windows::core::Result<IMFAttributes> {
     let mut a = None;
     unsafe { MFCreateAttributes(&mut a, n)? };
     a.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER))
 }
 
-fn pcm_type(rate: u32, channels: u32) -> windows::core::Result<IMFMediaType> {
+pub(crate) fn pcm_type(rate: u32, channels: u32) -> windows::core::Result<IMFMediaType> {
     unsafe {
         let t = MFCreateMediaType()?;
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -459,7 +459,7 @@ fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
     Ok(Plan { duration: duration_of(&reader), reader, v_index, a_index, dw, dh, stride, rotation, fps, audio_in })
 }
 
-fn video_type(subtype: &GUID, w: u32, h: u32, fps: (u32, u32)) -> windows::core::Result<IMFMediaType> {
+pub(crate) fn video_type(subtype: &GUID, w: u32, h: u32, fps: (u32, u32)) -> windows::core::Result<IMFMediaType> {
     unsafe {
         let t = MFCreateMediaType()?;
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -554,7 +554,7 @@ fn frame_bytes(sample: &IMFSample, p: &Plan) -> Result<Vec<u8>, Failure> {
     }
 }
 
-fn nv12_sample(bytes: &[u8], time: i64, duration: i64) -> windows::core::Result<IMFSample> {
+pub(crate) fn nv12_sample(bytes: &[u8], time: i64, duration: i64) -> windows::core::Result<IMFSample> {
     unsafe {
         let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
         let mut ptr = std::ptr::null_mut();
@@ -697,20 +697,39 @@ pub fn transcode(
     cancel: Arc<AtomicBool>,
     progress: Arc<dyn Fn(f64) + Send + Sync>,
 ) -> io::Result<TranscodeReport> {
+    let (src, dst) = (src.to_path_buf(), dst.to_path_buf());
+    let c = cancel.clone();
+    watched("acervo-conversion-video", opts.stall_timeout, opts.low_priority, cancel, progress, move |tick| {
+        transcode_now(&src, &dst, opts, &c, tick)
+    })
+}
+
+/// Corre `work` en un hilo propio y vigila que avance: `work` recibe la función de avance, y
+/// cada llamada cuenta como latido. Si pasa `stall` sin latidos, cancela y devuelve error sin
+/// esperar al hilo (Media Foundation puede quedar bloqueado con un archivo dañado); si se
+/// canceló y el hilo no devuelve en 5 s, tampoco se lo espera. Un pánico se vuelve error.
+pub(crate) fn watched<T: Send + 'static>(
+    name: &str,
+    stall: Duration,
+    low_priority: bool,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<dyn Fn(f64) + Send + Sync>,
+    work: impl FnOnce(&dyn Fn(f64)) -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
     let start = Instant::now();
     let beat = Arc::new(AtomicU64::new(0));
     let (tx, rx) = mpsc::channel();
     {
-        let (src, dst, cancel, beat) = (src.to_path_buf(), dst.to_path_buf(), cancel.clone(), beat.clone());
-        std::thread::Builder::new().name("acervo-conversion-video".into()).spawn(move || {
-            if opts.low_priority {
+        let beat = beat.clone();
+        std::thread::Builder::new().name(name.into()).spawn(move || {
+            if low_priority {
                 background_priority();
             }
             let tick = |f: f64| {
                 beat.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
                 progress(f);
             };
-            let r = catch_unwind(AssertUnwindSafe(|| transcode_now(&src, &dst, opts, &cancel, &tick)))
+            let r = catch_unwind(AssertUnwindSafe(|| work(&tick)))
                 .unwrap_or_else(|_| Err(io::Error::other("fallo interno de Media Foundation")));
             let _ = tx.send(r);
         })?;
@@ -721,11 +740,11 @@ pub fn transcode(
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("la conversión terminó de forma inesperada")),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let idle = start.elapsed().saturating_sub(Duration::from_millis(beat.load(Ordering::Relaxed)));
-                if idle > opts.stall_timeout {
+                if idle > stall {
                     cancel.store(true, Ordering::Relaxed);
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        format!("la conversión no avanzó en {} s; el archivo puede estar dañado", opts.stall_timeout.as_secs()),
+                        format!("la conversión no avanzó en {} s; el archivo puede estar dañado", stall.as_secs()),
                     ));
                 }
                 if cancel.load(Ordering::Relaxed) && idle > Duration::from_secs(5) {

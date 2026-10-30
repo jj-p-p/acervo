@@ -121,3 +121,13 @@ no lo cambia: lo anota en su informe y el principal decide.
 | Sondeo y copia compatible con Media Foundation (`acervo-win::transcode`) | Prueba de integración: MP4, MOV girado y WMV convertidos a H.264 legibles; dañados fallan rápido. |
 | Comandos `video_*`, ruta `/proxy/<id>`, caché con tope y modo en segundo plano | Pruebas de `src-tauri` en verde. |
 | Visor: estado de reproducción, avance, cancelación y respaldo con la app de Windows | `pnpm test` y `pnpm build` en verde; verificación manual 7. |
+
+## Pista V2: mejorar la calidad de videos (ADR-0022)
+
+| Tarea | Listo cuando |
+|---|---|
+| Plan puro (tamaños, escalador, mínimo de RTX, estimaciones, nombres) en `acervo-core::enhance` | Pruebas unitarias en verde. |
+| Cadena D3D11 con superresolución RTX/Intel, desentrelazado y ruido (`acervo-win::enhance`) | Prueba de integración: sale el tamaño pedido con audio y la superresolución actúa en la RTX. |
+| Versión `enhanced` con diario, recuperación y deshacer (`acervo-core::derived`, esquema v5) | `exec_derived` y la prueba de punta a punta en verde; original byte a byte igual. |
+| Trabajo largo `video_enhance` y diálogo "Mejorar calidad" en visor y selección | `pnpm test` y `pnpm build` en verde; verificación manual 8. |
+| Etapa de modelo ONNX (Real-ESRGAN realesr-general-x4v3) | Pendiente de aprobar la exportación del modelo. |

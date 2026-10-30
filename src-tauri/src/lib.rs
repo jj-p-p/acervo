@@ -5,6 +5,7 @@ pub mod activity;
 pub mod commands;
 pub mod config;
 pub mod crashlog;
+pub mod enhance;
 pub mod power;
 pub mod protocol;
 pub mod serve;
@@ -115,6 +116,9 @@ pub fn run() {
             video::video_prepare,
             video::video_status,
             video::video_cancel,
+            enhance::video_enhance_caps,
+            enhance::video_enhance_preview,
+            enhance::video_enhance,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {

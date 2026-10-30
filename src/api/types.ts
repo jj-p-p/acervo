@@ -60,6 +60,8 @@ export interface AppState {
 }
 
 export type VersionKind = "raw" | "camera_jpeg" | "export" | "resized";
+/** Tipo de una versión en la biblioteca: los de la política más las que genera la app (ADR-0022). */
+export type LibraryVersionKind = VersionKind | "enhanced";
 export type KeepRule = "never" | "as_extra" | "always";
 
 /** Política de conservación de versiones (ADR-0016). */
@@ -131,7 +133,7 @@ export interface ItemSummary {
   /** Familia de versiones (ADR-0016) y cuántas versiones tiene en la biblioteca. */
   familyId: number | null;
   versionCount: number;
-  versionKind: VersionKind | null;
+  versionKind: LibraryVersionKind | null;
 }
 
 export interface QueryResult {
@@ -207,7 +209,7 @@ export interface ItemDetail extends ItemSummary {
   /** El formato suele reproducirse con <video> (orientativo; el visor usa `videoPlayback`). */
   playable: boolean;
   /** Versiones de la misma toma en la biblioteca (incluida esta). */
-  versions: { id: number; kind: VersionKind | null; name: string; master: boolean }[];
+  versions: { id: number; kind: LibraryVersionKind | null; name: string; master: boolean }[];
 }
 
 /** Estado de la copia compatible de un video (ADR-0021). */
@@ -395,7 +397,7 @@ export interface ImportReport {
 
 export interface BatchInfo {
   id: number;
-  kind: "import" | "adjust" | "release";
+  kind: "import" | "adjust" | "release" | "enhance";
   mode: ImportMode | null;
   startedAt: string;
   finishedAt: string | null;
@@ -459,11 +461,12 @@ export type JobStage =
   | "recover"
   | "stage"
   | "delete"
-  | "verify";
+  | "verify"
+  | "enhance";
 
 /** Evento `job-progress`. */
 export interface JobProgress {
-  job: "analyze" | "execute" | "undo" | "faces" | "thumbs" | "adjust" | "release" | "verify";
+  job: "analyze" | "execute" | "undo" | "faces" | "thumbs" | "adjust" | "release" | "verify" | "enhance";
   stage: JobStage;
   done: number;
   total: number;
@@ -575,5 +578,104 @@ export interface VerifyReport {
   ok: number;
   bytes: number;
   problems: VerifyProblem[];
+  cancelled: boolean;
+}
+
+// ------------------------------------------------------------------ mejorar videos (ADR-0022)
+
+export type EnhanceSize = "double" | "hd1080" | "uhd2160";
+export type EnhanceCodec = "h264" | "hevc";
+export type EnhanceDenoise = "off" | "low" | "high";
+
+/** Lo que pide el usuario al mejorar videos. */
+export interface EnhanceOptions {
+  size: EnhanceSize;
+  codec: EnhanceCodec;
+  deinterlace: boolean;
+  denoise: EnhanceDenoise;
+  /** Usar la superresolución RTX (NVIDIA) o Intel si el equipo la tiene. */
+  superResolution: boolean;
+}
+
+/** Cómo se agranda la imagen. `model` es el lugar reservado para un modelo ONNX. */
+export type Upscaler =
+  | { kind: "rtx_vsr" }
+  | { kind: "intel_vsr" }
+  | { kind: "standard" }
+  | { kind: "model"; name: string; factor: number }
+  | { kind: "none" };
+
+/** Lo que puede hacer este equipo. */
+export interface EnhanceCaps {
+  gpu: string;
+  vendor: "nvidia" | "intel" | "amd" | "other" | null;
+  videoProcessor: boolean;
+  rtxVsr: boolean;
+  intelVsr: boolean;
+  deinterlaceAdaptive: boolean;
+  deinterlace: boolean;
+  denoise: boolean;
+  hevcEncoder: boolean;
+  models: string[];
+}
+
+export type Interlace = "progressive" | "top_first" | "bottom_first" | "mixed" | "unknown";
+
+export interface EnhanceSource {
+  width: number;
+  height: number;
+  parNum: number;
+  parDen: number;
+  rotation: number;
+  fpsNum: number;
+  fpsDen: number;
+  interlace: Interlace;
+  duration100ns: number;
+  hasAudio: boolean;
+}
+
+export interface EnhancePlan {
+  sourceWidth: number;
+  sourceHeight: number;
+  width: number;
+  height: number;
+  upscaler: Upscaler;
+  deinterlace: boolean;
+  denoise: EnhanceDenoise;
+  codec: EnhanceCodec;
+  bitrate: number;
+  estimatedBytes: number;
+  notes: string[];
+}
+
+export interface EnhancePreviewItem {
+  id: number;
+  name: string;
+  sourceBytes: number;
+  source: EnhanceSource | null;
+  plan: EnhancePlan | null;
+  error: string | null;
+}
+
+export interface EnhancePreview {
+  caps: EnhanceCaps;
+  items: EnhancePreviewItem[];
+  estimatedBytes: number;
+}
+
+export interface EnhancedVideo {
+  sourceId: number;
+  itemId: number;
+  relPath: string;
+  width: number;
+  height: number;
+  upscaler: string;
+  superResolutionEngaged: boolean;
+}
+
+export interface EnhanceReport {
+  batchId: number | null;
+  enhanced: EnhancedVideo[];
+  problems: { path: string; error: string }[];
   cancelled: boolean;
 }

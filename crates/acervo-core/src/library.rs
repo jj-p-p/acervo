@@ -250,16 +250,22 @@ pub enum OwnFile {
     Partial,
     /// La copia final `<dst>` del lote, solo si su contenido sigue siendo el del diario.
     VerifiedCopy(Hash32),
+    /// Un archivo que generó la app (operación `generate`, ADR-0022), solo si su contenido
+    /// sigue siendo el del diario y el original del que salió sigue en su lugar.
+    Generated(Hash32),
 }
 
 /// ÚNICO camino por el que Acervo elimina un archivo. Se niega salvo que:
 /// 1. `rel` sea una ruta relativa limpia (sin `..`, sin unidad) dentro de la biblioteca, y
 ///    la ruta canonicalizada siga dentro de la raíz canonicalizada (enlaces incluidos);
-/// 2. el diario tenga una operación `copy` del lote `batch` con destino `rel`;
+/// 2. el diario tenga una operación `copy` (o `generate`, para un archivo generado) del lote
+///    `batch` con destino `rel`;
 /// 3. para una copia final, su hash actual coincida con el del diario, y el ORIGINAL de esa
 ///    copia (el `src` del diario) exista y sea idéntico byte a byte a ella. Así deshacer nunca
 ///    elimina la única copia de una foto cuyo original ya no está, cambió o no se pudo
-///    devolver a su disco (revisión independiente, hallazgo 1).
+///    devolver a su disco (revisión independiente, hallazgo 1). Para un archivo generado, su
+///    hash coincida con el del diario y el original del que salió exista: lo generado se puede
+///    volver a generar, el original no.
 pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, what: OwnFile) -> Result<()> {
     checked_rel(rel)?;
     if rel.to_lowercase().starts_with(&format!("{META_DIR}/")) {
@@ -267,9 +273,15 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
     }
     let sources: Vec<String> = {
         let conn = lib.db().conn();
-        let mut stmt =
-            conn.prepare("SELECT src FROM ops WHERE batch_id = ?1 AND kind = 'copy' AND dst = ?2 COLLATE NOCASE")?;
-        let rows = stmt.query_map(params![batch, rel], |r| r.get::<_, String>(0))?;
+        // Un parcial puede ser de una copia o de un archivo generado; lo demás, de su tipo.
+        let kinds = match what {
+            OwnFile::Partial => ("copy", "generate"),
+            OwnFile::VerifiedCopy(_) => ("copy", "copy"),
+            OwnFile::Generated(_) => ("generate", "generate"),
+        };
+        let mut stmt = conn
+            .prepare("SELECT src FROM ops WHERE batch_id = ?1 AND kind IN (?3, ?4) AND dst = ?2 COLLATE NOCASE")?;
+        let rows = stmt.query_map(params![batch, rel, kinds.0, kinds.1], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     let journaled = sources.len();
@@ -291,6 +303,17 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
             "salvaguarda: {} está fuera de la biblioteca; no se elimina",
             abs.display()
         )));
+    }
+    if let OwnFile::Generated(expected) = what {
+        if fs.hash_file(&abs)? != expected {
+            return Err(Error::Invalid(format!("{} cambió desde que se generó; no se elimina", abs.display())));
+        }
+        if !sources.iter().any(|src| fs.exists(Path::new(src))) {
+            return Err(Error::Invalid(format!(
+                "el original de {} ya no está en su lugar; la versión generada se conserva",
+                abs.display()
+            )));
+        }
     }
     if let OwnFile::VerifiedCopy(expected) = what {
         let actual = fs.hash_file(&abs)?;

@@ -291,6 +291,9 @@ pub enum VersionKind {
     CameraJpeg,
     Export,
     Resized,
+    /// Versión mejorada por Acervo (ADR-0022): la genera la app a partir de un video de la
+    /// biblioteca; nunca sale de una importación ni es maestro.
+    Enhanced,
 }
 
 /// Regla de conservación de un tipo de versión (ADR-0016).
@@ -339,6 +342,8 @@ impl RetentionPolicy {
             VersionKind::CameraJpeg => self.camera_jpeg,
             VersionKind::Export => self.export,
             VersionKind::Resized => self.resized,
+            // Las mejoradas no salen de una importación: nunca son clones.
+            VersionKind::Enhanced => KeepRule::Always,
         }
     }
 

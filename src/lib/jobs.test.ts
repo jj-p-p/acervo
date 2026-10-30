@@ -57,3 +57,9 @@ test("el diálogo de cancelar explica qué queda hecho según el trabajo", () =>
   assert.equal(cancelCopy({ job: "release", stage: "stage" }).title, "¿Cancelar la preparación?");
   assert.equal(cancelCopy({ job: "verify", stage: "verify" }).title, "¿Cancelar la verificación?");
 });
+
+test("la mejora de videos se indica en la biblioteca y explica qué pasa al cancelar", () => {
+  assert.equal(navForJob("enhance"), "library");
+  assert.equal(jobVerb({ job: "enhance", stage: "enhance" }), "Mejorando videos");
+  assert.match(cancelCopy({ job: "enhance", stage: "enhance" }).text, /sin dejar archivos a medias/);
+});

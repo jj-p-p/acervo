@@ -20,6 +20,7 @@ export function navForJob(job: JobKind): NavView | null {
     case "verify":
       return "settings";
     case "adjust":
+    case "enhance":
       return "library";
     default:
       return null;
@@ -45,6 +46,8 @@ export function jobVerb(p: Pick<JobProgress, "job" | "stage">): string {
       return "Buscando caras";
     case "thumbs":
       return "Generando miniaturas";
+    case "enhance":
+      return "Mejorando videos";
   }
 }
 
@@ -110,6 +113,11 @@ export function cancelCopy(p: Pick<JobProgress, "job" | "stage">): { title: stri
       return {
         title: "¿Cancelar la verificación?",
         text: "La verificación solo lee: no se cambió nada. Puedes volver a verificar cuando quieras.",
+      };
+    case "enhance":
+      return {
+        title: "¿Cancelar la mejora de videos?",
+        text: "Los videos ya mejorados quedan en la biblioteca. El video en curso se detiene sin dejar archivos a medias.",
       };
     default:
       return { title: "¿Cancelar el trabajo?", text: "Lo ya hecho queda hecho." };

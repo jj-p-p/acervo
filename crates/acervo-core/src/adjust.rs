@@ -113,6 +113,7 @@ pub fn version_label(kind: Option<VersionKind>) -> &'static str {
         Some(VersionKind::CameraJpeg) => "jpg",
         Some(VersionKind::Export) => "export",
         Some(VersionKind::Resized) => "reducida",
+        Some(VersionKind::Enhanced) => crate::enhance::ENHANCED_LABEL,
         None => "version",
     }
 }

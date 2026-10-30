@@ -6,6 +6,7 @@ import type { Backend } from "./backend.ts";
 import type { MediaUrls } from "./media.ts";
 import type {
   AdjustPreview,
+  EnhanceCaps,
   AppState,
   BatchInfo,
   Category,
@@ -39,6 +40,19 @@ import type {
   Settings,
   ProxyStatus,
 } from "./types.ts";
+
+const mockEnhanceCaps: EnhanceCaps = {
+  gpu: "NVIDIA GeForce RTX 5060",
+  vendor: "nvidia",
+  videoProcessor: true,
+  rtxVsr: true,
+  intelVsr: false,
+  deinterlaceAdaptive: true,
+  deinterlace: true,
+  denoise: true,
+  hevcEncoder: true,
+  models: [],
+};
 import { formatCivil, fromSeconds, parseCivil, shiftText, toSeconds } from "../lib/datetime.ts";
 import { fold } from "../lib/view.ts";
 import { groupByKeeper } from "../lib/release.ts";
@@ -891,6 +905,65 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     },
     videoCancel: async (id) => {
       proxies.delete(id);
+    },
+    videoEnhanceCaps: async () => mockEnhanceCaps,
+    videoEnhancePreview: async (ids, options) => {
+      const items = ids.map((id) => {
+        const it = db.items.find((x) => x.id === id);
+        if (!it || it.kind !== "video") return { id, name: it?.name ?? `ítem ${id}`, sourceBytes: it?.size ?? 0, source: null, plan: null, error: "no es un video" };
+        const [sw, sh] = it.format === "mts" ? [1024, 576] : [640, 480];
+        const box = options.size === "uhd2160" ? [3840, 2160] : [1920, 1080];
+        const scale = options.size === "double" ? 2 : Math.max(1, Math.min(box[0] / sw, box[1] / sh));
+        const [w, h] = [Math.round((sw * scale) / 2) * 2, Math.round((sh * scale) / 2) * 2];
+        const secs = (it.durationMs ?? 10_000) / 1000;
+        const bitrate = Math.min(40e6, Math.max(2e6, w * h * 30 * (options.codec === "hevc" ? 0.08 : 0.12)));
+        return {
+          id,
+          name: it.name,
+          sourceBytes: it.size,
+          source: null,
+          error: null,
+          plan: {
+            sourceWidth: sw,
+            sourceHeight: sh,
+            width: w,
+            height: h,
+            upscaler: { kind: options.superResolution ? "rtx_vsr" : "standard" } as const,
+            deinterlace: options.deinterlace && it.format === "mts",
+            denoise: options.denoise,
+            codec: options.codec,
+            bitrate,
+            estimatedBytes: Math.round(((bitrate + 128_000) * secs) / 8),
+            notes: [],
+          },
+        };
+      });
+      return { caps: mockEnhanceCaps, items, estimatedBytes: items.reduce((s, i) => s + (i.plan?.estimatedBytes ?? 0), 0) };
+    },
+    videoEnhance: async (ids) => {
+      cancel = false;
+      jobPaused = false;
+      lastProgress = null;
+      log("enhance", "info", `Mejorar calidad: ${ids.length} videos en ${mockEnhanceCaps.gpu}`);
+      const enhanced = [];
+      const problems = [];
+      for (let k = 0; k < ids.length; k++) {
+        await waitWhilePaused();
+        if (cancel) break;
+        const it = db.items.find((x) => x.id === ids[k]);
+        if (!it || it.kind !== "video") {
+          problems.push({ path: it?.name ?? `ítem ${ids[k]}`, error: "no es un video" });
+          continue;
+        }
+        for (let s = 0; s <= 10; s++) {
+          emit({ job: "enhance", stage: "enhance", done: k, total: ids.length, detail: `${it.name} · ${s * 10} %`, bytesDone: k * 10 + s, bytesTotal: ids.length * 10 });
+          await sleep(60);
+        }
+        const rel = it.relPath.replace(/\.[^.]+$/, " (mejorada).mp4");
+        enhanced.push({ sourceId: it.id, itemId: it.id, relPath: rel, width: 1440, height: 1080, upscaler: "Superresolución RTX de NVIDIA", superResolutionEngaged: true });
+        log("enhance", "info", `${it.name}: listo → ${rel.split("/").pop()}`);
+      }
+      return { batchId: null, enhanced, problems, cancelled: cancel };
     },
     tagsList: async () =>
       db.tags.map((t) => ({ ...t, count: db.items.filter((i) => i.tags.some((x) => x.id === t.id)).length })),

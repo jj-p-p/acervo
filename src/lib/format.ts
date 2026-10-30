@@ -166,10 +166,11 @@ function localParts(ms: number, offsetMinutes: number) {
   return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
 }
 
-const BATCH_KIND: Record<"import" | "adjust" | "release", string> = {
+const BATCH_KIND: Record<"import" | "adjust" | "release" | "enhance", string> = {
   import: "Importación",
   adjust: "Ajuste de fecha",
   release: "Liberación de espacio",
+  enhance: "Mejora de videos",
 };
 
 /**
@@ -177,7 +178,7 @@ const BATCH_KIND: Record<"import" | "adjust" | "release", string> = {
  * el actual). Sin números internos. `nowMs` y `offsetMinutes` se inyectan para probar.
  */
 export function batchTitle(
-  kind: "import" | "adjust" | "release",
+  kind: "import" | "adjust" | "release" | "enhance",
   iso: string,
   nowMs = Date.now(),
   offsetMinutes = new Date(iso).getTimezoneOffset(),

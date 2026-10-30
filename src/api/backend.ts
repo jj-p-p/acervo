@@ -40,6 +40,10 @@ import type {
   Settings,
   UndoReport,
   VerifyReport,
+  EnhanceCaps,
+  EnhanceOptions,
+  EnhancePreview,
+  EnhanceReport,
 } from "./types";
 
 export interface Backend {
@@ -85,6 +89,13 @@ export interface Backend {
   // video_status { id } / video_cancel { id }
   videoStatus(id: number): Promise<ProxyStatus>;
   videoCancel(id: number): Promise<void>;
+  // video_enhance_caps {}  (qué puede hacer este equipo para mejorar videos; ADR-0022)
+  videoEnhanceCaps(): Promise<EnhanceCaps>;
+  // video_enhance_preview { ids, options }  (qué se hará con cada video; sondea cada archivo)
+  videoEnhancePreview(ids: number[], options: EnhanceOptions): Promise<EnhancePreview>;
+  // video_enhance { ids, options }  -> emite `job-progress` con job "enhance". Genera la versión
+  // mejorada de cada video, de a uno, como versión de su original (deshacible desde el Historial).
+  videoEnhance(ids: number[], options: EnhanceOptions): Promise<EnhanceReport>;
   // tags_list {}
   tagsList(): Promise<{ id: number; name: string; count: number }[]>;
   // tag_rename { id, name } / tag_delete { id }

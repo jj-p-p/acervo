@@ -56,7 +56,7 @@ pub const WORK_FAILED: i64 = 2;
 pub const WORK_IN_PROGRESS: i64 = 3;
 
 /// Versión del esquema que entiende este código.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// v2: lo que el plan necesita para reconocer clones de un maestro que ya está en la
 /// biblioteca en una importación posterior (ADR-0015): captura EXIF con subsegundo y medidas
@@ -92,6 +92,54 @@ UPDATE items SET faces_state = 0
    AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.item_id = items.id);
 "#;
 
+
+/// v5: versiones mejoradas de videos (ADR-0022). Amplía tres restricciones `CHECK`: el tipo
+/// de versión `enhanced`, el lote `enhance` y la operación `generate` (archivo que genera la
+/// app). SQLite no altera restricciones; se sigue el procedimiento documentado para quitarlas
+/// o ampliarlas (`writable_schema`, sección 7 de "ALTER TABLE"): se reescribe el SQL de cada
+/// tabla, se sube `schema_version` y se verifica la integridad, todo en la transacción de la
+/// migración. Las filas existentes cumplen la restricción nueva (es más amplia).
+const MIGRATION_5: [(&str, &str, &str); 3] = [
+    ("items", "'export', 'resized'))", "'export', 'resized', 'enhanced'))"),
+    ("batches", "'import', 'adjust', 'release'))", "'import', 'adjust', 'release', 'enhance'))"),
+    ("ops", "'rename', 'stage', 'delete'))", "'rename', 'stage', 'delete', 'generate'))"),
+];
+
+fn migrate_5(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    let mut new_sql = Vec::new();
+    for (table, from, to) in MIGRATION_5 {
+        let sql: String = tx.query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1", [table], |r| r.get(0))?;
+        if sql.contains(to) {
+            continue;
+        }
+        if sql.matches(from).count() != 1 {
+            return Err(Error::Invalid(format!("esquema inesperado en la tabla {table}; no se migra")));
+        }
+        new_sql.push((table, sql.replacen(from, to, 1)));
+    }
+    if new_sql.is_empty() {
+        return Ok(());
+    }
+    let version: i64 = tx.query_row("PRAGMA schema_version", [], |r| r.get(0))?;
+    tx.pragma_update(None, "writable_schema", "ON")?;
+    let written = (|| -> Result<()> {
+        for (table, sql) in &new_sql {
+            let n = tx.execute("UPDATE sqlite_master SET sql = ?1 WHERE type = 'table' AND name = ?2", params![sql, table])?;
+            if n != 1 {
+                return Err(Error::Invalid(format!("no se pudo actualizar la tabla {table}")));
+            }
+        }
+        tx.pragma_update(None, "schema_version", version + 1)?;
+        Ok(())
+    })();
+    tx.pragma_update(None, "writable_schema", "OFF")?;
+    written?;
+    let check: String = tx.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if check != "ok" {
+        return Err(Error::Invalid(format!("la migración dejó la base inconsistente ({check}); no se aplica")));
+    }
+    Ok(())
+}
 const MIGRATION_1: &str = r#"
 CREATE TABLE batches (
     id          INTEGER PRIMARY KEY,
@@ -490,6 +538,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", 4)?;
         tx.commit()?;
     }
+    if version < 5 {
+        let tx = conn.transaction()?;
+        migrate_5(&tx)?;
+        tx.pragma_update(None, "user_version", 5)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -637,11 +691,12 @@ pub fn version_str(k: VersionKind) -> &'static str {
         VersionKind::CameraJpeg => "camera_jpeg",
         VersionKind::Export => "export",
         VersionKind::Resized => "resized",
+        VersionKind::Enhanced => "enhanced",
     }
 }
 
 pub fn version_from_str(s: &str) -> Option<VersionKind> {
-    [VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized]
+    [VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized, VersionKind::Enhanced]
         .into_iter()
         .find(|k| version_str(*k) == s)
 }
@@ -778,6 +833,99 @@ mod tests {
         assert_eq!(row("b.jpg"), (None, Some(6000), Some(4000)), "la fecha del nombre no es EXIF");
     }
 
+    /// Base v4 como la dejaban las versiones anteriores, con datos en las tres tablas.
+    fn v4_library(path: &Path) {
+        let mut conn = Connection::open(path).unwrap();
+        let tx = conn.transaction().unwrap();
+        tx.execute_batch(MIGRATION_1).unwrap();
+        tx.execute_batch(MIGRATION_2).unwrap();
+        tx.execute_batch(MIGRATION_3).unwrap();
+        tx.execute_batch(MIGRATION_4).unwrap();
+        tx.pragma_update(None, "user_version", 4).unwrap();
+        tx.commit().unwrap();
+        conn.execute("INSERT INTO batches (kind, state, started_at) VALUES ('import', 'done', 'now')", []).unwrap();
+        conn.execute(
+            "INSERT INTO items (rel_path, hash, size, kind, format, category, original_path, original_name, added_at,
+                                batch_id, family_id, version_kind, is_master)
+             VALUES ('2019/a.mts', ?1, 5, 'video', 'mts', 'dated', 'x', 'x', 'now', 1, 7, 'export', 0)",
+            [vec![1u8; 32]],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id) VALUES (1, 1, 'copy', 'C:/x', '2019/a.mts', 5, ?1, 'done', 1)",
+            [vec![1u8; 32]],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn migration_5_widens_the_checks_and_keeps_the_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v4.db");
+        v4_library(&path);
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.conn();
+            let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(v, 5);
+            let kept: (String, i64, String) =
+                conn.query_row("SELECT rel_path, family_id, version_kind FROM items", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+            assert_eq!(kept, ("2019/a.mts".into(), 7, "export".into()));
+            assert_eq!(conn.query_row("SELECT COUNT(*) FROM ops", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            // Los valores nuevos entran.
+            conn.execute("INSERT INTO batches (kind, state, started_at) VALUES ('enhance', 'running', 'now')", []).unwrap();
+            conn.execute(
+                "INSERT INTO items (rel_path, hash, size, kind, format, category, original_path, original_name, added_at, version_kind, is_master)
+                 VALUES ('2019/a (mejorada).mp4', ?1, 5, 'video', 'mp4', 'dated', 'x', 'x', 'now', 'enhanced', 0)",
+                [vec![2u8; 32]],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state) VALUES (2, 1, 'generate', 'C:/x', 'y', 0, ?1, 'pending')",
+                [vec![0u8; 32]],
+            )
+            .unwrap();
+            // Las restricciones siguen rechazando lo que no corresponde.
+            assert!(conn.execute("INSERT INTO batches (kind, state, started_at) VALUES ('otro', 'done', 'now')", []).is_err());
+            assert!(conn
+                .execute(
+                    "INSERT INTO items (rel_path, hash, size, kind, format, category, original_path, original_name, added_at, version_kind)
+                     VALUES ('z', ?1, 1, 'video', 'mp4', 'dated', 'x', 'x', 'now', 'mejorada')",
+                    [vec![3u8; 32]],
+                )
+                .is_err());
+            assert!(conn
+                .execute("INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state) VALUES (2, 2, 'borrar', 'a', 'b', 0, x'00', 'pending')", [])
+                .is_err());
+            let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+            assert_eq!(check, "ok");
+        }
+        // Reabrir no vuelve a migrar ni falla, y una base nueva nace con v5.
+        drop(Db::open(&path).unwrap());
+        let fresh = Db::open_in_memory().unwrap();
+        fresh.conn().execute("INSERT INTO batches (kind, state, started_at) VALUES ('enhance', 'done', 'now')", []).unwrap();
+    }
+
+    #[test]
+    fn migration_5_refuses_an_unexpected_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("raro.db");
+        v4_library(&path);
+        {
+            // Una base cuyo SQL no tiene la forma esperada (editada a mano, otra herramienta).
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "writable_schema", "ON").unwrap();
+            conn.execute("UPDATE sqlite_master SET sql = replace(sql, 'CHECK (kind IN (''import'', ''adjust'', ''release''))', '') WHERE name = 'batches'", [])
+                .unwrap();
+            let v: i64 = conn.query_row("PRAGMA schema_version", [], |r| r.get(0)).unwrap();
+            conn.pragma_update(None, "schema_version", v + 1).unwrap();
+        }
+        assert!(matches!(Db::open(&path), Err(Error::Invalid(m)) if m.contains("batches")));
+        // No quedó a medias: sigue en v4.
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+    }
+
     fn insert_item(conn: &Connection, rel: &str, kind: &str, faces_state: i64) -> i64 {
         conn.execute(
             "INSERT INTO items (rel_path, hash, size, kind, format, category, capture, date_source,
@@ -814,7 +962,7 @@ mod tests {
         let db = Db::open(&path).unwrap();
         let conn = db.conn();
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 4);
+        assert_eq!(v, SCHEMA_VERSION);
         let state = |id: i64| -> i64 { conn.query_row("SELECT faces_state FROM items WHERE id = ?1", [id], |r| r.get(0)).unwrap() };
         assert_eq!(state(photo), 1, "las fotos ya analizadas no se tocan");
         assert_eq!(state(video), 0, "el video que se saltó vuelve a la cola");
@@ -927,7 +1075,7 @@ mod tests {
             assert_eq!(companion_from_str(companion_str(k)), Some(k));
             assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{}\"", companion_str(k)));
         }
-        for k in [VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized] {
+        for k in [VersionKind::Raw, VersionKind::CameraJpeg, VersionKind::Export, VersionKind::Resized, VersionKind::Enhanced] {
             assert_eq!(version_from_str(version_str(k)), Some(k));
             assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{}\"", version_str(k)));
         }

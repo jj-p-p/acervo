@@ -64,7 +64,7 @@ export function Welcome({ state, onOpened }: { state: AppState; onOpened: () => 
           <Icon name="folder" size={28} />
           <span className="stack" style={{ gap: 2 }}>
             <strong>Abrir una biblioteca existente</strong>
-            <span className="muted">La carpeta que contiene la subcarpeta oculta .acervo.</span>
+            <span className="muted">Una carpeta que ya usaste antes con Acervo.</span>
           </span>
         </button>
 

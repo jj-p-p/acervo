@@ -85,3 +85,18 @@ export function stepIndex(index: number, dir: 1 | -1, total: number): number {
   if (total <= 0) return 0;
   return Math.max(0, Math.min(total - 1, index + dir));
 }
+
+/**
+ * Qué hacer con un nombre escrito para una cara: si coincide con una persona existente (sin
+ * distinguir mayúsculas ni tildes) se usa esa; si no, se crea una nueva. null si está vacío.
+ */
+export function resolvePerson<T extends { id: number; name: string }>(
+  people: T[],
+  typed: string,
+): { kind: "existing"; person: T } | { kind: "new"; name: string } | null {
+  const name = typed.trim().replace(/\s+/g, " ");
+  if (!name) return null;
+  const key = fold(name);
+  const person = people.find((p) => fold(p.name.trim()) === key);
+  return person ? { kind: "existing", person } : { kind: "new", name };
+}

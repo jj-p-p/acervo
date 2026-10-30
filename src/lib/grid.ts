@@ -157,3 +157,14 @@ export function pagesFor(first: number, last: number, size: number): number[] {
   for (let p = Math.floor(first / size); p <= Math.floor(last / size); p++) out.push(p);
   return out;
 }
+
+/** Ítems sin fecha: lo que la consulta cuenta por encima de la suma de los meses. */
+export function undatedCount(buckets: MonthBucket[], total: number): number {
+  const dated = buckets.reduce((n, b) => n + Math.max(0, b.count), 0);
+  return Math.max(0, total - dated);
+}
+
+/** Posición de la sección con esa clave (por ejemplo "undated"), o null si no existe. */
+export function sectionTop(layout: Layout, key: string): number | null {
+  return layout.sections.find((s) => s.key === key)?.top ?? null;
+}

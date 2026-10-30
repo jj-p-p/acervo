@@ -859,10 +859,11 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
     };
 
     // c. Cierre en el diario. Al mover entre volúmenes, en la misma transacción queda
-    //    pendiente la eliminación del origen: se registra antes de tocarlo.
-    let remove_op = {
-        let mut conn = ctx.lib.db().conn();
-        let tx = conn.transaction()?;
+    //    pendiente la eliminación del origen: se registra antes de tocarlo, y esa
+    //    transacción espera al disco. Al copiar o renombrar, el cierre de una operación que
+    //    salió bien no espera al disco (ADR-0023): si un corte lo deshace, la operación queda
+    //    pendiente y la recuperación la da por hecha al encontrarla completa en el disco.
+    let close = |tx: &rusqlite::Transaction<'_>| -> Result<Option<i64>> {
         let mut remove_op = None;
         match &disk {
             Ok(()) => {
@@ -899,6 +900,14 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
                 }
             }
         }
+        Ok(remove_op)
+    };
+    let remove_op = if disk.is_ok() && action != Action::CrossMove {
+        ctx.lib.db().relaxed_tx(close)?
+    } else {
+        let mut conn = ctx.lib.db().conn();
+        let tx = conn.transaction()?;
+        let remove_op = close(&tx)?;
         tx.commit()?;
         remove_op
     };
@@ -936,7 +945,12 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
         };
         match removed {
             Ok(()) => {
-                ctx.lib.db().conn().execute("UPDATE ops SET state = 'done' WHERE id = ?1", [rs])?;
+                // Sin esperar al disco (ADR-0023): si un corte lo deshace, la recuperación
+                // encuentra el origen eliminado y la copia completa, y la da por hecha.
+                ctx.lib.db().relaxed_tx(|tx| {
+                    tx.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [rs])?;
+                    Ok(())
+                })?;
                 r.source = Some(Ok(()));
                 ctx.cancel.info(&format!("Original quitado de su disco tras comparar byte a byte: {}", r.path));
             }

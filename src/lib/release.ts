@@ -16,8 +16,12 @@ export const NEEDS_REVIEW: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>([
   "near_discarded",
 ]);
 
-/** Clases que vienen desmarcadas: el usuario debe elegirlas a conciencia. */
-export const OFF_BY_DEFAULT: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>(["raw_twins", "raw_discarded"]);
+/**
+ * Clases que vienen desmarcadas: el usuario debe elegirlas a conciencia. `in_library` son los
+ * originales de una importación en modo copiar: si se eliminan, la única copia queda en la
+ * biblioteca, así que nunca se proponen por defecto.
+ */
+export const OFF_BY_DEFAULT: ReadonlySet<ReleaseClass> = new Set<ReleaseClass>(["raw_twins", "raw_discarded", "in_library"]);
 
 /** Orden de presentación: de más a menos segura. */
 export const CLASS_ORDER: ReleaseClass[] = [
@@ -39,6 +43,34 @@ export const CLASS_LABELS: Record<ReleaseClass, string> = {
   near_discarded: "Parecidas descartadas",
   in_library: "Originales ya copiados a la biblioteca",
 };
+
+/** Sección de la pantalla de elección: un título, si es de advertencia y sus clases. */
+export interface ClassSection {
+  key: "exact" | "versions" | "originals";
+  title: string;
+  warn: boolean;
+  classes: ReleaseClass[];
+}
+
+/**
+ * Agrupa las clases en secciones de más a menos segura: copias exactas, versiones distintas
+ * (exigen revisión) y, solo si se importó copiando, los originales que ya tienen copia.
+ */
+export function classSections(mode: ImportMode | null): ClassSection[] {
+  const out: ClassSection[] = [
+    { key: "exact", title: "Copias exactas (seguro)", warn: false, classes: ["duplicates"] },
+    {
+      key: "versions",
+      title: "Versiones distintas de la misma foto (revisa antes)",
+      warn: false,
+      classes: CLASS_ORDER.filter((c) => NEEDS_REVIEW.has(c)),
+    },
+  ];
+  if (available("in_library", mode)) {
+    out.push({ key: "originals", title: "Originales que ya tienen copia en la biblioteca", warn: true, classes: ["in_library"] });
+  }
+  return out;
+}
 
 export interface ReleaseSelection {
   selected: ReadonlySet<ReleaseClass>;

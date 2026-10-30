@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   containRect,
+  resolvePerson,
   faceRect,
   fold,
   nextRating,
@@ -64,4 +65,18 @@ test("calificación y navegación", () => {
   assert.equal(stepIndex(9, 1, 10), 9);
   assert.equal(stepIndex(4, 1, 10), 5);
   assert.equal(stepIndex(4, 1, 0), 0);
+});
+
+test("un nombre escrito usa la persona existente aunque cambien mayúsculas, tildes o espacios", () => {
+  const people = [
+    { id: 1, name: "Ana María" },
+    { id: 2, name: "José" },
+  ];
+  assert.deepEqual(resolvePerson(people, "ana maria"), { kind: "existing", person: people[0] });
+  assert.deepEqual(resolvePerson(people, "  JOSE "), { kind: "existing", person: people[1] });
+  assert.deepEqual(resolvePerson(people, "Ana   María"), { kind: "existing", person: people[0] });
+  assert.deepEqual(resolvePerson(people, "Ana"), { kind: "new", name: "Ana" });
+  assert.deepEqual(resolvePerson(people, " Pedro  Pablo "), { kind: "new", name: "Pedro Pablo" });
+  assert.equal(resolvePerson(people, "   "), null);
+  assert.deepEqual(resolvePerson([], "Ana"), { kind: "new", name: "Ana" });
 });

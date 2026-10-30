@@ -13,11 +13,11 @@ use acervo_core::analysis_cache::AnalysisCache;
 use acervo_core::db::faces::{Cluster, FaceRef, Person, PersonTarget};
 use acervo_core::execute::{self, BatchInfo, ImportReport, UndoReport};
 use acervo_core::library::{Library, META_DIR};
-use acervo_core::model::{ImportMode, RetentionPolicy};
+use acervo_core::model::{ExclusionReason, ImportMode, RetentionPolicy};
 use acervo_core::pipeline::{self, AnalyzeContext};
 use acervo_core::platform::{FaceEngine, FsOps, Platform};
 use acervo_core::query::{self, Facets, ItemDetail, ItemPatch, MediaQuery, MonthBucket, QueryResult, TagCount};
-use acervo_core::release::{self, ReleaseCandidate, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleaseReport};
+use acervo_core::release::{self, ReleaseCandidate, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleasePending, ReleaseReport};
 use acervo_core::scan::{self, ScanOptions};
 use acervo_core::verify::{self, VerifyReport};
 use acervo_core::xmp;
@@ -411,9 +411,9 @@ pub fn import_set_near_decision(state: St<'_>, group_id: u32, discard: Vec<usize
 }
 
 #[tauri::command]
-pub fn import_clone_families(state: St<'_>, offset: u64, limit: u64) -> R<Value> {
+pub fn import_clone_families(state: St<'_>, offset: u64, limit: u64, reason: Option<ExclusionReason>) -> R<Value> {
     with_session(&state, |s| {
-        let p = s.families(offset, limit);
+        let p = s.families(offset, limit, reason);
         Ok(json!({ "total": p.total, "families": p.rows }))
     })
 }
@@ -527,6 +527,14 @@ pub async fn release_groups(
         Ok(json!({ "total": groups.len(), "clones": clones, "groups": page }))
     })
     .await
+}
+
+/// Lotes de liberación con archivos preparados esperando la eliminación definitiva (o ya
+/// eliminados), para terminarlos desde el Historial. Solo lee el diario.
+#[tauri::command]
+pub async fn release_pending(state: St<'_>) -> R<Vec<ReleasePending>> {
+    let lib = state.require_library()?;
+    blocking(move || release::release_pending(&lib).map_err(err)).await
 }
 
 #[tauri::command]

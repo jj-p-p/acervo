@@ -517,6 +517,16 @@ export interface ReleaseGroup {
   clones: ReleaseCandidate[];
 }
 
+/** Lote de liberación con archivos preparados esperando confirmación o ya eliminados. */
+export interface ReleasePending {
+  releaseBatchId: number;
+  importBatchId: number;
+  staged: number;
+  stagedBytes: number;
+  deleted: number;
+  deletedBytes: number;
+}
+
 export interface ReleaseReport {
   /** Lote de liberación (para deshacer la preparación o eliminar). */
   releaseBatchId: number;

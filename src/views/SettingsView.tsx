@@ -1,4 +1,4 @@
-// Ajustes: tema, reconocimiento de caras e hilos de importación.
+// Ajustes: tema, reconocimiento de caras, hilos de importación y mantenimiento (verificar).
 
 import { useEffect, useState } from "react";
 import type { FacesStatus, Settings } from "../api/types.ts";
@@ -8,6 +8,7 @@ import { Loading } from "../components/ui.tsx";
 import { applyTheme } from "../lib/theme.ts";
 import { PolicyEditor } from "../components/PolicyEditor.tsx";
 import { formatCount } from "../lib/format.ts";
+import { VerifyLibrary } from "./VerifyLibrary.tsx";
 
 export function SettingsView({ version }: { version: string }) {
   const { backend } = useApp();
@@ -128,6 +129,11 @@ export function SettingsView({ version }: { version: string }) {
             Activado
           </label>
         </div>
+
+        <section className="stack" style={{ gap: 10, padding: "18px 0" }}>
+          <h2>Mantenimiento</h2>
+          <VerifyLibrary />
+        </section>
 
         <div className="setting" style={{ borderBottom: 0 }}>
           <div className="text">

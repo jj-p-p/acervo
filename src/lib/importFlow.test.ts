@@ -6,6 +6,9 @@ import {
   SPACE_MARGIN,
   canExecute,
   importReducer,
+  applyNearDecision,
+  confirmSummary,
+  parsePendingAnalysis,
   cloneCount,
   sections,
   spaceOk,
@@ -122,4 +125,49 @@ test("etiquetas de las etapas", () => {
   assert.equal(stageLabel("execute", "move"), "Moviendo y verificando");
   assert.equal(stageLabel("execute", "copy"), "Copiando y verificando");
   assert.equal(stageLabel("dedupe"), "Comparando duplicados byte a byte");
+});
+
+test("retomar un análisis reemplaza origen y modo y empieza a analizar", () => {
+  const base = importReducer(INITIAL_IMPORT, { type: "addSources", paths: ["C:\viejo"] });
+  const s = importReducer(base, { type: "resume", sources: ["D:\Fotos", "E:\\"], mode: "copy" });
+  assert.equal(s.step, "analyzing");
+  assert.deepEqual(s.sources, ["D:\Fotos", "E:\\"]);
+  assert.equal(s.mode, "copy");
+  // Sin carpetas o fuera del paso 1 no hace nada.
+  assert.equal(importReducer(INITIAL_IMPORT, { type: "resume", sources: [], mode: "move" }), INITIAL_IMPORT);
+  assert.equal(importReducer(s, { type: "resume", sources: ["F:\\"], mode: "move" }), s);
+});
+
+test("el análisis pendiente guardado se valida antes de ofrecerlo", () => {
+  assert.deepEqual(parsePendingAnalysis(JSON.stringify({ sources: ["D:\Fotos"], mode: "move" })), { sources: ["D:\Fotos"], mode: "move" });
+  assert.deepEqual(parsePendingAnalysis(JSON.stringify({ sources: ["D:\a", 3, "", "E:\\"], mode: "copy" })), { sources: ["D:\a", "E:\\"], mode: "copy" });
+  assert.equal(parsePendingAnalysis(null), null);
+  assert.equal(parsePendingAnalysis(""), null);
+  assert.equal(parsePendingAnalysis("{no es json"), null);
+  assert.equal(parsePendingAnalysis(JSON.stringify({ sources: ["D:\\"], mode: "otro" })), null);
+  assert.equal(parsePendingAnalysis(JSON.stringify({ sources: [], mode: "move" })), null);
+  assert.equal(parsePendingAnalysis(JSON.stringify({ sources: "D:\\", mode: "move" })), null);
+  assert.equal(parsePendingAnalysis(JSON.stringify(null)), null);
+});
+
+test("la decisión de un grupo de parecidas se aplica solo a ese grupo", () => {
+  const m = (index: number, discarded = false) => ({
+    index, source: `D:\${index}.jpg`, hash: "h", size: 1, width: null, height: null, capture: null, camera: null, discarded,
+  });
+  const groups = [
+    { id: 7, members: [m(0), m(1, true), m(2)] },
+    { id: 9, members: [m(3), m(4)] },
+  ];
+  const next = applyNearDecision(groups, 7, [0, 2]);
+  assert.deepEqual(next[0].members.map((x) => x.discarded), [true, false, true]);
+  assert.equal(next[1], groups[1], "los demás grupos no cambian");
+  assert.deepEqual(groups[0].members.map((x) => x.discarded), [false, true, false], "no muta la entrada");
+  assert.deepEqual(applyNearDecision(groups, 99, [0]), groups);
+});
+
+test("el resumen de la barra de confirmación cuenta lo que entra y los clones", () => {
+  const sum = { ...summary(), toImport: 48210, duplicates: 9000, rawTwins: 300, exports: 40, resized: 4 } as PlanSummary;
+  assert.equal(confirmSummary(sum, "612 GB", (n) => String(n)), "Se importan 48210 (612 GB) · Clones: 9344, no se tocan ahora");
+  const none = { ...sum, duplicates: 0, rawTwins: 0, exports: 0, resized: 0 } as PlanSummary;
+  assert.equal(confirmSummary(none, "1 GB", (n) => String(n)), "Se importan 48210 (1 GB)");
 });

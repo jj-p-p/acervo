@@ -9,7 +9,7 @@
   --bg-active: rgba(20, 18, 14, 0.1);
   --fg: #1d1b18;
   --fg-muted: #68645d;
-  --fg-faint: #9a958c;
+  --fg-faint: #736e66;
   --border: #dedad3;
   --border-strong: #c9c4ba;
   --accent: #b8661c;
@@ -41,7 +41,7 @@
     --bg-active: rgba(255, 250, 240, 0.11);
     --fg: #ecebe7;
     --fg-muted: #a8a49c;
-    --fg-faint: #6f6b64;
+    --fg-faint: #8e8981;
     --border: #2c2b28;
     --border-strong: #3d3b37;
     --accent: #e8954a;
@@ -67,7 +67,7 @@
   --bg-active: rgba(255, 250, 240, 0.11);
   --fg: #ecebe7;
   --fg-muted: #a8a49c;
-  --fg-faint: #6f6b64;
+  --fg-faint: #8e8981;
   --border: #2c2b28;
   --border-strong: #3d3b37;
   --accent: #e8954a;
@@ -997,6 +997,25 @@ label.check input {
   color: #ecebe7;
 }
 
+.viewer.panel-off,
+.viewer.panel-on {
+  grid-template-columns: 1fr 340px;
+}
+
+.viewer.panel-off {
+  grid-template-columns: 1fr;
+}
+
+.viewer.panel-off .viewer-panel {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .viewer.panel-on {
+    grid-template-columns: 1fr;
+  }
+}
+
 .viewer-stage {
   position: relative;
   overflow: hidden;
@@ -1585,6 +1604,11 @@ table.rows td.thumb img {
   position: relative;
   flex: none;
   display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  border-radius: var(--radius-sm);
 }
 
 /* Marca de cara salida de un video (ADR-0020). */
@@ -1719,13 +1743,144 @@ table.rows td.thumb img {
   .sidebar-foot {
     display: none;
   }
-  .viewer {
-    grid-template-columns: 1fr;
-  }
-  .viewer-panel {
-    display: none;
+  /* Ventana angosta: el panel de información se superpone a la foto y se alterna con I. */
+  .viewer.panel-on .viewer-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(340px, 92vw);
+    z-index: 5;
+    box-shadow: var(--shadow);
   }
   .mode-cards {
     grid-template-columns: 1fr;
   }
+}
+
+/* Secciones de advertencia (Liberar espacio: originales que ya tienen copia). */
+.warn-title {
+  color: var(--warn);
+}
+
+.card-warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+}
+
+.warn-text {
+  color: var(--warn);
+}
+
+/* Paginador compartido. */
+.pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Indicador del trabajo en curso junto a su sección. */
+.nav-job {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-job-bar {
+  width: 28px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.nav-job-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.sidebar-note {
+  display: block;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Atajos de teclado. */
+kbd {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  font-family: var(--font);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Archivo en curso: una línea de alto fijo; un nombre largo nunca mueve los controles. */
+.job-now {
+  height: 1.45em;
+  line-height: 1.45em;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.job-awake {
+  font-size: 12px;
+}
+
+/* Cancelar un trabajo: separado y discreto junto a Pausar. */
+.job-cancel {
+  margin-left: 12px;
+}
+
+.first-steps {
+  text-align: left;
+  margin: 4px 0 16px;
+  padding-left: 22px;
+  color: var(--fg-muted);
+  line-height: 1.6;
+}
+
+/* Revisión del plan: resumen, confirmación y botón siempre visibles al pie. */
+.confirm-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin: 0 -4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.confirm-summary {
+  font-weight: 600;
 }

@@ -380,8 +380,13 @@ impl ImportSession {
         Ok(())
     }
 
-    pub fn families(&self, offset: u64, limit: u64) -> Page<Vec<CloneFamilyView>> {
-        let all = plan::families(&self.plan, &self.analysis.analyzed, &self.decisions);
+    /// Familias con al menos un clon, paginadas. Con `reason`, solo las que tienen un clon de
+    /// esa clase: así el total y las páginas coinciden con el filtro de la interfaz.
+    pub fn families(&self, offset: u64, limit: u64, reason: Option<ExclusionReason>) -> Page<Vec<CloneFamilyView>> {
+        let mut all = plan::families(&self.plan, &self.analysis.analyzed, &self.decisions);
+        if let Some(r) = reason {
+            all.retain(|f| f.members.iter().any(|m| !m.kept && m.reason == Some(r)));
+        }
         let limit = limit.clamp(1, 200);
         let rows = all
             .iter()

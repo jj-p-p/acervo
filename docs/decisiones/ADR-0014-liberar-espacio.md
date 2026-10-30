@@ -62,3 +62,19 @@ importa como foto independiente.
 - El escaneo nunca recorre las carpetas `Acervo - clones por eliminar` (ni la antigua
   `Acervo - para liberar`): lo preparado no vuelve a entrar a la biblioteca.
 
+
+## Ajustes de experiencia (2026-10-29)
+
+- La pantalla se llama "Liberar espacio en los discos de origen" y empieza aclarando que la
+  biblioteca no se toca. Las clases se agrupan en "Copias exactas (seguro)", "Versiones
+  distintas de la misma foto (revisa antes)" y, solo si se importó copiando, "Originales que
+  ya tienen copia en la biblioteca", con estilo de advertencia.
+- `in_library` viene desmarcada por defecto: tras importar copiando, eliminar esos originales
+  deja como única copia la de la biblioteca, y eso debe elegirse a conciencia.
+- Una preparación se puede terminar otro día: `release_pending` (solo lee el diario) informa
+  por lote de liberación cuántos archivos siguen preparados sin eliminar y cuántos se
+  eliminaron. El Historial muestra "Preparado: N archivos esperando confirmación" y abre el
+  paso 2 con el lote y la cantidad; la eliminación sigue exigiendo escribir la cantidad exacta
+  y vuelve a verificar cada archivo. Pruebas en `tests/exec_release.rs`.
+- La revisión lado a lado muestra 100 maestros por página, "Páginas revisadas: N de M" y
+  admite Re Pág / Av Pág; la regla de pasar por todas las páginas se mantiene.

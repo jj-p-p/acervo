@@ -40,3 +40,49 @@ export function verifySummary(r: VerifyReport): { kind: "ok" | "warn"; title: st
     title: `Biblioteca verificada: ${plural(problems, "archivo con problemas", "archivos con problemas")} de ${formatCount(r.total)}. No se cambió nada.`,
   };
 }
+
+/** Resumen de la última verificación que se guarda entre sesiones. */
+export interface LastVerify {
+  /** Instante local en milisegundos. */
+  at: number;
+  total: number;
+  checked: number;
+  problems: number;
+  cancelled: boolean;
+}
+
+export const LAST_VERIFY_KEY = "acervo.ultimaVerificacion";
+
+export function lastVerifyOf(r: VerifyReport, at: number): LastVerify {
+  return { at, total: r.total, checked: r.checked, problems: r.problems.length, cancelled: r.cancelled };
+}
+
+/** Lee el resumen guardado; lo que no tenga la forma esperada se ignora. */
+export function parseLastVerify(raw: string | null): LastVerify | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<LastVerify> | null;
+    if (!v || typeof v !== "object") return null;
+    const nums = [v.at, v.total, v.checked, v.problems];
+    if (!nums.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) return null;
+    return { at: v.at!, total: v.total!, checked: v.checked!, problems: v.problems!, cancelled: v.cancelled === true };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * "Última verificación: 12 de octubre, sin problemas (60.112 archivos)". El año se agrega si no
+ * es el actual. `offsetMinutes` como en `Date.getTimezoneOffset()` (inyectable para probar).
+ */
+export function lastVerifyText(v: LastVerify, nowMs: number, offsetMinutes = new Date(v.at).getTimezoneOffset()): string {
+  const d = new Date(v.at - offsetMinutes * 60_000);
+  const n = new Date(nowMs - offsetMinutes * 60_000);
+  const months = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+  const when = `${d.getUTCDate()} de ${months[d.getUTCMonth()]}${d.getUTCFullYear() === n.getUTCFullYear() ? "" : ` de ${d.getUTCFullYear()}`}`;
+  let what: string;
+  if (v.cancelled) what = `cancelada (${formatCount(v.checked)} de ${formatCount(v.total)} archivos revisados)`;
+  else if (v.problems === 0) what = `sin problemas (${formatCount(v.total)} archivos)`;
+  else what = `${plural(v.problems, "archivo con problemas", "archivos con problemas")} de ${formatCount(v.total)}`;
+  return `Última verificación: ${when}, ${what}`;
+}

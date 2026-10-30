@@ -677,6 +677,15 @@ impl Db {
         Ok(items)
     }
 
+    /// Todos los rechazos `(cara, persona)`, de una vez (reagrupar consulta uno por cara y
+    /// persona: con una consulta por par tardaba minutos en bibliotecas grandes).
+    pub fn face_rejections(&self) -> Result<std::collections::HashSet<(i64, i64)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT face_id, person_id FROM face_rejections")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// `true` si el usuario dijo que esa cara no es esa persona.
     pub fn is_rejected(&self, face_id: i64, person_id: i64) -> Result<bool> {
         let found: Option<i64> = self
@@ -1044,9 +1053,11 @@ mod tests {
         // Rechazar una sugerencia la quita.
         db.faces_reject(&[f[0]], p).unwrap();
         assert!(db.person_suggestions(p, 10).unwrap().is_empty());
+        assert_eq!(db.face_rejections().unwrap(), [(f[1], p), (f[0], p)].into_iter().collect());
         // Asignar a mano anula el rechazo.
         db.faces_assign(&[f[1]], Some(p)).unwrap();
         assert!(!db.is_rejected(f[1], p).unwrap());
+        assert_eq!(db.face_rejections().unwrap(), [(f[0], p)].into_iter().collect());
         let (total, faces) = db.person_faces(p, 0, 10).unwrap();
         assert_eq!(total, 2);
         assert_eq!(faces[0].id, f[1], "por puntaje descendente");

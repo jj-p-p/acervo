@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { CloneFamily, FamilyMember, PlanSummary, PlanView } from "../../api/types.ts";
 import { media } from "../../api/media.ts";
 import { errorText, useApp, useCall } from "../../context.tsx";
-import { Loading, Notice } from "../../components/ui.tsx";
+import { Loading, Notice, Pager } from "../../components/ui.tsx";
 import {
   CLONE_HELP,
   CLONE_LABELS,
@@ -13,7 +13,6 @@ import {
   canUseAsMaster,
   clonesOf,
   familySavings,
-  filterFamilies,
   isCloneReason,
   keptCount,
   megapixels,
@@ -46,9 +45,9 @@ export function Clones({ summary, onPlan }: { summary: PlanSummary; onPlan: (p: 
   const [familyError, setFamilyError] = useState<{ id: number; text: string } | null>(null);
 
   const load = useCallback(async () => {
-    const d = await call(() => backend.importCloneFamilies(page * PAGE, PAGE));
+    const d = await call(() => backend.importCloneFamilies(page * PAGE, PAGE, filter));
     setData(d ?? { total: 0, families: [] });
-  }, [backend, call, page]);
+  }, [backend, call, page, filter]);
 
   useEffect(() => {
     void load();
@@ -68,9 +67,14 @@ export function Clones({ summary, onPlan }: { summary: PlanSummary; onPlan: (p: 
     }
   };
 
+  const pick = (r: CloneReason | null) => {
+    setFilter(r);
+    setPage(0);
+  };
+
   if (!data) return <Loading />;
-  if (data.total === 0) return <p className="muted" style={{ padding: "16px 0" }}>No hay fotos con varias versiones ni copias.</p>;
-  const shown = filterFamilies(data.families, filter);
+  if (data.total === 0 && filter === null) return <p className="muted" style={{ padding: "16px 0" }}>No hay fotos con varias versiones ni copias.</p>;
+  const shown = data.families;
   const pages = Math.ceil(data.total / PAGE);
 
   return (
@@ -80,21 +84,21 @@ export function Clones({ summary, onPlan }: { summary: PlanSummary; onPlan: (p: 
         biblioteca; los clones no entran ni se tocan ahora. Los clones ocupan <strong>{formatBytes(summary.cloneBytes)}</strong>.
       </p>
       <div className="row wrap">
-        <button className="chip" aria-pressed={filter === null} onClick={() => setFilter(null)}>
+        <button className="chip" aria-pressed={filter === null} onClick={() => pick(null)}>
           Todas
         </button>
         {CLONE_REASONS.map((r) => (
-          <button key={r} className="chip" aria-pressed={filter === r} onClick={() => setFilter(r)} title={CLONE_HELP[r]}>
+          <button key={r} className="chip" aria-pressed={filter === r} onClick={() => pick(r)} title={CLONE_HELP[r]}>
             {CLONE_LABELS[r]} <span className="count">{formatCount(countFor(summary, r))}</span>
           </button>
         ))}
       </div>
       {filter && <p className="faint">{CLONE_HELP[filter]}</p>}
-      {shown.length === 0 && <p className="muted">Ninguna familia de esta página tiene clones de esa clase.</p>}
-      {shown.map((f) => (
+      {shown.length === 0 && <p className="muted">Ninguna familia tiene clones de esa clase.</p>}
+      {shown.map((f, i) => (
         <div key={f.id} className="near-group">
           <div className="row">
-            <strong>Familia {f.id}</strong>
+            <strong>Familia {formatCount(page * PAGE + i + 1)}</strong>
             <span className="muted">
               {keptCount(f)} {keptCount(f) === 1 ? "se conserva" : "se conservan"} · {clonesOf(f).length}{" "}
               {clonesOf(f).length === 1 ? "clon" : "clones"} ({formatBytes(familySavings(f))})
@@ -121,15 +125,8 @@ export function Clones({ summary, onPlan }: { summary: PlanSummary; onPlan: (p: 
       ))}
       {pages > 1 && (
         <div className="row">
-          <button className="btn btn-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-            Anterior
-          </button>
-          <span className="muted">
-            Página {page + 1} de {pages} ({formatCount(data.total)} familias)
-          </span>
-          <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>
-            Siguiente
-          </button>
+          <Pager page={page} pages={pages} onPage={setPage} />
+          <span className="muted">{formatCount(data.total)} familias</span>
         </div>
       )}
     </div>

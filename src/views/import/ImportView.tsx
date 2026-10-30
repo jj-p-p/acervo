@@ -3,12 +3,39 @@
 
 import { useEffect, useReducer, useState } from "react";
 import type { ImportMode } from "../../api/types.ts";
+import type { ReleaseTarget } from "../HistoryView.tsx";
+import { trackJob } from "../../jobStore.ts";
 import { errorText, useApp, useCall } from "../../context.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { Dialog, JobProgressView, Notice } from "../../components/ui.tsx";
 import { ActivityLog, JobControls, useActivityLog } from "../../components/JobPanel.tsx";
-import { INITIAL_IMPORT, importReducer, type Step } from "../../lib/importFlow.ts";
-import { formatBytes, formatCount, plural } from "../../lib/format.ts";
+import {
+  INITIAL_IMPORT,
+  PENDING_ANALYSIS_KEY,
+  importReducer,
+  parsePendingAnalysis,
+  type PendingAnalysis,
+  type Step,
+} from "../../lib/importFlow.ts";
+import { basename, batchTitle, formatBytes, formatCount, plural } from "../../lib/format.ts";
+
+/** Lee el análisis sin terminar guardado (sin almacenamiento disponible, no hay nada). */
+function loadPending(): PendingAnalysis | null {
+  try {
+    return parsePendingAnalysis(window.localStorage.getItem(PENDING_ANALYSIS_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function savePending(p: PendingAnalysis | null) {
+  try {
+    if (p) window.localStorage.setItem(PENDING_ANALYSIS_KEY, JSON.stringify(p));
+    else window.localStorage.removeItem(PENDING_ANALYSIS_KEY);
+  } catch {
+    // Sin almacenamiento solo se pierde la sugerencia de continuar.
+  }
+}
 import { PlanReview } from "./PlanReview.tsx";
 
 const STEPS: { step: Step; label: string }[] = [
@@ -21,7 +48,7 @@ const STEPS: { step: Step; label: string }[] = [
 
 interface Props {
   onChanged(): void;
-  onRelease(importBatchId: number, mode: ImportMode): void;
+  onRelease(target: ReleaseTarget): void;
   onDone(): void;
 }
 
@@ -32,6 +59,8 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
   const [undoing, setUndoing] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState(false);
   const activity = useActivityLog(["analyze", "execute"]);
+  // Análisis empezado en otra sesión y todavía no importado ni descartado.
+  const [pending, setPending] = useState<PendingAnalysis | null>(() => loadPending());
 
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -55,15 +84,25 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
     if (paths?.length) dispatch({ type: "addSources", paths });
   };
 
-  const analyze = async () => {
+  const analyze = async (resume?: PendingAnalysis) => {
+    const sources = resume ? resume.sources : s.sources;
+    const mode = resume ? resume.mode : s.mode;
     activity.clear();
-    dispatch({ type: "start" });
+    dispatch(resume ? { type: "resume", sources, mode } : { type: "start" });
+    const p = { sources, mode };
+    savePending(p);
+    setPending(p);
     try {
-      const plan = await backend.importAnalyze(s.sources, s.mode);
+      const plan = await trackJob("analyze", backend.importAnalyze(sources, mode));
       dispatch({ type: "analyzed", plan });
     } catch (e) {
       dispatch({ type: "failed", error: errorText(e) });
     }
+  };
+
+  const forgetPending = () => {
+    savePending(null);
+    setPending(null);
   };
 
   const cancelAnalyze = async () => {
@@ -75,7 +114,8 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
     activity.clear();
     dispatch({ type: "execute" });
     try {
-      const report = await backend.importExecute();
+      const report = await trackJob("execute", backend.importExecute());
+      forgetPending();
       dispatch({ type: "executed", report });
       onChanged();
     } catch (e) {
@@ -85,13 +125,14 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
 
   const discard = async () => {
     await call(() => backend.importDiscard());
+    forgetPending();
     dispatch({ type: "reset" });
   };
 
   const undo = async () => {
     if (!s.report) return;
     setUndoing(true);
-    const r = await call(() => backend.batchUndo(s.report!.batchId));
+    const r = await call(() => trackJob("undo", backend.batchUndo(s.report!.batchId)));
     setUndoing(false);
     setConfirmUndo(false);
     if (r) {
@@ -126,6 +167,26 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
 
         {s.step === "select" && (
           <div className="stack" style={{ gap: 20 }}>
+            {pending && (
+              <div className="card stack" style={{ gap: 10 }}>
+                <strong>
+                  Tienes un análisis sin terminar de {plural(pending.sources.length, "carpeta", "carpetas")} (
+                  {pending.sources.map((p) => basename(p) || p).join(", ")}).
+                </strong>
+                <span className="muted">
+                  Lo ya analizado quedó guardado: al continuar se retoma desde ahí, en modo{" "}
+                  {pending.mode === "move" ? "mover" : "copiar"}.
+                </span>
+                <div className="row">
+                  <button className="btn btn-primary" onClick={() => void analyze(pending)}>
+                    Continuar el análisis
+                  </button>
+                  <button className="btn btn-ghost" onClick={forgetPending}>
+                    Descartar
+                  </button>
+                </div>
+              </div>
+            )}
             <section className="stack">
               <h2>1. ¿De dónde traigo las fotos?</h2>
               <p className="muted">
@@ -180,7 +241,7 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
                     "Los originales quedan exactamente donde están.",
                     "Cada copia se verifica byte a byte antes de darla por buena.",
                     "Necesita espacio libre para las copias.",
-                    "Más adelante puedes eliminar los originales ya copiados desde Eliminar clones.",
+                    "Más adelante, si quieres liberar espacio, puedes eliminar los originales que ya quedaron copiados (desde Historial).",
                   ]}
                 />
               </div>
@@ -281,15 +342,25 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
             <div className="card stack">
               <h3>¿Qué sigue?</h3>
               <p className="muted">
-                Revisa la biblioteca. Cuando estés conforme, elimina los clones de los discos de origen: Acervo
+                Revisa la biblioteca. Cuando estés conforme, libera espacio eliminando los clones de los discos de origen: Acervo
                 comprueba cada uno contra su maestro antes de proponerlo, y la eliminación definitiva la confirmas tú.
               </p>
               <div className="row wrap">
                 <button className="btn btn-primary" onClick={onDone}>
                   <Icon name="grid" size={16} /> Ver la biblioteca
                 </button>
-                <button className="btn" onClick={() => onRelease(s.report!.batchId, s.mode)}>
-                  <Icon name="shield" size={16} /> Eliminar clones
+                <button
+                  className="btn"
+                  onClick={() =>
+                    onRelease({
+                      importBatchId: s.report!.batchId,
+                      mode: s.mode,
+                      title: batchTitle("import", new Date().toISOString().replace(/\.\d+Z$/, "Z")),
+                      resume: null,
+                    })
+                  }
+                >
+                  <Icon name="shield" size={16} /> Liberar espacio
                 </button>
                 <button className="btn" onClick={() => dispatch({ type: "reset" })}>
                   <Icon name="import" size={16} /> Importar más

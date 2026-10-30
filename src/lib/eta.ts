@@ -281,6 +281,8 @@ export interface EtaView {
   percent: number;
   /** "Calculando…", "Quedan unos 40 min", "Listo". */
   remainingText: string;
+  /** Segundos restantes mostrados (ya redondeados), o null si todavía no hay estimación. */
+  remainingSeconds: number | null;
   elapsedText: string;
   filesPerSec: number | null;
   bytesPerSec: number | null;
@@ -290,17 +292,21 @@ export interface EtaView {
 export function etaView(s: EtaState, now: number): EtaView {
   const percent = s.finished ? 100 : Math.min(99, Math.floor(s.progress * 100));
   let remainingText: string;
-  if (s.finished) remainingText = "Listo";
-  else if (s.paused) remainingText = "En pausa";
+  let remaining: number | null = null;
+  if (s.finished) {
+    remainingText = "Listo";
+    remaining = 0;
+  } else if (s.paused) remainingText = "En pausa";
   else {
-    const sec = shownRemaining(s, now);
-    remainingText = sec === null ? "Calculando…" : `Quedan ${formatRemaining(sec)}`;
+    remaining = shownRemaining(s, now);
+    remainingText = remaining === null ? "Calculando…" : `Quedan ${formatRemaining(remaining)}`;
   }
   const pausedNow = s.paused && s.pausedAt !== null ? Math.max(0, now - s.pausedAt) : 0;
   const elapsed = s.startedAt === null ? 0 : Math.max(0, now - s.startedAt - s.pausedMs - pausedNow);
   return {
     percent,
     remainingText,
+    remainingSeconds: remaining,
     elapsedText: formatElapsed(elapsed),
     filesPerSec: s.paused ? null : s.filesPerSec,
     bytesPerSec: s.paused ? null : s.bytesPerSec,

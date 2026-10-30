@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon.tsx";
 import type { JobProgress } from "../api/types.ts";
 import { stageLabel } from "../lib/importFlow.ts";
-import { formatCount } from "../lib/format.ts";
+import { finishText, formatCount } from "../lib/format.ts";
+import { currentFile, stageStep } from "../lib/jobs.ts";
 import { etaView, formatRate, newEta, observe, type EtaView } from "../lib/eta.ts";
 
 interface DialogProps {
@@ -22,9 +23,9 @@ export function Dialog({ title, icon, wide, onClose, children, footer, dismissab
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>(
-      "[data-autofocus], input, textarea, select, button:not([data-close])",
-    );
+    const first =
+      ref.current?.querySelector<HTMLElement>("[data-autofocus]") ??
+      ref.current?.querySelector<HTMLElement>("input, textarea, select, button:not([data-close])");
     first?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && dismissable) {
@@ -112,24 +113,39 @@ export function useEta(progress: JobProgress | null): EtaView | null {
   return state.current.startedAt === null ? null : etaView(state.current, Math.max(now, state.current.lastEventAt ?? now));
 }
 
-/** Avance de un trabajo: porcentaje, tiempo restante, velocidad, etapa y archivo actual. */
+/**
+ * Avance de un trabajo: etapa ("Etapa 2 de 5 · …"), porcentaje, tiempo restante y hora de fin,
+ * archivo en curso, velocidad y transcurrido. El archivo en curso ocupa una sola línea de
+ * altura fija con puntos suspensivos: un nombre largo nunca empuja los controles hacia abajo.
+ * A los lectores de pantalla solo se anuncian los cambios de etapa, no cada archivo.
+ */
 export function JobProgressView({ progress, fallback, mode }: { progress: JobProgress | null; fallback: string; mode?: "copy" | "move" | null }) {
   const eta = useEta(progress);
   const paused = progress?.paused ?? false;
   const label = progress ? stageLabel(progress.stage, mode ?? null) : fallback;
+  const step = progress ? stageStep(progress) : null;
+  const title = step ? `Etapa ${step.index} de ${step.count} · ${label}` : label;
+  const file = progress ? currentFile(progress.detail) : null;
+  const finish = eta && eta.percent < 100 && !paused ? finishText(Date.now(), eta.remainingSeconds) : null;
   const speed = [
     formatRate(eta?.filesPerSec ?? null, "archivos/s"),
     formatRate(eta && eta.bytesPerSec !== null ? eta.bytesPerSec / 1e6 : null, "MB/s"),
   ].filter(Boolean);
   return (
-    <div className="job-progress" aria-live="polite">
+    <div className="job-progress">
+      <span className="sr-only" aria-live="polite">
+        {paused ? `En pausa · ${title}` : title}
+      </span>
       <div className="row">
         <span className="job-percent">{eta ? `${eta.percent} %` : "…"}</span>
         <div className="stack" style={{ gap: 2, minWidth: 0 }}>
           <strong className="row" style={{ gap: 6 }}>
-            <Icon name={paused ? "pause" : "spinner"} size={14} /> {paused ? `En pausa · ${label}` : label}
+            <Icon name={paused ? "pause" : "spinner"} size={14} /> {paused ? `En pausa · ${title}` : title}
           </strong>
-          <span className="muted">{eta ? eta.remainingText : "Calculando…"}</span>
+          <span className="muted">
+            {eta ? eta.remainingText : "Calculando…"}
+            {finish && ` · ${finish}`}
+          </span>
         </div>
         <span className="spacer" />
         {progress && progress.total > 0 && (
@@ -140,11 +156,15 @@ export function JobProgressView({ progress, fallback, mode }: { progress: JobPro
         {progress && progress.total === 0 && progress.done > 0 && <span className="muted">{formatCount(progress.done)}</span>}
       </div>
       <ProgressBar ratio={eta ? eta.percent / 100 : null} label={label} />
+      <div className="job-now muted" title={progress?.detail ?? undefined}>
+        {file ? `Ahora: ${file}` : "\u00a0"}
+      </div>
       <div className="row muted job-meta">
         {speed.length > 0 && <span>{speed.join(" · ")}</span>}
         <span className="spacer" />
         {eta && <span>Transcurrido: {eta.elapsedText}</span>}
       </div>
+      <div className="faint job-awake">El equipo no entrará en suspensión mientras trabajo.</div>
     </div>
   );
 }
@@ -203,5 +223,23 @@ export function Loading({ label = "Cargando" }: { label?: string }) {
         <Icon name="spinner" /> {label}
       </div>
     </div>
+  );
+}
+
+/** Paginador: Anterior · Página N de M · Siguiente. `page` empieza en 0. */
+export function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (p: number) => void }) {
+  if (pages <= 1) return null;
+  return (
+    <span className="pager">
+      <button className="btn btn-sm" disabled={page <= 0} onClick={() => onPage(Math.max(0, page - 1))}>
+        <Icon name="chevron-left" size={14} /> Anterior
+      </button>
+      <span className="muted">
+        Página {formatCount(page + 1)} de {formatCount(pages)}
+      </span>
+      <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => onPage(Math.min(pages - 1, page + 1))}>
+        Siguiente <Icon name="chevron-right" size={14} />
+      </button>
+    </span>
   );
 }

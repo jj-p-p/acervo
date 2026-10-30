@@ -5,11 +5,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { JobProgress, LogLine } from "../api/types.ts";
 import { useApp, useCall } from "../context.tsx";
 import { appendCapped, formatLogTime, shouldStickToBottom, visibleLines } from "../lib/activityLog.ts";
+import { cancelCopy, needsCancelConfirm } from "../lib/jobs.ts";
+import { useJobs } from "../jobStore.ts";
 import { Icon } from "./Icon.tsx";
+import { Dialog } from "./ui.tsx";
 
 /**
  * Pausar/Reanudar y Cancelar. `paused` viene del último avance (el backend lo vuelve a emitir
- * al pausar); mientras llega, se muestra el estado pedido.
+ * al pausar); mientras llega, se muestra el estado pedido. Tras un minuto de trabajo, Cancelar
+ * pide confirmación explicando qué queda hecho; el foco queda en "Seguir trabajando".
  */
 export function JobControls({ progress, onCancel, cancelLabel = "Cancelar" }: { progress: JobProgress | null; onCancel: () => void; cancelLabel?: string }) {
   const { backend } = useApp();
@@ -21,6 +25,13 @@ export function JobControls({ progress, onCancel, cancelLabel = "Cancelar" }: { 
     if (requested !== null && requested === reported) setRequested(null);
   }, [requested, reported]);
   const paused = requested ?? reported;
+  const { running } = useJobs();
+  const [asking, setAsking] = useState(false);
+  const copy = cancelCopy(progress ?? { job: running?.job ?? "execute", stage: "execute" });
+  const askCancel = () => {
+    if (needsCancelConfirm(running ? Date.now() - running.startedAt : null)) setAsking(true);
+    else onCancel();
+  };
   const toggle = async () => {
     const next = !paused;
     setRequested(next);
@@ -32,10 +43,35 @@ export function JobControls({ progress, onCancel, cancelLabel = "Cancelar" }: { 
       <button className="btn" onClick={() => void toggle()} aria-pressed={paused}>
         <Icon name={paused ? "play" : "pause"} size={14} /> {paused ? "Reanudar" : "Pausar"}
       </button>
-      <button className="btn" onClick={onCancel}>
+      <button className="btn btn-ghost job-cancel" onClick={askCancel}>
         {cancelLabel}
       </button>
       {paused && <span className="muted">El archivo en curso termina y se verifica antes de detenerse.</span>}
+      {asking && (
+        <Dialog
+          title={copy.title}
+          icon="alert"
+          onClose={() => setAsking(false)}
+          footer={
+            <>
+              <button
+                className="btn"
+                onClick={() => {
+                  setAsking(false);
+                  onCancel();
+                }}
+              >
+                Cancelar
+              </button>
+              <button className="btn btn-primary" data-autofocus onClick={() => setAsking(false)}>
+                Seguir trabajando
+              </button>
+            </>
+          }
+        >
+          <p>{copy.text}</p>
+        </Dialog>
+      )}
     </div>
   );
 }

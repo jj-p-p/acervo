@@ -85,6 +85,7 @@ test("el avance nunca retrocede y no llega a 100 antes de terminar", () => {
   finish(s);
   assert.equal(etaView(s, 1000).percent, 100);
   assert.equal(etaView(s, 1000).remainingText, "Listo");
+  assert.equal(etaView(s, 1000).remainingSeconds, 0);
 });
 
 test("un total que crece (caras) no hace retroceder la barra", () => {
@@ -100,6 +101,7 @@ test("no estima al principio: Calculando…", () => {
   observe(s, ev({ done: 20, total: 1000 }), 1000);
   assert.equal(remainingSeconds(s), null);
   assert.equal(etaView(s, 1000).remainingText, "Calculando…");
+  assert.equal(etaView(s, 1000).remainingSeconds, null);
 });
 
 test("a ritmo constante estima el tiempo restante correcto", () => {
@@ -262,6 +264,7 @@ test("la vista completa durante un trabajo real", () => {
   const v = etaView(s, 30_000);
   assert.equal(v.percent, 30);
   assert.equal(v.remainingText, "Quedan un minuto");
+  assert.equal(v.remainingSeconds, 60, "los segundos mostrados coinciden con el texto");
   assert.equal(v.elapsedText, "30 s");
 });
 

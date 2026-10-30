@@ -135,3 +135,19 @@ en vertical, un MTS de la a6000, un AVI y un MPG:
    el visor dice que el archivo está incompleto y ofrece "Abrir con la app de Windows".
 6. Ajustes, activar "Copias de video compatibles en segundo plano": con la app quieta, las
    copias aparecen de a una en la carpeta de la caché; al iniciar una importación se detienen.
+
+## 8. Rendimiento con discos mecánicos (ADR-0023)
+
+Con una biblioteca de prueba en un disco mecánico y una carpeta de prueba (no la biblioteca
+real) en otro disco mecánico, con unos cuantos videos de varios GB y algunos cientos de fotos:
+
+1. Importar en modo mover y abrir el Administrador de tareas, pestaña Rendimiento: mientras se
+   verifica un video grande, los dos discos deben leer a la vez (antes se turnaban), y el disco
+   de la biblioteca no debe volver a leer el video entero entre la copia y la verificación.
+2. Con caras activadas y la cola de caras con pendientes, iniciar la importación: el contador
+   de caras deja de avanzar mientras dura y se retoma solo al terminar.
+3. Comparar el registro de actividad (`registros\*importacion.log`) con el de la corrida de
+   octubre (`docs/rendimiento-2026-10.md`): archivos por segundo en las fotos chicas y MB/s en
+   los videos grandes.
+4. Desconectar la corriente (o forzar el cierre de la app) a mitad de una importación y volver
+   a abrir: la recuperación da por hechas las operaciones terminadas, sin alertas.

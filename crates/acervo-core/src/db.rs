@@ -56,7 +56,7 @@ pub const WORK_FAILED: i64 = 2;
 pub const WORK_IN_PROGRESS: i64 = 3;
 
 /// Versión del esquema que entiende este código.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// v2: lo que el plan necesita para reconocer clones de un maestro que ya está en la
 /// biblioteca en una importación posterior (ADR-0015): captura EXIF con subsegundo y medidas
@@ -67,6 +67,12 @@ const MIGRATION_3: &str = r#"
 CREATE INDEX IF NOT EXISTS items_batch_original ON items (batch_id, original_path);
 CREATE INDEX IF NOT EXISTS ops_src ON ops (src);
 CREATE INDEX IF NOT EXISTS excluded_batch_reason ON excluded (batch_id, reason);
+"#;
+
+/// Índice de la salvaguarda de Eliminar clones, que busca cada archivo preparado por su
+/// destino: sin él, cada eliminación recorría todas las operaciones del lote.
+const MIGRATION_6: &str = r#"
+CREATE INDEX IF NOT EXISTS ops_batch_dst ON ops (batch_id, dst);
 "#;
 
 const MIGRATION_2: &str = r#"
@@ -560,6 +566,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", 5)?;
         tx.commit()?;
     }
+    if version < 6 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_6)?;
+        tx.pragma_update(None, "user_version", 6)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -900,7 +912,7 @@ mod tests {
             let db = Db::open(&path).unwrap();
             let conn = db.conn();
             let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!(v, 5);
+            assert_eq!(v, SCHEMA_VERSION);
             let kept: (String, i64, String) =
                 conn.query_row("SELECT rel_path, family_id, version_kind FROM items", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
             assert_eq!(kept, ("2019/a.mts".into(), 7, "export".into()));
@@ -1042,6 +1054,9 @@ mod tests {
         assert!(p.contains("excluded_batch_reason"), "{p}");
         let p = plan("SELECT 1 FROM ops WHERE src = 'x'");
         assert!(p.contains("ops_src"), "{p}");
+        // La salvaguarda de cada eliminación (`release::check_deletable`).
+        let p = plan("SELECT json_extract(data, '$.staging') FROM ops WHERE batch_id = 5 AND kind = 'stage' AND state = 'done' AND dst = 'x'");
+        assert!(p.contains("ops_batch_dst"), "{p}");
     }
 
     #[test]

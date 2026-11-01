@@ -741,6 +741,10 @@ fn unchanged_since_staging(lib: &Library, fs: &dyn FsOps, path: &Path, s: &Stage
     Ok(())
 }
 
+/// Archivos por grupo al eliminar: el diario se escribe una vez por grupo y no dos por
+/// archivo, que en un disco mecánico costaba ~75 ms por archivo (ADR-0026).
+const DELETE_CHUNK: usize = 200;
+
 /// Paso 2: eliminar definitivamente lo preparado en `release_batch`. `confirm_count` es la
 /// cantidad que escribió el usuario; si no coincide, no se elimina nada.
 pub fn release_delete(
@@ -784,50 +788,82 @@ pub fn release_delete(
     let mut bytes_done = 0u64;
     let mut dirs: Vec<PathBuf> = Vec::new();
     cancel.info(&format!("Eliminar definitivamente: {total} archivos preparados"));
-    for (n, s) in staged.iter().enumerate() {
-        if !cancel.wait_if_paused() {
-            report.cancelled = true;
-            break;
-        }
-        progress(Progress { stage: "delete", done: n as u64, total, detail: Some(s.original.clone()), bytes_done, bytes_total });
-        bytes_done += s.size;
-        let path = match check_deletable(lib, release_batch, &s.path) {
-            Ok(p) => p,
-            Err(e) => {
-                report.skipped.push(Problem { path: s.path.clone(), error: e.to_string() });
+    let mut n = 0u64;
+    'chunks: for chunk in staged.chunks(DELETE_CHUNK) {
+        // 1. Comprobar cada archivo del grupo (sin tocar nada todavía).
+        let mut ready: Vec<(&Staged, PathBuf)> = Vec::with_capacity(chunk.len());
+        for s in chunk {
+            if !cancel.wait_if_paused() {
+                report.cancelled = true;
+                break;
+            }
+            progress(Progress { stage: "delete", done: n, total, detail: Some(s.original.clone()), bytes_done, bytes_total });
+            n += 1;
+            bytes_done += s.size;
+            let path = match check_deletable(lib, release_batch, &s.path) {
+                Ok(p) => p,
+                Err(e) => {
+                    report.skipped.push(Problem { path: s.path.clone(), error: e.to_string() });
+                    continue;
+                }
+            };
+            // Segunda verificación, justo antes de eliminar, sin releer (ADR-0026).
+            if let Err(why) = unchanged_since_staging(lib, fs, &path, s, staged_since) {
+                report.skipped.push(Problem { path: s.path.clone(), error: format!("no se elimina: {why}") });
                 continue;
             }
-        };
-        // Segunda verificación, justo antes de eliminar, sin releer (ADR-0026).
-        if let Err(why) = unchanged_since_staging(lib, fs, &path, s, staged_since) {
-            report.skipped.push(Problem { path: s.path.clone(), error: format!("no se elimina: {why}") });
-            continue;
+            ready.push((s, path));
         }
-        let op = {
-            let conn = lib.db().conn();
-            conn.execute(
-                "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id)
-                 VALUES (?1, ?2, 'delete', ?3, ?3, ?4, ?5, 'pending', ?6)",
-                params![release_batch, s.seq, s.path, s.size as i64, s.hash.0.to_vec(), s.item],
-            )?;
-            conn.last_insert_rowid()
-        };
-        let conn_result = fs.remove_file(&path);
-        let conn = lib.db().conn();
-        match conn_result {
-            Ok(()) => {
-                conn.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op])?;
-                report.deleted += 1;
-                report.bytes += s.size;
-                cancel.info(&format!("Eliminado tras verificar: {}", s.path));
-                if let Some(parent) = path.parent() {
-                    dirs.push(parent.to_path_buf());
+        // 2. Anotar el grupo como pendiente en una sola transacción (ADR-0026): si la app se
+        //    corta antes del paso 4, la recuperación mira cuáles siguen en la preparación.
+        let ops: Vec<i64> = {
+            let mut conn = lib.db().conn();
+            let tx = conn.transaction()?;
+            let mut ids = Vec::with_capacity(ready.len());
+            {
+                let mut stmt = tx.prepare(
+                    "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id)
+                     VALUES (?1, ?2, 'delete', ?3, ?3, ?4, ?5, 'pending', ?6)",
+                )?;
+                for (s, _) in &ready {
+                    stmt.execute(params![release_batch, s.seq, s.path, s.size as i64, s.hash.0.to_vec(), s.item])?;
+                    ids.push(tx.last_insert_rowid());
                 }
             }
-            Err(e) => {
-                conn.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![e.to_string(), op])?;
-                report.skipped.push(Problem { path: s.path.clone(), error: format!("no se pudo eliminar: {e}") });
+            tx.commit()?;
+            ids
+        };
+        // 3. Eliminar.
+        let results: Vec<std::io::Result<()>> = ready.iter().map(|(_, path)| fs.remove_file(path)).collect();
+        // 4. Confirmar el resultado del grupo en una sola transacción.
+        {
+            let mut conn = lib.db().conn();
+            let tx = conn.transaction()?;
+            for ((op, (s, path)), r) in ops.iter().zip(&ready).zip(&results) {
+                match r {
+                    Ok(()) => {
+                        tx.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op])?;
+                        report.deleted += 1;
+                        report.bytes += s.size;
+                        if let Some(parent) = path.parent() {
+                            dirs.push(parent.to_path_buf());
+                        }
+                    }
+                    Err(e) => {
+                        tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![e.to_string(), op])?;
+                        report.skipped.push(Problem { path: s.path.clone(), error: format!("no se pudo eliminar: {e}") });
+                    }
+                }
             }
+            tx.commit()?;
+        }
+        for ((s, _), r) in ready.iter().zip(&results) {
+            if r.is_ok() {
+                cancel.info(&format!("Eliminado tras verificar: {}", s.path));
+            }
+        }
+        if report.cancelled {
+            break 'chunks;
         }
     }
     progress(Progress { stage: "delete", done: total, total, detail: None, bytes_done: bytes_total, bytes_total });

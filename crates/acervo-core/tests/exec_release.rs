@@ -201,6 +201,27 @@ fn delete_skips_same_size_edits_of_the_clone_or_the_master_without_rereading() {
 }
 
 #[test]
+fn a_failed_removal_in_a_group_keeps_that_file_staged_and_the_rest_are_deleted() {
+    let f = fixture();
+    let fs = TestFs { fail_remove: Some(3), ..TestFs::default() };
+    let r = f.stage(&ALL_CLASSES, &fs);
+    assert_eq!(r.staged, 7);
+    let d = release_delete(&f.env.lib, r.release_batch_id, 7, &fs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(d.deleted, 6);
+    assert_eq!(d.skipped.len(), 1);
+    assert!(d.skipped[0].error.contains("no se pudo eliminar"), "{:?}", d.skipped);
+    assert!(Path::new(&d.skipped[0].path).exists(), "el que falló sigue en la preparación");
+    // El diario no queda con nada pendiente y lo que falló se puede terminar después.
+    let pending: i64 = f.env.lib.db().conn().query_row("SELECT COUNT(*) FROM ops WHERE state = 'pending'", [], |r| r.get(0)).unwrap();
+    assert_eq!(pending, 0);
+    let p = release_pending(&f.env.lib).unwrap();
+    assert_eq!((p[0].staged, p[0].deleted), (1, 6));
+    let d = release_delete(&f.env.lib, r.release_batch_id, 1, &TestFs::default(), &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(d.deleted, 1);
+    assert!(snapshot(&f.staging(r.release_batch_id)).is_empty());
+}
+
+#[test]
 fn a_missing_master_blocks_its_clones() {
     let f = fixture();
     let fs = TestFs::default();

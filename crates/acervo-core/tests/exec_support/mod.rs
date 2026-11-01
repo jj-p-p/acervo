@@ -212,6 +212,8 @@ pub struct TestFs {
     pub copies: AtomicUsize,
     pub renames: AtomicUsize,
     pub removed: Mutex<Vec<PathBuf>>,
+    /// La N-ésima eliminación (desde 1) falla sin tocar el archivo.
+    pub fail_remove: Option<usize>,
     /// Archivos que se leyeron completos con `hash_file`, en orden.
     pub hashed: Mutex<Vec<PathBuf>>,
 }
@@ -232,6 +234,7 @@ impl Default for TestFs {
             copies: AtomicUsize::new(0),
             renames: AtomicUsize::new(0),
             removed: Mutex::new(Vec::new()),
+            fail_remove: None,
             hashed: Mutex::new(Vec::new()),
         }
     }
@@ -285,7 +288,12 @@ impl FsOps for TestFs {
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        self.removed.lock().unwrap().push(path.to_path_buf());
+        let mut removed = self.removed.lock().unwrap();
+        if self.fail_remove == Some(removed.len() + 1) {
+            removed.push(PathBuf::new());
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "acceso denegado (prueba)"));
+        }
+        removed.push(path.to_path_buf());
         StdFs.remove_file(path)
     }
 

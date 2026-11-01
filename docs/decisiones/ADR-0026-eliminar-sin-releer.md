@@ -34,3 +34,17 @@ las preparaciones hechas antes de este cambio.
   mover dentro de un disco.
 - Un archivo con fecha de modificación en el futuro (reloj de cámara mal puesto) se deja sin
   eliminar y se informa: se prefiere dejar de más que borrar de más.
+
+## Enmienda (2026-11-01): diario por grupos
+
+Con el contenido ya sin releer, la eliminación siguió en ~13 archivos/s: el disco de la
+biblioteca (mecánico) pasaba al 97 % de ocupación con dos confirmaciones forzadas del diario
+por archivo, mientras los discos de origen estaban ociosos. Borrar en paralelo por disco no
+habría ayudado: todos esperan al mismo diario.
+
+Ahora se elimina en grupos de 200: se comprueba cada archivo del grupo, se anotan todos como
+pendientes en una transacción, se eliminan y se confirma el resultado en otra. Si la app se
+corta en medio, la recuperación (ADR-0007) resuelve cada pendiente como siempre: si el archivo
+sigue en la preparación queda fallido y se puede volver a eliminar; si no está, queda eliminado.
+La pausa y la cancelación se atienden mientras se comprueba el grupo, nunca con anotaciones
+pendientes a medio eliminar.

@@ -56,7 +56,7 @@ pub const WORK_FAILED: i64 = 2;
 pub const WORK_IN_PROGRESS: i64 = 3;
 
 /// Versión del esquema que entiende este código.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// v2: lo que el plan necesita para reconocer clones de un maestro que ya está en la
 /// biblioteca en una importación posterior (ADR-0015): captura EXIF con subsegundo y medidas
@@ -73,6 +73,16 @@ CREATE INDEX IF NOT EXISTS excluded_batch_reason ON excluded (batch_id, reason);
 /// destino: sin él, cada eliminación recorría todas las operaciones del lote.
 const MIGRATION_6: &str = r#"
 CREATE INDEX IF NOT EXISTS ops_batch_dst ON ops (batch_id, dst);
+"#;
+
+/// Índice de "¿ya se eliminó este archivo preparado?" (lista de liberaciones pendientes y
+/// archivos por eliminar): sin él, cada archivo preparado recorría todo su lote.
+/// El de la salvaguarda pasa a incluir el tipo: con dos índices de igual prefijo el
+/// planificador podía elegir el que no busca por destino.
+const MIGRATION_7: &str = r#"
+DROP INDEX IF EXISTS ops_batch_dst;
+CREATE INDEX IF NOT EXISTS ops_batch_kind_dst ON ops (batch_id, kind, dst);
+CREATE INDEX IF NOT EXISTS ops_batch_kind_src ON ops (batch_id, kind, src);
 "#;
 
 const MIGRATION_2: &str = r#"
@@ -572,6 +582,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", 6)?;
         tx.commit()?;
     }
+    if version < 7 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_7)?;
+        tx.pragma_update(None, "user_version", 7)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -1056,7 +1072,10 @@ mod tests {
         assert!(p.contains("ops_src"), "{p}");
         // La salvaguarda de cada eliminación (`release::check_deletable`).
         let p = plan("SELECT json_extract(data, '$.staging') FROM ops WHERE batch_id = 5 AND kind = 'stage' AND state = 'done' AND dst = 'x'");
-        assert!(p.contains("ops_batch_dst"), "{p}");
+        assert!(p.contains("ops_batch_kind_dst") && p.contains("dst=?"), "{p}");
+        // "¿Ya se eliminó?" por cada archivo preparado (`release_pending`, `staged_files`).
+        let p = plan("SELECT o.id FROM ops o WHERE o.batch_id = 5 AND o.kind = 'stage' AND NOT EXISTS (SELECT 1 FROM ops d WHERE d.batch_id = o.batch_id AND d.kind = 'delete' AND d.state = 'done' AND d.src = o.dst)");
+        assert!(p.contains("ops_batch_kind_src (batch_id=? AND kind=? AND src=?)"), "{p}");
     }
 
     #[test]

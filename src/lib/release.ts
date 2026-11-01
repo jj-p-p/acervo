@@ -2,7 +2,7 @@
 // exigen revisión lado a lado antes de preparar, cuánto se libera por disco y cuándo se
 // habilita la eliminación definitiva.
 
-import type { ImportMode, ReleaseCandidate, ReleaseClass, ReleaseGroup, ReleaseOverview } from "../api/types.ts";
+import type { BatchInfo, ImportMode, ReleaseCandidate, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleasePending } from "../api/types.ts";
 
 /**
  * Clases que exigen revisión lado a lado antes de poder prepararse (ADR-0015). Todo lo que no
@@ -215,4 +215,20 @@ export function groupByKeeper(candidates: ReleaseCandidate[], keeperRel: (itemId
   const groups = [...m.values()];
   for (const g of groups) g.clones.sort((a, b) => cmp(a.original, b.original));
   return groups.sort((a, b) => cmp(a.keeperRel, b.keeperRel) || a.keeperItemId - b.keeperItemId);
+}
+
+/**
+ * Acción del Historial sobre una liberación: mientras prepara, volver a su progreso (si la
+ * pantalla sigue abierta); ya preparada, terminar con la eliminación definitiva. Una
+ * liberación en curso nunca ofrece eliminar: lo trasladado hasta ahí no está completo.
+ */
+export function releaseAction(
+  b: BatchInfo,
+  pending: ReleasePending[],
+  progressOpen: boolean,
+): { kind: "progress" } | { kind: "finish"; pending: ReleasePending } | null {
+  if (b.kind !== "release") return null;
+  if (b.state === "running") return progressOpen ? { kind: "progress" } : null;
+  const p = pending.find((x) => x.releaseBatchId === b.id && x.staged > 0);
+  return p ? { kind: "finish", pending: p } : null;
 }

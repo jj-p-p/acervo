@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ReleaseCandidate, ReleaseOverview } from "../api/types.ts";
+import type { BatchInfo, ReleaseCandidate, ReleaseOverview, ReleasePending } from "../api/types.ts";
 import {
   groupByKeeper,
   available,
@@ -10,6 +10,7 @@ import {
   initialSelection,
   markReviewed,
   parseConfirmCount,
+  releaseAction,
   pendingReview,
   selectedTotals,
   diskTotals,
@@ -190,4 +191,34 @@ test("groupByKeeper reúne los clones de cada maestro en el orden de la bibliote
     ],
   );
   assert.deepEqual(groupByKeeper([], () => ""), []);
+});
+
+test("Historial: una liberación en curso lleva a su progreso y nunca ofrece eliminar", () => {
+  const batch = (id: number, kind: BatchInfo["kind"], state: BatchInfo["state"]): BatchInfo => ({
+    id,
+    kind,
+    mode: null,
+    startedAt: "2026-10-31T19:58:05",
+    finishedAt: null,
+    state,
+    items: 1,
+    sources: [],
+  });
+  const pend = (releaseBatchId: number, staged: number): ReleasePending => ({
+    releaseBatchId,
+    importBatchId: 1,
+    staged,
+    stagedBytes: staged * 10,
+    deleted: 0,
+    deletedBytes: 0,
+  });
+  // En curso, con archivos ya trasladados: progreso si la pantalla sigue abierta, nada si no.
+  assert.deepEqual(releaseAction(batch(7, "release", "running"), [pend(7, 23590)], true), { kind: "progress" });
+  assert.equal(releaseAction(batch(7, "release", "running"), [pend(7, 23590)], false), null);
+  // Preparada: terminar con la eliminación definitiva.
+  assert.deepEqual(releaseAction(batch(7, "release", "done"), [pend(7, 5)], false), { kind: "finish", pending: pend(7, 5) });
+  // Sin nada preparado, de otro lote o que no es una liberación: nada.
+  assert.equal(releaseAction(batch(7, "release", "done"), [pend(7, 0)], true), null);
+  assert.equal(releaseAction(batch(7, "release", "done"), [pend(8, 5)], true), null);
+  assert.equal(releaseAction(batch(1, "import", "running"), [pend(1, 5)], true), null);
 });

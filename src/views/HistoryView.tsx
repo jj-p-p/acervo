@@ -7,6 +7,7 @@ import { trackJob } from "../jobStore.ts";
 import { Icon } from "../components/Icon.tsx";
 import { Dialog, Empty, JobProgressView, Loading, Notice } from "../components/ui.tsx";
 import { batchTitle, formatBytes, formatCount, formatInstant, plural } from "../lib/format.ts";
+import { releaseAction } from "../lib/release.ts";
 
 
 /** Lo que abre la pantalla de liberar espacio desde el Historial. */
@@ -29,9 +30,11 @@ interface Props {
   revision: number;
   onChanged(): void;
   onRelease(target: ReleaseTarget): void;
+  /** Vuelve a la pantalla de la liberación en curso (sigue montada en segundo plano). */
+  onReleaseProgress?: () => void;
 }
 
-export function HistoryView({ revision, onChanged, onRelease }: Props) {
+export function HistoryView({ revision, onChanged, onRelease, onReleaseProgress }: Props) {
   const { backend } = useApp();
   const call = useCall();
   const [batches, setBatches] = useState<BatchInfo[] | null>(null);
@@ -107,7 +110,8 @@ export function HistoryView({ revision, onChanged, onRelease }: Props) {
           <div className="stack">
             {batches.map((b) => {
               const title = batchTitle(b.kind, b.startedAt);
-              const waiting = b.kind === "release" ? pending.find((p) => p.releaseBatchId === b.id && p.staged > 0) : undefined;
+              const action = releaseAction(b, pending, !!onReleaseProgress);
+              const waiting = action?.kind === "finish" ? action.pending : undefined;
               const fromImport = b.kind === "import" ? pending.filter((p) => p.importBatchId === b.id) : [];
               const deleted = fromImport.reduce((n, p) => n + p.deleted, 0);
               const deletedBytes = fromImport.reduce((n, p) => n + p.deletedBytes, 0);
@@ -142,6 +146,11 @@ export function HistoryView({ revision, onChanged, onRelease }: Props) {
                   )}
                 </div>
                 <div className="row">
+                  {action?.kind === "progress" && (
+                    <button className="btn btn-sm btn-primary" onClick={onReleaseProgress}>
+                      <Icon name="shield" size={14} /> Ver progreso
+                    </button>
+                  )}
                   {waiting && (
                     <button
                       className="btn btn-sm btn-primary"

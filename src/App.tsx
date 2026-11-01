@@ -224,7 +224,12 @@ export function App() {
         )}
         {route.view === "history" && (
           <ErrorBoundary inline>
-            <HistoryView revision={revision} onChanged={changed} onRelease={openRelease} />
+            <HistoryView
+              revision={revision}
+              onChanged={changed}
+              onRelease={openRelease}
+              onReleaseProgress={release && jobs.running?.job === "release" ? () => setRoute({ view: "release", ...release }) : undefined}
+            />
           </ErrorBoundary>
         )}
         {route.view === "settings" && (

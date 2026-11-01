@@ -20,8 +20,9 @@ de la importación y en dos pasos.
    `<disco>\Acervo - para liberar\<lote>\<clase>\<ruta original>`. Si no coincide o cambió,
    se omite y se informa. Todo queda en el diario y se puede deshacer.
 2. **Eliminar definitivamente**. El usuario escribe la cantidad de archivos para confirmar.
-   Cada archivo se vuelve a comparar byte a byte contra la biblioteca justo antes de
-   eliminarlo. Solo se elimina dentro de la carpeta de preparación de ese lote. Sin papelera
+   Justo antes de eliminar cada archivo se comprueba que ni él ni su maestro cambiaron desde
+   la preparación (tamaño y fecha de modificación; enmendado por ADR-0026, antes se volvía a
+   comparar byte a byte). Solo se elimina dentro de la carpeta de preparación de ese lote. Sin papelera
    (500 GB no caben), un archivo a la vez, sin borrado recursivo.
 
 Clases, que el usuario elige por separado:

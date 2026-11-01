@@ -160,6 +160,46 @@ fn delete_rechecks_every_file_and_removes_only_verified_clones() {
     assert_eq!(std::fs::read(&f.b.analyzed[3].file.path).unwrap(), b"exportacion retocada");
 }
 
+/// Marca `p` como modificado `secs` segundos en el futuro (una edición posterior a preparar).
+fn touch_later(p: &Path, secs: u64) {
+    let f = std::fs::File::options().write(true).open(p).unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(secs)).unwrap();
+}
+
+#[test]
+fn delete_skips_same_size_edits_of_the_clone_or_the_master_without_rereading() {
+    let f = fixture();
+    let fs = TestFs::default();
+    let r = f.stage(&[ReleaseClass::Duplicates, ReleaseClass::RawTwins, ReleaseClass::Resized], &fs);
+    assert_eq!(r.staged, 3, "{:?}", r.skipped);
+    let staging = f.staging(r.release_batch_id);
+    // El duplicado preparado se reescribe con el mismo tamaño: se conserva.
+    let dup = staging.join("duplicados").join("origen").join("respaldo").join("DSC1 copia.ARW");
+    std::fs::write(&dup, b"raw ORIGINAL").unwrap();
+    touch_later(&dup, 120);
+    let d = release_delete(&f.env.lib, r.release_batch_id, 3, &fs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(d.deleted, 2, "{:?}", d.skipped);
+    assert_eq!(d.skipped.len(), 1);
+    assert!(d.skipped[0].error.contains("se modificó después de prepararlo"), "{:?}", d.skipped);
+    assert!(dup.exists());
+
+    // El maestro se edita con el mismo tamaño después de preparar: ninguno de sus clones se va.
+    let f = fixture();
+    let fs = TestFs::default();
+    let r = f.stage(&[ReleaseClass::RawTwins, ReleaseClass::Exports], &fs);
+    assert_eq!(r.staged, 2);
+    let master = f.env.lib.abs("2019/03/2019-03-12 18.42.07.arw");
+    std::fs::write(&master, b"raw ORIGINAL").unwrap();
+    touch_later(&master, 120);
+    let hashed_before = fs.hashed.lock().unwrap().len();
+    let d = release_delete(&f.env.lib, r.release_batch_id, 2, &fs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(d.deleted, 0);
+    assert!(d.skipped.iter().all(|p| p.error.contains("se modificó después de preparar")), "{:?}", d.skipped);
+    assert!(fs.removed.lock().unwrap().is_empty());
+    // Eliminar no vuelve a calcular hashes: la preparación ya comparó el contenido.
+    assert_eq!(fs.hashed.lock().unwrap().len(), hashed_before, "{:?}", fs.hashed.lock().unwrap());
+}
+
 #[test]
 fn a_missing_master_blocks_its_clones() {
     let f = fixture();

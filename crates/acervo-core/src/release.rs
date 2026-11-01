@@ -557,13 +557,15 @@ struct Staged {
     item: i64,
     class: ReleaseClass,
     keeper_rel: String,
-    keeper_hash: Hash32,
+    /// Tamaño del maestro según la biblioteca (`None` si el ítem ya no existe).
+    keeper_size: Option<u64>,
 }
 
 fn staged_files(lib: &Library, batch: i64) -> Result<Vec<Staged>> {
     let conn = lib.db().conn();
     let mut stmt = conn.prepare(
-        "SELECT o.seq, o.src, o.dst, o.size, o.hash, o.item_id, o.data FROM ops o
+        "SELECT o.seq, o.src, o.dst, o.size, o.hash, o.item_id, o.data,
+                (SELECT i.size FROM items i WHERE i.id = o.item_id) FROM ops o
          WHERE o.batch_id = ?1 AND o.kind = 'stage' AND o.state = 'done'
            AND NOT EXISTS (SELECT 1 FROM ops d WHERE d.batch_id = o.batch_id AND d.kind = 'delete'
                            AND d.state = 'done' AND d.src = o.dst)
@@ -578,13 +580,14 @@ fn staged_files(lib: &Library, batch: i64) -> Result<Vec<Staged>> {
             blob_hash(r.get(4)?),
             r.get::<_, Option<i64>>(5)?,
             r.get::<_, Option<String>>(6)?,
+            r.get::<_, Option<i64>>(7)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (seq, original, path, size, hash, item, data) = row?;
+        let (seq, original, path, size, hash, item, data, keeper_size) = row?;
         let v: serde_json::Value = data.as_deref().and_then(|d| serde_json::from_str(d).ok()).unwrap_or_default();
-        let (Some(class), Some(keeper_rel), Some(keeper_hash)) = (
+        let (Some(class), Some(keeper_rel), Some(_keeper_hash)) = (
             v["class"].as_str().and_then(ReleaseClass::from_str),
             v["keeper_rel"].as_str(),
             v["keeper_hash"].as_str().and_then(Hash32::from_hex),
@@ -600,7 +603,7 @@ fn staged_files(lib: &Library, batch: i64) -> Result<Vec<Staged>> {
             item: item.unwrap_or(0),
             class,
             keeper_rel: keeper_rel.to_string(),
-            keeper_hash,
+            keeper_size: keeper_size.map(|s| s as u64),
         });
     }
     Ok(out)
@@ -707,6 +710,37 @@ pub fn check_deletable(lib: &Library, batch: i64, path: &str) -> Result<PathBuf>
     Ok(PathBuf::from(path))
 }
 
+/// `AAAA-MM-DDThh:mm:ssZ` (como lo escribe [`now_iso`]) en segundos Unix.
+fn started_at_unix(s: &str) -> Option<i64> {
+    let (date, z) = s.split_at_checked(19)?;
+    (z == "Z").then_some(())?;
+    crate::db::parse_capture(date).map(|d| d.to_unix())
+}
+
+/// Segunda verificación de un archivo preparado (ADR-0026). La preparación ya comparó su
+/// contenido con el del maestro; aquí basta con que ninguno de los dos haya cambiado desde
+/// que empezó: mismo tamaño y sin modificaciones posteriores, la regla de ADR-0019.
+fn unchanged_since_staging(lib: &Library, fs: &dyn FsOps, path: &Path, s: &Staged, since: i64) -> std::result::Result<(), String> {
+    let clone = fs.file_stamp(path).map_err(|e| format!("no se pudo leer: {e}"))?;
+    if clone.size != s.size {
+        return Err("cambió de tamaño desde que se preparó".into());
+    }
+    if clone.mtime.is_none_or(|m| m > since) {
+        return Err("se modificó después de prepararlo".into());
+    }
+    let keeper = fs
+        .file_stamp(&lib.abs(&s.keeper_rel))
+        .map_err(|_| "lo conservado ya no está en la biblioteca".to_string())?;
+    let expected = if s.class.identical_in_library() { Some(s.size) } else { s.keeper_size };
+    if expected != Some(keeper.size) {
+        return Err("lo conservado en la biblioteca cambió de tamaño".into());
+    }
+    if keeper.mtime.is_none_or(|m| m > since) {
+        return Err("lo conservado en la biblioteca se modificó después de preparar".into());
+    }
+    Ok(())
+}
+
 /// Paso 2: eliminar definitivamente lo preparado en `release_batch`. `confirm_count` es la
 /// cantidad que escribió el usuario; si no coincide, no se elimina nada.
 pub fn release_delete(
@@ -718,12 +752,19 @@ pub fn release_delete(
     cancel: &Cancel,
 ) -> Result<ReleaseReport> {
     let _job = lib.begin_job("eliminar clones")?;
-    let state: Option<(String, String)> = lib
+    let state: Option<(String, String, String)> = lib
         .db()
         .conn()
-        .query_row("SELECT kind, state FROM batches WHERE id = ?1", [release_batch], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row("SELECT kind, state, started_at FROM batches WHERE id = ?1", [release_batch], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .optional()?;
-    match state {
+    let staged_since = match &state {
+        Some((_, _, started)) => started_at_unix(started)
+            .ok_or_else(|| Error::Invalid(format!("fecha de preparación ilegible en el lote {release_batch}")))?,
+        None => 0,
+    };
+    match state.map(|(k, s, _)| (k, s)) {
         Some((k, _)) if k != "release" => return Err(Error::Invalid(format!("el lote {release_batch} no es una liberación"))),
         Some((_, s)) if s == "undone" => return Err(Error::Invalid(format!("la preparación del lote {release_batch} se deshizo"))),
         Some((_, s)) if s == "running" => return Err(Error::Invalid(format!("el lote {release_batch} todavía está en curso"))),
@@ -757,21 +798,8 @@ pub fn release_delete(
                 continue;
             }
         };
-        // Segunda verificación, justo antes de eliminar.
-        let size_ok = std::fs::metadata(&path).map(|m| m.len() == s.size).unwrap_or(false);
-        let check = if size_ok {
-            verify(lib, fs, &path, s.class, &s.keeper_rel, s.keeper_hash, s.hash).and_then(|()| {
-                // Además debe seguir siendo el mismo archivo que se preparó.
-                match fs.hash_file(&path) {
-                    Ok(h) if h == s.hash => Ok(()),
-                    Ok(_) => Err("cambió desde que se preparó".into()),
-                    Err(e) => Err(format!("no se pudo leer: {e}")),
-                }
-            })
-        } else {
-            Err("cambió de tamaño desde que se preparó".into())
-        };
-        if let Err(why) = check {
+        // Segunda verificación, justo antes de eliminar, sin releer (ADR-0026).
+        if let Err(why) = unchanged_since_staging(lib, fs, &path, s, staged_since) {
             report.skipped.push(Problem { path: s.path.clone(), error: format!("no se elimina: {why}") });
             continue;
         }

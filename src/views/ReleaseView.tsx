@@ -324,7 +324,7 @@ export function ReleaseView({ importBatchId, mode, title, resume, onChanged, onB
             <p className="muted">
               {phase === "staging"
                 ? "Comprobando cada clon contra su maestro antes de trasladarlo."
-                : "Cada archivo se vuelve a comprobar contra la biblioteca justo antes de eliminarlo."}
+                : "Justo antes de eliminar cada archivo se comprueba que ni él ni su maestro cambiaron desde la preparación."}
             </p>
             <JobProgressView progress={progress} fallback="Comenzando" />
             <JobControls progress={progress} onCancel={() => void call(() => backend.importCancel())} />
@@ -354,8 +354,9 @@ export function ReleaseView({ importBatchId, mode, title, resume, onChanged, onB
               <Notice kind="danger">
                 <strong>No hay papelera.</strong>
                 <span>
-                  Los archivos preparados se eliminarán del disco para siempre. Justo antes de eliminar cada uno se vuelve a
-                  comprobar que su maestro sigue en la biblioteca; si algo no cuadra, ese archivo no se elimina.
+                  Los archivos preparados se eliminarán del disco para siempre. La preparación ya los comparó con sus
+                  maestros; justo antes de eliminar cada uno se comprueba que ni él ni su maestro cambiaron desde entonces. Si
+                  algo no cuadra, ese archivo no se elimina.
                 </span>
               </Notice>
               <label className="stack" style={{ gap: 6 }}>

@@ -1,0 +1,112 @@
+# Publishes a release when a version tag (v0.1.0, ...) is pushed. The full CI runs first; the
+# installer is then built on a clean runner, its SHA-256 is published, and GitHub signs a build
+# provenance attestation so anyone can check that the file came from this repository and commit:
+#   gh attestation verify Acervo_<version>_x64-setup.exe --repo jj-p-p/acervo
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.96.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Build, attest and publish
+    needs: ci
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag must match the app version
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -ne $env:TAG) { throw "Tag $env:TAG does not match tauri.conf.json version $version" }
+
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          rustup default $env:RUST_VERSION
+
+      # Supply-chain rule: no locked crate may be yanked or younger than 7 days (crates.io API, read-only).
+      - name: Cargo cooldown and yanked-version check
+        run: python -I scripts/cargo-cooldown.py
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.7.0
+
+      - name: Face models (verified against pinned SHA-256)
+        run: python -I scripts/fetch-models.py
+
+      - name: Install JS dependencies (lockfile only, install scripts blocked)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the installer
+        run: pnpm tauri build
+
+      - name: Checksums
+        id: files
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "No NSIS installer was produced" }
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup.Name)" | Out-File -Encoding ascii SHA256SUMS.txt
+          "setup=$($setup.FullName)" >> $env:GITHUB_OUTPUT
+          "name=$($setup.Name)" >> $env:GITHUB_OUTPUT
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - name: Build provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.files.outputs.setup }}
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SETUP: ${{ steps.files.outputs.setup }}
+          NAME: ${{ steps.files.outputs.name }}
+          HASH: ${{ steps.files.outputs.hash }}
+        run: |
+          $notes = @"
+          Installer: ``$env:NAME`` (per user, no administrator rights needed).
+
+          SHA-256: ``$env:HASH``
+
+          Check that the file was built by this repository's release workflow from this tag:
+
+          ``````
+          gh attestation verify $env:NAME --repo $env:GITHUB_REPOSITORY
+          ``````
+
+          The installer is not code-signed, so Windows SmartScreen may show "Windows protected your PC":
+          choose "More info" and then "Run anyway" after checking the SHA-256 above.
+          "@
+          $notes | Out-File -Encoding utf8 notes.md
+          gh release create $env:TAG $env:SETUP SHA256SUMS.txt --title "Acervo $env:TAG" --notes-file notes.md --verify-tag

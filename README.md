@@ -1,5 +1,9 @@
 # Acervo
 
+[![CI](https://github.com/jj-p-p/acervo/actions/workflows/ci.yml/badge.svg)](https://github.com/jj-p-p/acervo/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/jj-p-p/acervo/actions/workflows/codeql.yml/badge.svg)](https://github.com/jj-p-p/acervo/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/jj-p-p/acervo)](https://github.com/jj-p-p/acervo/releases/latest)
+
 A local, offline photo and video organizer for Windows. It gathers photos and videos scattered
 across many folders and drives into a single library organized by date
 (`YYYY/MM/YYYY-MM-DD hh.mm.ss.ext`), discards exact duplicates using a byte-by-byte comparison,
@@ -11,6 +15,25 @@ Acervo is a desktop application built with Tauri v2, Rust and React/TypeScript. 
 interface is in Spanish by design; the code, the documentation and this README are in English.
 
 Full vision in [`docs/00-vision.md`](docs/00-vision.md).
+
+## Download
+
+[![Download Acervo](https://img.shields.io/github/v/release/jj-p-p/acervo?label=Download&style=for-the-badge)](https://github.com/jj-p-p/acervo/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jj-p-p/acervo/total?style=for-the-badge)](https://github.com/jj-p-p/acervo/releases)
+
+Download `Acervo_<version>_x64-setup.exe` from the [latest release](https://github.com/jj-p-p/acervo/releases/latest)
+and run it: it installs for the current user, without administrator rights (see Requirements).
+
+The installer is not code-signed, so Windows SmartScreen may say "Windows protected your PC":
+choose "More info" and then "Run anyway". Before that you can check the file:
+
+- its SHA-256 is listed in the release notes and in `SHA256SUMS.txt`
+  (`Get-FileHash .\Acervo_<version>_x64-setup.exe`);
+- it carries a GitHub build provenance attestation, which proves it was built by this
+  repository's release workflow from the tagged commit:
+  `gh attestation verify Acervo_<version>_x64-setup.exe --repo jj-p-p/acervo`.
+
+Security problems: see [SECURITY.md](SECURITY.md).
 
 ## Guarantees
 
@@ -61,8 +84,9 @@ The end-to-end walkthrough of the real app (`powershell -File scripts\e2e\run.ps
 target\release\Acervo.exe`) and the rest of the manual checks are described in
 [`docs/03-verificacion-manual.md`](docs/03-verificacion-manual.md).
 
-Before each release: `python -I scripts/cargo-cooldown.py` (no `Cargo.lock` version younger than
-7 days; `--apply` fixes the lock). `python -I scripts/build-geo.py` regenerates the offline
+`python -I scripts/cargo-cooldown.py` checks that no `Cargo.lock` version is yanked or younger
+than 7 days (`--apply` fixes the lock); the release workflow runs it and refuses to publish
+otherwise. `python -I scripts/build-geo.py` regenerates the offline
 geocoding data in `resources/geo/` ([ADR-0011](docs/decisiones/ADR-0011-geocodificacion-sin-conexion.md)).
 
 ## Project layout

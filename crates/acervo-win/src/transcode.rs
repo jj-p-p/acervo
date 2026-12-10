@@ -16,6 +16,7 @@ use acervo_core::video::{normalize_rotation, proxy_bitrate, proxy_size, rotated_
 use windows::core::{GUID, HSTRING};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+use windows::Win32::System::Variant::{VARENUM, VT_UI8};
 
 use crate::util::{ensure_com, to_io};
 
@@ -307,12 +308,22 @@ pub(crate) fn find_streams(reader: &IMFSourceReader) -> (Option<u32>, Option<u32
     (video, audio)
 }
 
+/// The duration in 100 ns units, read only from an unsigned 64-bit variant: the union member is
+/// meaningless for any other type.
+fn duration_from_variant(vt: VARENUM, value: u64) -> u64 {
+    if vt == VT_UI8 {
+        value
+    } else {
+        0
+    }
+}
+
 pub(crate) fn duration_of(reader: &IMFSourceReader) -> u64 {
     unsafe {
         let Ok(mut pv) = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) else {
             return 0;
         };
-        let d = pv.Anonymous.Anonymous.Anonymous.uhVal;
+        let d = duration_from_variant(pv.Anonymous.Anonymous.vt, pv.Anonymous.Anonymous.Anonymous.uhVal);
         let _ = PropVariantClear(&mut pv);
         d
     }
@@ -985,5 +996,18 @@ mod limit_tests {
         assert!(!frame_within_budget(16_384, 16_384), "268 MP supera el presupuesto de WIC");
         assert!(frame_within_budget(16_384, 1_000));
         assert!(!frame_within_budget(u32::MAX, 2));
+    }
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::*;
+    use windows::Win32::System::Variant::{VT_EMPTY, VT_I8, VT_UI8};
+
+    #[test]
+    fn duration_is_taken_only_from_an_unsigned_64_bit_variant() {
+        assert_eq!(duration_from_variant(VT_UI8, 123), 123);
+        assert_eq!(duration_from_variant(VT_EMPTY, 123), 0, "otro tipo de valor no es una duración");
+        assert_eq!(duration_from_variant(VT_I8, 123), 0);
     }
 }

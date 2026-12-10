@@ -51,7 +51,9 @@ pub fn unescape(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+        // The look-ahead is in bytes: `;` is ASCII, so the index found is a character boundary.
+        let window = &rest.as_bytes()[..rest.len().min(12)];
+        let Some(end) = window.iter().position(|&b| b == b';') else {
             out.push('&');
             rest = &rest[1..];
             continue;
@@ -450,6 +452,15 @@ mod tests {
     fn element_form_rating_and_prefixed_names_do_not_confuse() {
         let xml = "<rdf:Description MicrosoftPhoto:xmp:Rating=\"9\"><xmp:Rating>2</xmp:Rating></rdf:Description>";
         assert_eq!(parse(xml).rating, 2);
+    }
+
+    #[test]
+    fn unescape_does_not_slice_inside_a_multibyte_character() {
+        // An ampersand followed by 2-byte characters: the 12-byte look-ahead ends inside one.
+        assert_eq!(unescape("&ééééééé"), "&ééééééé");
+        assert_eq!(unescape("&éééééé;x"), "&éééééé;x");
+        assert_eq!(unescape("a&€€€€€€€ &amp;"), "a&€€€€€€€ &");
+        assert_eq!(unescape("&😀😀😀😀;&lt;"), "&😀😀😀😀;<");
     }
 
     #[test]

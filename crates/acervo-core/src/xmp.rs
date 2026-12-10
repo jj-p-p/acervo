@@ -139,9 +139,23 @@ pub fn render(data: &SidecarData) -> String {
     )
 }
 
-/// `true` if the XMP was written by Acervo.
+/// `true` if the XMP was written by Acervo: the owner attribute is on the start tag of its
+/// `rdf:Description`, the only place Acervo writes it. A comment or a text value that repeats the
+/// text does not count.
 pub fn is_owned(xml: &str) -> bool {
-    xml.contains(OWNER_ATTR)
+    let mut visible = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(open) = rest.find("<!--") {
+        visible.push_str(&rest[..open]);
+        rest = match rest[open..].find("-->") {
+            Some(close) => &rest[open + close + 3..],
+            None => "",
+        };
+    }
+    visible.push_str(rest);
+    let Some(start) = visible.find("<rdf:Description") else { return false };
+    let Some(end) = visible[start..].find('>') else { return false };
+    visible[start..start + end].contains(OWNER_ATTR)
 }
 
 /// Value of a simple property as an attribute (`ns:Name="v"`) or as an element
@@ -402,6 +416,20 @@ mod tests {
             city: Some("Viña del Mar".into()),
             country: Some("Chile".into()),
         }
+    }
+
+    #[test]
+    fn owner_mark_counts_only_on_the_description_start_tag() {
+        let own = render(&sample());
+        assert!(is_owned(&own));
+        // A foreign file that repeats the mark in a comment, in a value or in another element.
+        let spoofed_comment = format!("<!-- {OWNER_ATTR} --><x:xmpmeta><rdf:RDF><rdf:Description rdf:about=\"\"/></rdf:RDF></x:xmpmeta>");
+        assert!(!is_owned(&spoofed_comment));
+        let spoofed_value = "<x:xmpmeta><rdf:RDF><rdf:Description rdf:about=\"\"><dc:description>acervo:Owner=\"Acervo\"</dc:description></rdf:Description></rdf:RDF></x:xmpmeta>";
+        assert!(!is_owned(spoofed_value));
+        let spoofed_before = format!("<x:xmpmeta><rdf:RDF><rdf:Description rdf:about=\"\"><dc:creator>{OWNER_ATTR}</dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>");
+        assert!(!is_owned(&spoofed_before));
+        assert!(!is_owned("no es xml"));
     }
 
     #[test]

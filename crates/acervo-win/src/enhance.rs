@@ -36,7 +36,7 @@ use windows::Win32::Media::MediaFoundation::*;
 
 use crate::transcode::{
     attributes, compact_nv12, duration_of, find_streams, hi_lo, nv12_layout, nv12_sample, open_reader, pack, pcm_type, rotation_of,
-    video_type, watched, with_timeout, MfSession, STALL_TIMEOUT,
+    video_type, watched, with_locked, with_timeout, MfSession, STALL_TIMEOUT,
 };
 use crate::util::to_io;
 
@@ -611,13 +611,18 @@ fn read_through(gpu: &Gpu, tex: &ID3D11Texture2D, staging: &ID3D11Texture2D, des
     let row = if nv12 { w } else { w * 4 };
     let rows = if nv12 { h + h / 2 } else { h };
     let mut out = Vec::with_capacity(row * rows);
-    // SAFETY: staging and tex are live textures on the same device; CopyResource runs before Map, and the mapped rows are read only until Unmap.
+    // SAFETY: staging and tex are live textures on the same device; CopyResource runs before Map; base is the non-null mapped address and pitch >= row, so every row read below lies inside the mapping, and the rows are read only before the Unmap on the last line.
     unsafe {
         gpu.context.CopyResource(staging, tex);
         let mut m = D3D11_MAPPED_SUBRESOURCE::default();
         d3d(gpu.context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut m)), "bajar el cuadro")?;
         let pitch = m.RowPitch as usize;
         let base = m.pData as *const u8;
+        // Map succeeded, so the mapping is released on every path, also when it has no usable address.
+        if base.is_null() || pitch < row {
+            gpu.context.Unmap(staging, 0);
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "la textura no tiene memoria accesible"));
+        }
         for y in 0..rows {
             out.extend_from_slice(std::slice::from_raw_parts(base.add(y * pitch), row));
         }
@@ -1054,10 +1059,12 @@ fn sample_nv12(sample: &IMFSample, w: u32, h: u32, stride: u32) -> Result<Vec<u8
         let mut ptr = std::ptr::null_mut();
         let mut len = 0u32;
         streaming(buf.Lock(&mut ptr, None, Some(&mut len)), "cuadro")?;
-        let data = std::slice::from_raw_parts(ptr, len as usize);
-        let out = nv12_layout(data.len(), w as usize, h as usize, stride as usize)
-            .map(|(s, uv)| compact_nv12(data, w as usize, h as usize, s, uv));
+        let locked = with_locked(ptr, len, |data| {
+            nv12_layout(data.len(), w as usize, h as usize, stride as usize)
+                .map(|(s, uv)| compact_nv12(data, w as usize, h as usize, s, uv))
+        });
         let _ = buf.Unlock();
+        let out = locked.map_err(fatal)?;
         out.ok_or_else(|| fatal(io::Error::new(io::ErrorKind::InvalidData, "cuadro de tamaño inesperado")))
     }
 }

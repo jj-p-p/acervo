@@ -158,6 +158,9 @@ pub(crate) fn rows_fit(
 /// `rows_fit` checks that every aperture row lies inside those `len` bytes before any read.
 unsafe fn copy_rgb(scan0: *const u8, stride: isize, len: usize, f: &Format) -> io::Result<RgbImage> {
     let (ax, ay, aw, ah) = f.aperture;
+    if scan0.is_null() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "búfer de fotograma sin dirección"));
+    }
     // The copy is the whole aperture: a frame over the decode budget is refused before it is allocated.
     if !crate::transcode::frame_within_budget(aw, ah) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "cuadro de video demasiado grande"));
@@ -498,5 +501,17 @@ mod tests {
         // Degenerate frames are refused.
         assert!(!rows_fit(12, 0, 12, 0, 1, 4, 48));
         assert!(!rows_fit(12, 4, 12, 0, 0, 4, 48));
+    }
+}
+
+#[cfg(test)]
+mod null_tests {
+    use super::*;
+
+    #[test]
+    fn a_null_scan_line_is_refused_before_any_read() {
+        let f = Format { width: 3, height: 2, stride: 12, aperture: (0, 0, 3, 2), par: (1, 1) };
+        // SAFETY: copy_rgb refuses a null scan line before any read, so the null pointer is never dereferenced.
+        assert!(unsafe { copy_rgb(std::ptr::null(), 12, 24, &f) }.is_err());
     }
 }

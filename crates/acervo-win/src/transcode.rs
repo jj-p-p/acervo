@@ -118,6 +118,17 @@ impl Drop for Slot {
     }
 }
 
+/// Runs `f` on the bytes that `Lock` reported and returns its result. A buffer without an address
+/// or without bytes is an error: the slice is never built from a null pointer, and it does not
+/// outlive `f`.
+pub(crate) fn with_locked<R>(ptr: *const u8, len: u32, f: impl FnOnce(&[u8]) -> R) -> io::Result<R> {
+    if ptr.is_null() || len == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "cuadro de tamaño inesperado"));
+    }
+    // SAFETY: ptr is non-null and Lock reported len readable bytes at it; they are valid until the caller unlocks the buffer, and the slice is used only inside f, before that.
+    Ok(f(unsafe { std::slice::from_raw_parts(ptr, len as usize) }))
+}
+
 /// `true` if a frame of `w` x `h` pixels is within the decode budget (the same limit WIC applies).
 pub(crate) fn frame_within_budget(w: u32, h: u32) -> bool {
     w as u64 * h as u64 <= crate::wic::MAX_DECODE_PIXELS
@@ -692,14 +703,16 @@ fn frame_bytes(sample: &IMFSample, p: &Plan) -> Result<Vec<u8>, Failure> {
     // SAFETY: sample is a live IMFSample borrowed from the caller; the contiguous buffer returned is owned by this function and released when it goes out of scope.
     let buf = streaming(unsafe { sample.ConvertToContiguousBuffer() }, "cuadro")?;
     let (w, h) = (p.dw as usize, p.dh as usize);
-    // SAFETY: buf is the live contiguous buffer above; ptr and len are out-parameters of Lock, valid until the matching Unlock; the slice is used only before Unlock.
+    // SAFETY: buf is the live contiguous buffer above; ptr and len are out-parameters of Lock, valid until the matching Unlock; with_locked builds the slice only for a non-null pointer and uses it before Unlock.
     unsafe {
         let mut ptr = std::ptr::null_mut();
         let mut len = 0u32;
         streaming(buf.Lock(&mut ptr, None, Some(&mut len)), "cuadro")?;
-        let data = std::slice::from_raw_parts(ptr, len as usize);
-        let out = nv12_layout(data.len(), w, h, p.stride as usize).map(|(stride, uv)| compact_nv12(data, w, h, stride, uv));
+        let locked = with_locked(ptr, len, |data| {
+            nv12_layout(data.len(), w, h, p.stride as usize).map(|(stride, uv)| compact_nv12(data, w, h, stride, uv))
+        });
         let _ = buf.Unlock();
+        let out = locked.map_err(|error| Failure { setup: false, error })?;
         out.ok_or_else(|| Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "cuadro de tamaño inesperado") })
     }
 }
@@ -710,6 +723,9 @@ pub(crate) fn nv12_sample(bytes: &[u8], time: i64, duration: i64) -> windows::co
         let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
         let mut ptr = std::ptr::null_mut();
         buffer.Lock(&mut ptr, None, None)?;
+        if ptr.is_null() {
+            return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER));
+        }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
         buffer.Unlock()?;
         buffer.SetCurrentLength(bytes.len() as u32)?;
@@ -1070,5 +1086,20 @@ mod duration_tests {
         assert_eq!(duration_from_variant(VT_UI8, 123), 123);
         assert_eq!(duration_from_variant(VT_EMPTY, 123), 0, "otro tipo de valor no es una duración");
         assert_eq!(duration_from_variant(VT_I8, 123), 0);
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_locked_buffer_without_address_or_bytes_is_an_error_not_a_slice() {
+        let null = with_locked(std::ptr::null(), 16, |d| d.len());
+        assert_eq!(null.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        let empty = [0u8; 4];
+        assert_eq!(with_locked(empty.as_ptr(), 0, |d| d.len()).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        let data = [7u8, 8, 9, 10];
+        assert_eq!(with_locked(data.as_ptr(), 3, |d| d.to_vec()).unwrap(), vec![7, 8, 9]);
     }
 }

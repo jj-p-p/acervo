@@ -2,6 +2,7 @@
 //! FaceEngine}` with system APIs (WIC, Shell, Media Foundation, Windows ML, Win32), with no other
 //! dependencies than Microsoft's `windows` crate (ADR-0009, ADR-0010).
 
+#![warn(clippy::undocumented_unsafe_blocks)]
 mod util;
 
 pub mod enhance;

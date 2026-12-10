@@ -1,6 +1,7 @@
 //! Acervo's Tauri shell: commands, `acervo://` protocol and background work. The
 //! logic lives in `acervo-core`; here it is only joined to the interface and to Windows.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
 pub mod activity;
 pub mod commands;
 pub mod config;

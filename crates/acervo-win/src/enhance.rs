@@ -913,7 +913,7 @@ fn make_writer(dst: &Path, w: u32, h: u32, fps: (u32, u32), codec: OutputCodec, 
     }
     let url = windows::core::HSTRING::from(dst.as_os_str());
     let file = setup(
-        unsafe { MFCreateFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, &url) },
+        unsafe { MFCreateFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE, &url) },
         "no se pudo crear el archivo",
     )?;
     let writer = setup(unsafe { MFCreateSinkWriterFromURL(None, &file, &attrs) }, "no se pudo crear el archivo")?;
@@ -1179,13 +1179,22 @@ fn enhance_now(src: &Path, dst: &Path, plan: &EnhancePlan, opts: EnhanceRunOptio
         attempts.push((false, c, true));
     }
     attempts.push((false, OutputCodec::H264, false));
+    free_destination(dst)?;
     let mut last = io::Error::other("sin intentos");
     for (hw, codec, audio) in attempts {
-        let _ = std::fs::remove_file(dst);
-        match run(src, dst, plan, hw, codec, audio, cancel, tick) {
-            Ok(r) => return Ok(r),
+        // Each attempt writes a file of its own; only the one that finished is renamed to `dst`,
+        // and it never replaces a file that appeared meanwhile.
+        let tmp = attempt_path(dst);
+        match run(src, &tmp, plan, hw, codec, audio, cancel, tick) {
+            Ok(r) => match acervo_core::platform::FsOps::rename_no_replace(&crate::fs::WinFs, &tmp, dst) {
+                Ok(()) => return Ok(r),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
+                }
+            },
             Err(f) => {
-                let _ = std::fs::remove_file(dst);
+                let _ = std::fs::remove_file(&tmp);
                 if !f.setup {
                     return Err(f.error);
                 }
@@ -1194,6 +1203,25 @@ fn enhance_now(src: &Path, dst: &Path, plan: &EnhancePlan, opts: EnhanceRunOptio
         }
     }
     Err(last)
+}
+
+/// `Err(AlreadyExists)` if something (a file or a link, even a dangling one) is already at `dst`.
+/// Nothing is removed: the destination is the caller's reservation or a file that is not ours.
+fn free_destination(dst: &Path) -> io::Result<()> {
+    if std::fs::symlink_metadata(dst).is_ok() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "el destino ya existe"));
+    }
+    Ok(())
+}
+
+/// A name for one attempt, in the destination's folder and unique within the process.
+fn attempt_path(dst: &Path) -> std::path::PathBuf {
+    use std::sync::atomic::AtomicU64;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    dst.with_file_name(format!("{name}.{}-{n}-{nanos}.intento", std::process::id()))
 }
 
 /// Enhances `src` according to `plan` and writes an MP4 to `dst` (which is overwritten; the caller
@@ -1218,6 +1246,28 @@ pub fn enhance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_destination_that_appeared_is_never_replaced_or_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("mejorada.mp4.acervo-parcial");
+        std::fs::write(&dst, b"archivo ajeno").unwrap();
+        let err = free_destination(&dst).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&dst).unwrap(), b"archivo ajeno", "el archivo ajeno sigue intacto");
+        let free = dir.path().join("libre.mp4.acervo-parcial");
+        assert!(free_destination(&free).is_ok());
+    }
+
+    #[test]
+    fn each_attempt_writes_its_own_file_next_to_the_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("mejorada.mp4.acervo-parcial");
+        let (a, b) = (attempt_path(&dst), attempt_path(&dst));
+        assert_ne!(a, b);
+        assert_eq!(a.parent(), dst.parent(), "misma carpeta: el renombrado no cruza discos");
+        assert!(!a.exists() && !b.exists());
+    }
 
     #[test]
     fn interlace_modes_from_media_foundation() {

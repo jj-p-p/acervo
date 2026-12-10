@@ -1,8 +1,8 @@
-# Recorrido de punta a punta de la app real (docs/03-verificacion-manual.md, sección 1).
-# Arma una unidad virtual `subst` sobre una carpeta temporal con archivos de prueba, corre
-# e2e.mjs contra el exe indicado y desmonta la unidad. No toca carpetas reales del usuario.
+# End-to-end walkthrough of the real app (docs/03-verificacion-manual.md, section 1).
+# Builds a virtual `subst` drive over a temporary folder with test files, runs
+# e2e.mjs against the given exe and unmounts the drive. It does not touch the user's real folders.
 #
-# Uso: powershell -File scripts\e2e\run.ps1 -Exe target\release\Acervo.exe [-Drive X:]
+# Usage: powershell -File scripts\e2e\run.ps1 -Exe target\release\Acervo.exe [-Drive X:]
 param([Parameter(Mandatory = $true)][string]$Exe, [string]$Drive = "X:")
 
 $ErrorActionPreference = "Stop"

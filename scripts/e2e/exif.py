@@ -27,13 +27,13 @@ def ascii(s):
 
 
 def build_tiff(date, make, model, software):
-    # Diseño: cabecera (8) | IFD0 | datos IFD0 | ExifIFD | datos ExifIFD
+    # Layout: header (8) | IFD0 | IFD0 data | ExifIFD | ExifIFD data
     n0 = 4
     ifd0_size = 2 + 12 * n0 + 4
     mk, mk_n = ascii(make)
     md, md_n = ascii(model)
     sw, sw_n = ascii(software)
-    # Primera pasada para conocer el tamaño de los datos de IFD0.
+    # First pass to learn the size of the IFD0 data.
     tmp, extra0 = ifd([(0x10F, 2, mk, mk_n), (0x110, 2, md, md_n), (0x131, 2, sw, sw_n), (0x8769, 4, b"\0\0\0\0", 1)], 0, 8 + ifd0_size)
     exif_off = 8 + ifd0_size + len(extra0)
     ifd0, extra0 = ifd(
@@ -57,7 +57,7 @@ def main():
         if data[i] != 0xFF:
             raise SystemExit("estructura inesperada")
         marker = data[i + 1]
-        if marker == 0xDA:  # inicio del escaneo: el resto va tal cual
+        if marker == 0xDA:  # scan start: the rest goes as is
             segments.append(data[i:])
             break
         length = struct.unpack(">H", data[i + 2 : i + 4])[0]

@@ -1,8 +1,8 @@
-# Mutaciones del análisis por disco y de lectura única (pista H1). Ninguna puede colgar las
-# pruebas: las que dejarían un lector esperando para siempre (no liberar el presupuesto,
-# negar la reserva sin nada reservado) no se incluyen porque el runner no tiene límite de
-# tiempo; esas propiedades las cubre `budget_lets_one_oversized_file_through_and_blocks_otherwise`
-# de forma directa.
+# Mutations of per-disk analysis and single read (track H1). None may hang the
+# tests: those that would leave a reader waiting forever (not releasing the budget,
+# denying the reservation with nothing reserved) are not included because the runner has no time
+# limit; those properties are covered by `budget_lets_one_oversized_file_through_and_blocks_otherwise`
+# directly.
 PIPE="cargo test -q -p acervo-core --lib pipeline"
 PROG="cargo test -q -p acervo-core --test e2e_progress"
 READ_ONCE="cargo test -q -p acervo-win --test read_once"
@@ -31,7 +31,7 @@ run_mutation "perf: cancelar no destraba una espera del presupuesto" crates/acer
             }
             if *used == 0' '            if *used == 0' "$PIPE"
 
-# --- Lectura única
+# --- Single read
 run_mutation "perf: hasta el umbral se hashea en streaming" crates/acervo-core/src/pipeline.rs \
   '    if size <= READ_ONCE_MAX {
         fs.read_all' '    if size < READ_ONCE_MAX {
@@ -42,7 +42,7 @@ run_mutation "perf: el hash del búfer se calcula releyendo el archivo" crates/a
   'Payload::Bytes(b) => (crate::hash::hash_bytes(&b), Some(b)),' \
   'Payload::Bytes(b) => (Hash32([0; 32]), Some(b)),' "$PIPE"
 
-# --- Cancelación
+# --- Cancellation
 run_mutation "perf: los lectores ignoran la cancelación" crates/acervo-core/src/pipeline.rs \
   '                s.spawn(move || loop {
                     if cancel.load(Ordering::Relaxed) {

@@ -1,5 +1,5 @@
-# Mutaciones de la lógica de la interfaz (src/lib). Node 24 no ejecuta los .ts con
-# `node --test src/`: necesita el patrón explícito, por eso se redefine $TS aquí.
+# Mutations of the interface logic (src/lib). Node 24 does not run `.ts` files with
+# `node --test src/`: it needs the explicit pattern, hence $TS is redefined here.
 TS='node --test "src/**/*.test.ts"'
 
 # --- datetime.ts
@@ -72,7 +72,7 @@ run_mutation "originales copiados disponibles en modo mover" src/lib/release.ts 
 run_mutation "volumen de red mal recortado" src/lib/release.ts \
   'return `\\\\${unc[1]}\\${unc[2]}\\`;' 'return `\\\\${unc[1]}\\`;' "$TS"
 
-# --- retention.ts (política de conservación)
+# --- retention.ts (retention policy)
 run_mutation "max_extras ignorado" src/lib/retention.ts \
   'if (p.maxExtras !== null && extras >= p.maxExtras) break;' '' "$TS"
 run_mutation "always no cuenta en los extras" src/lib/retention.ts \

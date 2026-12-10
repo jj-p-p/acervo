@@ -39,7 +39,7 @@ def fetch(url):
 
 
 def clean(s):
-    # Ningún campo puede romper el TSV.
+    # No field can break the TSV.
     return s.replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
 
 

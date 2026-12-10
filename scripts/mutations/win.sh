@@ -1,6 +1,6 @@
-# Mutaciones de crates/acervo-win (operaciones de archivo, imagen, video, zona horaria, WinML).
-# (MOVEFILE_COPY_ALLOWED agregado no se puede detectar sin escribir en otro disco, y las
-# pruebas solo escriben en carpetas temporales: se cubre en la verificación manual.)
+# Mutations of crates/acervo-win (file operations, image, video, time zone, WinML).
+# (An added MOVEFILE_COPY_ALLOWED cannot be detected without writing to another disk, and the
+# tests only write to temporary folders: it is covered in the manual verification.)
 run_mutation "copia que reemplaza el destino" crates/acervo-win/src/fs.rs \
   '                COPY_FILE_FAIL_IF_EXISTS,' \
   '                windows::Win32::Storage::FileSystem::COPY_FILE_FLAGS(0),' "$WIN"

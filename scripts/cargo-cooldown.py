@@ -32,7 +32,7 @@ MAX_ROUNDS = 6
 USER_AGENT = "acervo-cargo-cooldown (juanpbarrigaq@gmail.com)"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# Raíz del workspace de Acervo: un solo Cargo.lock para todos los crates.
+# Acervo workspace root: a single Cargo.lock for all crates.
 CRATE_DIR = ROOT
 LOCK = os.path.join(CRATE_DIR, "Cargo.lock")
 CACHE = os.path.join(ROOT, "target", "cargo-cooldown-cache.json")

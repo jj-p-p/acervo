@@ -1,4 +1,4 @@
-# Mutaciones de la pista B: scan, dates, naming, dedupe, phash, plan, pipeline (acervo-core).
+# Mutations of track B: scan, dates, naming, dedupe, phash, plan, pipeline (acervo-core).
 P=crates/acervo-core/src/plan.rs
 D=crates/acervo-core/src/dates.rs
 N=crates/acervo-core/src/naming.rs
@@ -7,9 +7,9 @@ PH=crates/acervo-core/src/phash.rs
 S=crates/acervo-core/src/scan.rs
 PL=crates/acervo-core/src/pipeline.rs
 
-# --- escaneo
-# Quitar el `is_symlink` es equivalente en Windows (symlink_metadata de una unión no es
-# carpeta ni archivo); lo que de verdad seguiría uniones es leer los metadatos siguiéndolas.
+# --- scan
+# Removing `is_symlink` is equivalent on Windows (symlink_metadata of a junction is neither a
+# folder nor a file); what would truly follow junctions is reading the metadata following them.
 run_mutation "scan sigue enlaces y uniones" $S \
   'let meta = match std::fs::symlink_metadata(&path) {' 'let meta = match std::fs::metadata(&path) {' "$CORE"
 run_mutation "scan no omite ocultos" $S \
@@ -74,7 +74,7 @@ run_mutation "phash: comparación invertida" $PH \
 run_mutation "phash: luminancia sin pesos" $PH \
   '0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64' '(p[0] as f64 + p[1] as f64 + p[2] as f64) / 3.0' "$CORE"
 
-# --- plan: gemelos RAW (una por condición)
+# --- plan: RAW twins (one per condition)
 run_mutation "gemelo: sin exigir la misma raíz" $P \
   'for &mi in masters_by_stem.get(&stem).into_iter().flatten() {' 'for &mi in masters_by_stem.values().flatten() {' "$CORE"
 run_mutation "gemelo: sin exigir la misma fecha" $P \
@@ -109,7 +109,7 @@ run_mutation "gemelo: proporción tolerante" $P 'pub const TWIN_ASPECT_TOLERANCE
 run_mutation "familia: coincidencia ambigua se empareja" $P \
   '_ => Some(None),' '_ => Some(Some((matches[0], reason))),' "$CORE"
 
-# --- familias y política (ADR-0015, ADR-0016)
+# --- families and policy (ADR-0015, ADR-0016)
 run_mutation "familia: export con dHash 13" $P 'pub const EXPORT_MAX_DISTANCE: u32 = 12;' 'pub const EXPORT_MAX_DISTANCE: u32 = 13;' "$CORE"
 run_mutation "familia: reducida con dHash 7" $P 'pub const RESIZED_MAX_DISTANCE: u32 = 6;' 'pub const RESIZED_MAX_DISTANCE: u32 = 7;' "$CORE"
 run_mutation "familia: igual resolución cuenta como derivado" $P 'if pc < pm {

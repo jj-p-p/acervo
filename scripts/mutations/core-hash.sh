@@ -1,5 +1,5 @@
-# Mutaciones de crates/acervo-core/src/hash.rs
-# (El chequeo previo de tamaño en files_equal es solo un atajo: mutarlo es equivalente.)
+# Mutations of crates/acervo-core/src/hash.rs
+# (The prior size check in files_equal is just a shortcut: mutating it is equivalent.)
 run_mutation "files_equal ignora la diferencia de contenido" crates/acervo-core/src/hash.rs \
   'if na != nb || ba[..na] != bb[..nb] {' 'if na != nb {' "$CORE"
 run_mutation "files_equal compara solo largos de bloque" crates/acervo-core/src/hash.rs \

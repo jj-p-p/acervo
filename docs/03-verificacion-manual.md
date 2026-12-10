@@ -1,173 +1,191 @@
-# Acervo: verificación manual
+# Acervo: manual verification
 
-Lo que no cubren las pruebas automáticas (interfaz real, hardware, archivos de cámara reales,
-instalador). Cada paso es reproducible. La sección 1 la ejecutó la integración (pista G1) en
-una carpeta temporal; las secciones 2 a 6 quedan para el usuario con sus archivos.
+What the automated tests do not cover (the real interface, hardware, real camera files, the
+installer). Each step is reproducible. Section 1 was run by the integration (track G1) in a
+temporary folder; sections 2 to 6 are left for the user, with their own files.
 
-## 1. Recorrido automatizado de la app real (hecho)
+The application interface is in Spanish on purpose. Where this document quotes a label or
+message from the interface, the Spanish text is kept and its English meaning is given in
+parentheses the first time it appears.
 
-Cómo repetirlo:
+## 1. Automated walkthrough of the real app (done)
+
+How to repeat it:
 
 ```powershell
 pnpm tauri build
 powershell -File scripts\e2e\run.ps1 -Exe target\release\Acervo.exe
 ```
 
-`scripts/e2e/run.ps1` crea una carpeta temporal, la monta como unidad virtual (`subst X:`),
-genera los archivos de prueba con `make-fixtures.ps1` (System.Drawing + `exif.py`, solo
-biblioteca estándar) y corre `e2e.mjs` con `APPDATA` y `LOCALAPPDATA` temporales: nada toca
-carpetas ni perfiles reales. `e2e.mjs` arranca el exe, se conecta a WebView2 por el protocolo
-DevTools (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334`), llama a los
-comandos reales por IPC como lo hace la interfaz, hace un doble clic real con el ratón para
-abrir el visor y guarda capturas de pantalla.
+`scripts/e2e/run.ps1` creates a temporary folder, mounts it as a virtual drive (`subst X:`),
+generates the test files with `make-fixtures.ps1` (System.Drawing + `exif.py`, standard
+library only) and runs `e2e.mjs` with temporary `APPDATA` and `LOCALAPPDATA`: nothing touches
+real folders or profiles. `e2e.mjs` starts the exe, connects to WebView2 through the DevTools
+protocol (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334`), calls the
+real commands over IPC just as the interface does, performs a real mouse double click to open
+the viewer and saves screenshots.
 
-Archivos de prueba: foto Sony con EXIF y una copia idéntica con otro nombre en otra carpeta;
-dos fotos distintas del mismo segundo de dos cámaras; un retrato real (dominio público, NASA)
-con EXIF y su versión reducida a la mitad sin EXIF; un PNG sin fecha; una captura con fecha en
-el nombre; un `.txt`.
+Test files: a Sony photo with EXIF and an identical copy with another name in another folder;
+two different photos from the same second from two cameras; a real portrait (public domain,
+NASA) with EXIF and its half-size version without EXIF; a PNG with no date; a screenshot with
+the date in the name; a `.txt`.
 
-**Resultado del 2026-10-27**: 59 comprobaciones, 0 fallas, tanto con
-`target\release\Acervo.exe` como con la app **instalada** desde el NSIS (instalación silenciosa
-`/S /D=<carpeta temporal>`, luego desinstalación silenciosa: no quedaron ni la carpeta, ni la
-entrada de "Agregar o quitar programas", ni el acceso del menú Inicio; la biblioteca de prueba
-quedó intacta). Lo verificado:
+**Result of 2026-10-27**: 59 checks, 0 failures, both with `target\release\Acervo.exe` and
+with the app **installed** from the NSIS installer (silent install `/S /D=<temporary folder>`,
+then silent uninstall: neither the folder, nor the "Add or remove programs" entry, nor the
+Start menu shortcut remained; the test library was left intact). What was verified:
 
-- Biblioteca: se crea con `.acervo/acervo.db`; no se crea sobre una carpeta con archivos.
-- Análisis: 6 medios a importar, 1 duplicado exacto con otro nombre (el de ruta más larga), la
-  versión reducida sin EXIF como clon "reescalada" del retrato, 1 sin fecha, 1 captura, el
-  `.txt` como "otro archivo"; carpetas y espacio libre; familia de clones.
-- Protocolo `acervo://`: miniatura por hash durante la revisión y en la biblioteca, vista previa
-  por id, recorte de cara; una ruta con `..` se rechaza.
-- Importar copiando: 6 importados sin fallas; los originales quedan bit a bit iguales; nombres
-  `2019\03\2019-03-12 18.42.07.jpg`, mismo segundo de dos cámaras `09.00.00.jpg` y
-  `09.00.00_2.jpg`, `Capturas\2022\07\...`, `Sin fecha\dibujo.png`; la copia es idéntica al
-  original.
-- Consultas: 6 resultados, sin fecha al final; facetas de cámara; detalle con cámara,
-  calificación y fuente de la fecha.
-- Metadatos: etiqueta, calificación y descripción van al `.xmp` pareja y la foto no cambia;
-  filtro por etiqueta.
-- Caras: el trabajador en segundo plano detecta la cara del retrato en la GPU (RTX 5060); grupo
-  sin nombre; asignar nombre crea la persona; filtro por persona; el nombre queda en el `.xmp`.
-- Interfaz: biblioteca con miniaturas reales y línea de tiempo, visor (doble clic real) con la
-  caja de la cara nombrada y los metadatos, Personas, Historial y Ajustes; sin errores de
-  consola.
-- Eliminar clones: reparto por clase y disco; preparar aparta 2 clones; deshacer la preparación
-  los devuelve; una cantidad mal escrita no elimina nada; con la cantidad exacta elimina 2; los
-  7 archivos que no eran clones siguen en su lugar y el maestro está intacto.
-- Mover en el mismo disco: 6 importados; el maestro sale del origen; los clones no se tocan;
-  deshacer deja el origen bit a bit como estaba y la biblioteca vacía.
-- Reabrir la biblioteca conserva los ítems; recientes.
+- Library: it is created with `.acervo/acervo.db`; it is not created over a folder with files.
+- Analysis: 6 media files to import, 1 exact duplicate with another name (the one with the
+  longer path), the half-size version without EXIF as a "rescaled" clone of the portrait, 1
+  with no date, 1 screenshot, the `.txt` as an "other file"; folders and free space; clone
+  family.
+- `acervo://` protocol: thumbnail by hash during review and in the library, preview by id,
+  face crop; a path with `..` is rejected.
+- Import by copying: 6 imported with no failures; the originals remain bit for bit equal;
+  names `2019\03\2019-03-12 18.42.07.jpg`, same second from two cameras `09.00.00.jpg` and
+  `09.00.00_2.jpg`, `Capturas\2022\07\...`, `Sin fecha\dibujo.png`; the copy is identical to
+  the original.
+- Queries: 6 results, undated ones at the end; camera facets; detail with camera, rating and
+  date source.
+- Metadata: tag, rating and description go to the sidecar `.xmp` and the photo does not
+  change; filter by tag.
+- Faces: the background worker detects the portrait's face on the GPU (RTX 5060); unnamed
+  group; assigning a name creates the person; filter by person; the name is stored in the
+  `.xmp`.
+- Interface: library with real thumbnails and timeline, viewer (real double click) with the
+  named face box and the metadata, People, History and Settings; no console errors.
+- `Eliminar clones` (Delete clones): split by class and drive; preparing sets aside 2 clones;
+  undoing the preparation returns them; a mistyped quantity deletes nothing; with the exact
+  quantity it deletes 2; the 7 files that were not clones remain in place and the master is
+  intact.
+- Move on the same drive: 6 imported; the master leaves the source; the clones are not
+  touched; undo leaves the source bit for bit as it was and the library empty.
+- Reopening the library keeps the items; recent libraries.
 
-Observación: en una unidad `subst`, `GetVolumePathNameW` devuelve la carpeta superior
-existente (`X:\run1\`) en vez de la raíz, así que la carpeta de preparación de Eliminar clones
-quedó en `X:\run1\Acervo - clones por eliminar\`; en un disco real es `D:\Acervo - clones por
-eliminar\`. Sigue en la misma unidad, que es lo que exige la seguridad (renombre sin copiar).
+Observation: on a `subst` drive, `GetVolumePathNameW` returns the existing parent folder
+(`X:\run1\`) instead of the root, so the staging folder of `Eliminar clones` ended up at
+`X:\run1\Acervo - clones por eliminar\` ("Acervo - clones to delete"); on a real drive it is
+`D:\Acervo - clones por eliminar\`. It stays on the same drive, which is what safety requires
+(rename without copying).
 
-No cubierto por el recorrido: el diálogo nativo para elegir carpetas (se reemplazó por la
-llamada directa al comando), la pantalla de revisión del plan con datos reales (requiere el
-diálogo) y la reproducción de video (no hay videos en los archivos de prueba).
+Not covered by the walkthrough: the native dialog for choosing folders (replaced by a direct
+call to the command), the plan review screen with real data (it requires the dialog) and video
+playback (there are no videos in the test files).
 
-## 2. Archivos reales de la Sony a6000
+## 2. Real files from the Sony a6000
 
-Copia (no muevas) una muestra de una tarjeta a una carpeta de prueba, por ejemplo
-`D:\prueba-acervo\tarjeta`, con: algunos `DSCxxxxx.ARW` con su `DSCxxxxx.JPG`, videos AVCHD
-(`PRIVATE\AVCHD\BDMV\STREAM\0000x.MTS`) y, si hay, XAVC S (`PRIVATE\M4ROOT\CLIP\C000x.MP4` con
-su `C000xM01.XML`). Crea una biblioteca nueva vacía en `D:\prueba-acervo\biblioteca`.
+Copy (do not move) a sample from a card to a test folder, for example
+`D:\prueba-acervo\tarjeta`, with: some `DSCxxxxx.ARW` with their `DSCxxxxx.JPG`, AVCHD videos
+(`PRIVATE\AVCHD\BDMV\STREAM\0000x.MTS`) and, if there are any, XAVC S
+(`PRIVATE\M4ROOT\CLIP\C000x.MP4` with its `C000xM01.XML`). Create a new empty library at
+`D:\prueba-acervo\biblioteca`.
 
-1. Importar en modo **Copiar** la carpeta `tarjeta`.
-2. En la revisión, comprobar:
-   - Cada ARW es maestro y su JPG aparece en **Clones** como "JPG gemelo".
-   - Los `.MTS` tienen fecha y hora de grabación (no "Sin fecha") y su nombre es
-     `AAAA-MM-DD hh.mm.ss.mts`, no `00001`.
-   - Los `C000x.MP4` tienen fecha y su XML aparece en **Compañeros**.
-   - Las miniaturas de ARW se ven y con la orientación correcta (fotos verticales de pie).
-3. Importar. Abrir el Explorador en la biblioteca y comprobar carpetas `AAAA\MM` y nombres.
-4. Comparar con el reloj de la cámara: la hora del nombre debe ser la que mostraba la cámara.
-5. Abrir un ARW en el visor: vista previa nítida; panel con cámara, lente, ISO, exposición.
-6. Abrir un MTS: debe ofrecer "Abrir con la app del sistema" y abrir el reproductor.
+1. Import the `tarjeta` folder in **Copiar** (Copy) mode.
+2. In the review, check:
+   - Each ARW is a master and its JPG appears under **Clones** as "JPG gemelo" (twin JPG).
+   - The `.MTS` files have a recording date and time (not "Sin fecha" (No date)) and their
+     name is `YYYY-MM-DD hh.mm.ss.mts`, not `00001`.
+   - The `C000x.MP4` files have a date and their XML appears under **Compañeros**
+     (Companions).
+   - The ARW thumbnails are visible and with the correct orientation (vertical photos
+     upright).
+3. Import. Open Explorer on the library and check the `YYYY\MM` folders and names.
+4. Compare with the camera clock: the time in the name must be the one the camera displayed.
+5. Open an ARW in the viewer: sharp preview; panel with camera, lens, ISO, exposure.
+6. Open an MTS: it must offer "Abrir con la app del sistema" (Open with the system app) and
+   open the player.
 
-## 3. HEIC y videos de teléfono
+## 3. HEIC and phone videos
 
-1. Importar una carpeta con `.HEIC` de iPhone (y sus `.MOV` de Live Photo si los hay).
-2. Comprobar miniaturas y orientación; los `.MOV` cortos aparecen como compañeros de su foto.
-3. Videos `.MP4` del teléfono: fecha correcta (hora local, no UTC) y reproducción en el visor.
+1. Import a folder with iPhone `.HEIC` files (and their Live Photo `.MOV` files, if any).
+2. Check thumbnails and orientation; the short `.MOV` files appear as companions of their
+   photo.
+3. Phone `.MP4` videos: correct date (local time, not UTC) and playback in the viewer.
 
-## 4. Mover entre dos discos
+## 4. Move between two drives
 
-Con dos discos distintos (por ejemplo, origen en `E:` y biblioteca en `D:`), con una copia de
-prueba, nunca con originales únicos:
+With two different drives (for example, source on `E:` and library on `D:`), with a test copy,
+never with sole originals:
 
-1. Importar en modo **Mover**. El informe debe decir "Movidos desde otro disco: N".
-2. Comprobar que los originales ya no están en `E:` y que la biblioteca en `D:` los tiene.
-3. Historial, **Deshacer** ese lote: los archivos vuelven a `E:` con el mismo contenido.
+1. Import in **Mover** (Move) mode. The report must say "Movidos desde otro disco: N" (Moved
+   from another drive: N).
+2. Check that the originals are no longer on `E:` and that the library on `D:` has them.
+3. History, **Deshacer** (Undo) that batch: the files return to `E:` with the same content.
 
-## 5. Eliminar clones en un disco de origen
+## 5. Eliminar clones on a source drive
 
-1. Tras una importación con duplicados, abrir **Eliminar clones** desde el Historial.
-2. Revisar lado a lado las clases que lo exigen y **Preparar**: los clones pasan a
-   `<disco>:\Acervo - clones por eliminar\<lote>\...`. Comprobar en el Explorador.
-3. **Deshacer** la preparación: vuelven a su lugar. Preparar otra vez.
-4. Escribir una cantidad distinta: el botón no se habilita. Escribir la exacta y eliminar.
+1. After an import with duplicates, open **Eliminar clones** from History.
+2. Review side by side the classes that require it and **Preparar** (Prepare): the clones move
+   to `<drive>:\Acervo - clones por eliminar\<batch>\...`. Check in Explorer.
+3. **Deshacer** the preparation: they return to their place. Prepare again.
+4. Type a different quantity: the button is not enabled. Type the exact one and delete.
 
-## 6. Instalador
+## 6. Installer
 
-1. Ejecutar `Acervo_0.1.0_x64-setup.exe` (NSIS, sin permisos de administrador): español,
-   imágenes de Acervo, licencia MIT, acceso en el menú Inicio.
-2. Abrir Acervo desde el menú Inicio; crear una biblioteca; comprobar que las caras se detectan
-   (Ajustes o Personas muestran el dispositivo: GPU o CPU).
-3. Desinstalar desde Configuración de Windows: la carpeta de la app desaparece; la biblioteca
-   y `%APPDATA%\Acervo` se conservan.
-4. Repetir con `Acervo_0.1.0_x64_es-ES.msi` (pide administrador, instala en Archivos de
-   programa).
+1. Run `Acervo_0.1.0_x64-setup.exe` (NSIS, no administrator permissions): Spanish, Acervo
+   images, MIT license, Start menu shortcut.
+2. Open Acervo from the Start menu; create a library; check that faces are detected (Settings
+   or People show the device: GPU or CPU).
+3. Uninstall from Windows Settings: the app folder disappears; the library and
+   `%APPDATA%\Acervo` are kept.
+4. Repeat with `Acervo_0.1.0_x64_es-ES.msi` (asks for administrator, installs in Program
+   Files).
 
-## 7. Reproducción de videos (ADR-0021)
+## 7. Video playback (ADR-0021)
 
-Con una biblioteca de prueba que tenga al menos un MOV H.264, un MOV HEVC de teléfono grabado
-en vertical, un MTS de la a6000, un AVI y un MPG:
+With a test library that has at least one H.264 MOV, one HEVC MOV recorded vertically on a
+phone, one MTS from the a6000, one AVI and one MPG:
 
-1. Abrir el MOV H.264 en el visor: se reproduce enseguida, sin aviso de conversión.
-2. Abrir el MTS: aparece la miniatura con "Preparando una copia compatible… N %" y el motivo;
-   al terminar se reproduce. Cerrar y volver a abrir: se reproduce al instante.
-3. Abrir el MOV vertical: se ve derecho (directo o, si el equipo no reproduce HEVC, con la copia).
-4. Abrir el AVI y cerrar el visor a mitad de la conversión: en
-   `%LOCALAPPDATA%\Acervo\cache\videos` no queda ningún `.tmp` pasados unos segundos.
-5. Abrir un MP4 cortado (copiar solo la primera mitad de un MP4 a la biblioteca de prueba):
-   el visor dice que el archivo está incompleto y ofrece "Abrir con la app de Windows".
-6. Ajustes, activar "Copias de video compatibles en segundo plano": con la app quieta, las
-   copias aparecen de a una en la carpeta de la caché; al iniciar una importación se detienen.
+1. Open the H.264 MOV in the viewer: it plays right away, with no conversion notice.
+2. Open the MTS: the thumbnail appears with "Preparando una copia compatible… N %" (Preparing
+   a compatible copy... N %) and the reason; when it finishes it plays. Close and reopen: it
+   plays instantly.
+3. Open the vertical MOV: it appears upright (directly or, if the machine does not play HEVC,
+   with the copy).
+4. Open the AVI and close the viewer halfway through the conversion: in
+   `%LOCALAPPDATA%\Acervo\cache\videos` no `.tmp` remains after a few seconds.
+5. Open a truncated MP4 (copy only the first half of an MP4 into the test library): the
+   viewer says the file is incomplete and offers "Abrir con la app de Windows" (Open with the
+   Windows app).
+6. Settings, enable "Copias de video compatibles en segundo plano" (Compatible video copies
+   in the background): with the app idle, the copies appear one at a time in the cache
+   folder; when an import starts they stop.
 
-## 8. Rendimiento con discos mecánicos (ADR-0023)
+## 8. Performance with mechanical drives (ADR-0023)
 
-Con una biblioteca de prueba en un disco mecánico y una carpeta de prueba (no la biblioteca
-real) en otro disco mecánico, con unos cuantos videos de varios GB y algunos cientos de fotos:
+With a test library on a mechanical drive and a test folder (not the real library) on another
+mechanical drive, with a few multi-GB videos and a few hundred photos:
 
-1. Importar en modo mover y abrir el Administrador de tareas, pestaña Rendimiento: mientras se
-   verifica un video grande, los dos discos deben leer a la vez (antes se turnaban), y el disco
-   de la biblioteca no debe volver a leer el video entero entre la copia y la verificación.
-2. Con caras activadas y la cola de caras con pendientes, iniciar la importación: el contador
-   de caras deja de avanzar mientras dura y se retoma solo al terminar.
-3. Comparar el registro de actividad (`registros\*importacion.log`) con el de la corrida de
-   octubre (`docs/rendimiento-2026-10.md`): archivos por segundo en las fotos chicas y MB/s en
-   los videos grandes.
-4. Desconectar la corriente (o forzar el cierre de la app) a mitad de una importación y volver
-   a abrir: la recuperación da por hechas las operaciones terminadas, sin alertas.
+1. Import in move mode and open Task Manager, Performance tab: while a large video is being
+   verified, both drives must read at the same time (before, they took turns), and the
+   library drive must not read the whole video again between the copy and the verification.
+2. With faces enabled and the face queue with pending items, start the import: the face
+   counter stops advancing while it lasts and resumes on its own when it finishes.
+3. Compare the activity log (`registros\*importacion.log`) with the one from the October run
+   (`docs/rendimiento-2026-10.md`): files per second for small photos and MB/s for large
+   videos.
+4. Cut the power (or force-close the app) halfway through an import and reopen: recovery marks
+   the finished operations as done, with no alerts.
 
-## 9. Mejorar calidad de videos (ADR-0022)
+## 9. Video quality enhancement (ADR-0022)
 
-Con una biblioteca de prueba (nunca la real) que tenga un MTS 1080i, un AVI o MPG de 576i y un
-3GP de teléfono de 176x144 o 320x240:
+With a test library (never the real one) that has a 1080i MTS, a 576i AVI or MPG and a phone
+3GP of 176x144 or 320x240:
 
-1. En el panel de NVIDIA, "Mejora de video RTX", activar "Superresolución".
-2. Abrir el MTS en el visor y elegir "Mejorar calidad": el diálogo dice "Superresolución RTX
-   disponible en NVIDIA GeForce RTX 5060" y la vista previa muestra desentrelazar y el tamaño
-   de salida. Mejorar: el avance crece, Pausar espera al final del video y Cancelar lo detiene
-   sin dejar `.acervo-parcial` en la carpeta.
-3. Al terminar, el visor muestra la versión "(mejorada)"; en "Versiones de esta toma" pasar al
-   original y comparar: sin peine en los movimientos, menos ruido y bordes más definidos.
-4. Seleccionar el AVI y el 3GP en la biblioteca, "Mejorar calidad": se mejoran de a uno; el
-   registro dice para cada uno si la superresolución actuó. El 3GP muestra la nota de que se
-   agranda primero con el escalado común.
-5. Repetir con la superresolución apagada en el panel de NVIDIA: el resultado avisa que la
-   superresolución no cambió la imagen.
-6. Historial: deshacer el lote "Mejora de videos": las versiones desaparecen y los originales
-   siguen iguales (comparar su hash con `certutil -hashfile`).
+1. In the NVIDIA panel, "RTX video enhancement", enable "Super resolution".
+2. Open the MTS in the viewer and choose "Mejorar calidad" (Improve quality): the dialog says
+   "Superresolución RTX disponible en NVIDIA GeForce RTX 5060" (RTX super-resolution available
+   on NVIDIA GeForce RTX 5060) and the preview shows deinterlacing and the output size.
+   Improve: the progress grows, `Pausar` (Pause) waits until the end of the video and
+   `Cancelar` (Cancel) stops it without leaving `.acervo-parcial` in the folder.
+3. When it finishes, the viewer shows the "(mejorada)" (enhanced) version; in "Versiones de
+   esta toma" (Versions of this shot) switch to the original and compare: no combing in
+   movements, less noise and sharper edges.
+4. Select the AVI and the 3GP in the library, "Mejorar calidad": they are enhanced one at a
+   time; the log says for each one whether super-resolution acted. The 3GP shows the note that
+   it is first enlarged with the common scaling.
+5. Repeat with super-resolution turned off in the NVIDIA panel: the result warns that
+   super-resolution did not change the image.
+6. History: undo the "Mejora de videos" (Video enhancement) batch: the versions disappear and
+   the originals stay the same (compare their hash with `certutil -hashfile`).

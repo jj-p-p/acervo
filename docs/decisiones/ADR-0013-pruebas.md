@@ -1,23 +1,22 @@
-# ADR-0013: estrategia de pruebas
+# ADR-0013: testing strategy
 
-Estado: aceptada. Fecha: 2026-10-27.
+Status: accepted. Date: 2026-10-27.
 
-## Decisión
+## Decision
 
-- **Unitarias en Rust** para cada módulo puro (`acervo-meta`, y en `acervo-core`: fechas,
-  nombres, plan, dedupe, phash, caras, geo, xmp, consultas). Las muestras de formatos se
-  construyen en el código de prueba byte a byte (EXIF, TIFF, ISO-BMFF, MDPM), sin binarios
-  ajenos en el repo.
-- **De punta a punta en Rust** (`crates/acervo-core/tests/`): árboles de origen reales en
-  carpetas temporales, importación copiar y mover, duplicados con distinto nombre, parejas
-  RAW + JPG, videos `00001.MTS` de dos tarjetas, colisiones de segundo, sin fecha, capturas,
-  deshacer que deja todo bit a bit como estaba, recuperación tras una falla inyectada a mitad
-  de la ejecución, ajuste de fecha y su deshacer.
-- **Integración Windows** (`crates/acervo-win/tests/`): WIC codifica y decodifica,
-  orientación EXIF, copia y renombre sin reemplazo (fallan si existe), conversión de zona
-  horaria, Windows ML con los modelos reales.
-- **Interfaz**: lógica de TypeScript con `node --test` (sin dependencias).
-- **Mutación**: `scripts/mutation-check.sh` rompe el código a propósito en puntos críticos y
-  exige que alguna prueba falle. Cada prueba nueva se valida así.
-- **Manual**: `docs/03-verificacion-manual.md` con pasos reproducibles para la interfaz, el
-  instalador y archivos reales de la a6000.
+- **Rust unit tests** for each pure module (`acervo-meta`, and in `acervo-core`: dates, names,
+  plan, dedupe, phash, faces, geo, xmp, queries). Format samples are built in the test code
+  byte by byte (EXIF, TIFF, ISO-BMFF, MDPM), with no third-party binaries in the repo.
+- **End-to-end in Rust** (`crates/acervo-core/tests/`): real source trees in temporary
+  folders, copy and move import, duplicates with different names, RAW + JPG pairs, `00001.MTS`
+  videos from two cards, same-second collisions, no date, screenshots, undo that leaves
+  everything bit for bit as it was, recovery after a failure injected halfway through
+  execution, date adjustment and its undo.
+- **Windows integration** (`crates/acervo-win/tests/`): WIC encodes and decodes, EXIF
+  orientation, no-replace copy and rename (they fail if the destination exists), time zone
+  conversion, Windows ML with the real models.
+- **Interface**: TypeScript logic with `node --test` (no dependencies).
+- **Mutation**: `scripts/mutation-check.sh` breaks the code on purpose at critical points and
+  requires some test to fail. Every new test is validated this way.
+- **Manual**: `docs/03-verificacion-manual.md` with reproducible steps for the interface, the
+  installer and real a6000 files.

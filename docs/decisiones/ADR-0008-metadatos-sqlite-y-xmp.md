@@ -1,24 +1,25 @@
-# ADR-0008: metadatos en SQLite y archivo XMP pareja
+# ADR-0008: metadata in SQLite and a sidecar XMP file
 
-Estado: aceptada. Fecha: 2026-10-27.
+Status: accepted. Date: 2026-10-27.
 
-## Contexto
+## Context
 
-El usuario quiere agregar metadatos (etiquetas, personas, etc.) para ordenar y filtrar, y
-prefiere no tocar los RAW: "hacerle una pareja".
+The user wants to add metadata (tags, people, etc.) to sort and filter, and prefers not to
+touch the RAW files: "give them a companion".
 
-## Decisión
+## Decision
 
-- **Fuente de verdad**: `<Biblioteca>/.acervo/acervo.db` (SQLite, WAL). Viaja con la
-  biblioteca si se mueve a otro disco.
-- **Pareja XMP**: cuando el usuario cambia metadatos de un ítem se escribe `<raíz>.xmp` junto
-  al archivo, con `xmp:Rating`, `dc:description`, `dc:subject` (etiquetas),
-  `Iptc4xmpExt:PersonInImage` (personas), `exif:DateTimeOriginal` (si se ajustó la fecha) y,
-  si hay lugar, `photoshop:City` y `photoshop:Country`. Lightroom, darktable y digiKam lo
-  leen. Se escribe de forma atómica (temporal y reemplazo del XMP propio).
-- **XMP ajeno**: si el `.xmp` existente no lo escribió Acervo (no lleva
-  `acervo:Owner="Acervo"`), **no se toca**; Acervo escribe en `<raíz>.acervo.xmp`. Así no se
-  pierden ajustes de revelado de Lightroom.
-- **Nunca se escribe dentro** de un archivo de foto o video, de ningún formato.
-- Si la base se pierde, los `.xmp` permiten reconstruir etiquetas, calificación, descripción y
-  personas (función de reconstrucción en Ajustes).
+- **Source of truth**: `<Library>/.acervo/acervo.db` (SQLite, WAL). It travels with the
+  library if it is moved to another drive.
+- **XMP sidecar**: when the user changes an item's metadata, `<stem>.xmp` is written next to
+  the file, with `xmp:Rating`, `dc:description`, `dc:subject` (tags),
+  `Iptc4xmpExt:PersonInImage` (people), `exif:DateTimeOriginal` (if the date was adjusted)
+  and, if there is a place, `photoshop:City` and `photoshop:Country`. Lightroom, darktable and
+  digiKam read it. It is written atomically (temporary file and replacement of Acervo's own
+  XMP).
+- **Foreign XMP**: if the existing `.xmp` was not written by Acervo (it does not carry
+  `acervo:Owner="Acervo"`), it is **not touched**; Acervo writes to `<stem>.acervo.xmp`. This
+  way Lightroom's develop settings are not lost.
+- **Nothing is ever written inside** a photo or video file, in any format.
+- If the database is lost, the `.xmp` files make it possible to rebuild tags, rating,
+  description and people (rebuild function in Settings).

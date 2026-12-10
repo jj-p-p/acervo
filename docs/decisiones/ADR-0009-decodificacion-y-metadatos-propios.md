@@ -1,31 +1,32 @@
-# ADR-0009: decodificación con WIC/Shell y lector de metadatos propio
+# ADR-0009: decoding with WIC/Shell and an in-house metadata reader
 
-Estado: aceptada. Fecha: 2026-10-27.
+Status: accepted. Date: 2026-10-27.
 
-## Contexto
+## Context
 
-Hay que leer metadatos de "todos los formatos posibles" (JPG, PNG, HEIC, RAW de todas las
-marcas, MP4, MOV, MTS…) y generar miniaturas, incluidas las de RAW y video.
+Metadata has to be read from "all possible formats" (JPG, PNG, HEIC, RAW from all brands,
+MP4, MOV, MTS...) and thumbnails have to be generated, including those of RAW and video.
 
-## Decisión
+## Decision
 
-- **Metadatos**: lector propio (`acervo-meta`), sin dependencias, que detecta el formato por
-  firma. Cubre TIFF/EXIF (incluye ARW, SR2, CR2, NEF, NRW, DNG, ORF, RW2, PEF, SRW, 3FR, IIQ,
-  ERF, KDC, DCR, MOS, RWL), JPEG, PNG (`eXIf`), WebP, GIF, BMP, HEIF/HEIC/AVIF y CR3 (ISO-BMFF),
-  RAF (encabezado + JPEG interno), MP4/MOV/3GP/M4V, AVCHD (MDPM), AVI (`IDIT`) y el XML de
-  Sony. Los formatos sin metadatos legibles (MKV, WMV, MPG, X3F, CRW…) se importan igual, con
-  la fecha del nombre o en `Sin fecha/`. Política del usuario: replicar antes que depender en
-  el núcleo; `kamadak-exif` no cubre CR3, MP4 ni MTS.
-- **Imágenes**: WIC (Windows Imaging Component). Decodifica JPEG, PNG, GIF, BMP, TIFF, WebP,
-  HEIF y RAW con las extensiones de Microsoft (instaladas en la máquina del usuario: Raw Image
-  Extension 2.5, HEIF 1.2, WebP 1.2), escala con el escalador nativo y codifica JPEG. Si WIC
-  no puede con un RAW, se usa la vista previa JPEG incrustada que encontró `acervo-meta`.
-- **Video**: miniatura con `IShellItemImageFactory` (Media Foundation). La reproducción en el
-  visor usa el `<video>` de WebView2 para MP4/MOV/WebM; lo que no se pueda reproducir (MTS,
-  AVI) se abre con la aplicación del sistema.
-- Sin crate `image`, sin libraw, sin ffmpeg.
+- **Metadata**: an in-house reader (`acervo-meta`), dependency-free, that detects the format
+  by signature. It covers TIFF/EXIF (including ARW, SR2, CR2, NEF, NRW, DNG, ORF, RW2, PEF,
+  SRW, 3FR, IIQ, ERF, KDC, DCR, MOS, RWL), JPEG, PNG (`eXIf`), WebP, GIF, BMP,
+  HEIF/HEIC/AVIF and CR3 (ISO-BMFF), RAF (header + inner JPEG), MP4/MOV/3GP/M4V, AVCHD
+  (MDPM), AVI (`IDIT`) and the Sony XML. Formats without readable metadata (MKV, WMV, MPG,
+  X3F, CRW...) are imported anyway, with the date from the name or in `Sin fecha/`. The user's
+  policy: replicate rather than depend in the core; `kamadak-exif` does not cover CR3, MP4 or
+  MTS.
+- **Images**: WIC (Windows Imaging Component). It decodes JPEG, PNG, GIF, BMP, TIFF, WebP,
+  HEIF and RAW with Microsoft's extensions (installed on the user's machine: Raw Image
+  Extension 2.5, HEIF 1.2, WebP 1.2), scales with the native scaler and encodes JPEG. If WIC
+  cannot handle a RAW, the embedded JPEG preview found by `acervo-meta` is used.
+- **Video**: thumbnail with `IShellItemImageFactory` (Media Foundation). Playback in the
+  viewer uses WebView2's `<video>` for MP4/MOV/WebM; whatever cannot be played (MTS, AVI) is
+  opened with the system application.
+- No `image` crate, no libraw, no ffmpeg.
 
-## Consecuencias
+## Consequences
 
-- Si falta una extensión de códec en otra máquina, las miniaturas de ese formato caen a la
-  vista previa incrustada o a un ícono.
+- If a codec extension is missing on another machine, thumbnails of that format fall back to
+  the embedded preview or to an icon.

@@ -1,21 +1,22 @@
-# ADR-0012: instaladores e identidad
+# ADR-0012: installers and identity
 
-Estado: aceptada. Fecha: 2026-10-27.
+Status: accepted. Date: 2026-10-27.
 
-## Decisión
+## Decision
 
-- Ícono propio en `branding/acervo-icon.svg`; íconos generados con `pnpm tauri icon` y arte de
-  los instaladores con `branding/build-installer-art.ps1` (System.Drawing, sin dependencias),
-  igual que Rayao.
-- **NSIS** (usuario actual, sin administrador, español) y **MSI** (es-ES, por máquina) con
-  `upgradeCode` fijo derivado del identificador `com.kakas.acervo`. No se cambia nunca.
-- El instalador lleva los modelos ONNX y los datos geográficos como recursos.
-- WebView2: modo `downloadBootstrapper` (viene con Windows 11).
+- Own icon in `branding/acervo-icon.svg`; icons generated with `pnpm tauri icon` and installer
+  artwork with `branding/build-installer-art.ps1` (System.Drawing, no dependencies), the same
+  as Rayao.
+- **NSIS** (current user, no administrator, Spanish) and **MSI** (es-ES, per machine) with a
+  fixed `upgradeCode` derived from the identifier `com.kakas.acervo`. It is never changed.
+- The installer carries the ONNX models and the geographic data as resources.
+- WebView2: `downloadBootstrapper` mode (it ships with Windows 11).
 
-## Cambio de logo (2026-10-27)
+## Logo change (2026-10-27)
 
-El usuario prefirió el logo que ya mostraba la interfaz en tema oscuro antes que la Polaroid
-inicial: la caja isométrica con el zigzag interior, en naranja `#e8954a` sobre `#141412`. El
-ícono de la app y el arte de los instaladores salen ahora de ese trazado (mismo `Icon` de
-`src/components/Icon.tsx`, escalado y con trazo de 2,1 en vez de 1,75 para leerse en 16 px),
-y `build-installer-art.ps1` usa la paleta del tema oscuro. El `upgradeCode` del MSI no cambia.
+The user preferred the logo that the interface already showed in the dark theme over the
+initial Polaroid: the isometric box with the inner zigzag, in orange `#e8954a` on `#141412`.
+The app icon and the installer artwork now come from that shape (the same `Icon` from
+`src/components/Icon.tsx`, scaled and with a stroke of 2.1 instead of 1.75 so it reads at
+16 px), and `build-installer-art.ps1` uses the dark theme palette. The MSI `upgradeCode` does
+not change.

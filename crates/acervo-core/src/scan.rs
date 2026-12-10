@@ -145,6 +145,15 @@ pub fn file_stamp(path: &Path) -> std::io::Result<crate::platform::FileStamp> {
     Ok(crate::platform::FileStamp { size: meta.len(), mtime: mtime_unix(&meta) })
 }
 
+/// Like [`is_under`], after resolving aliases (junctions, mapped drives, short names) on both
+/// sides. A path that cannot be resolved counts as inside: when in doubt it is refused.
+pub fn is_under_resolved(path: &Path, dir: &Path) -> bool {
+    match (std::fs::canonicalize(path), std::fs::canonicalize(dir)) {
+        (Ok(p), Ok(d)) => p.starts_with(&d),
+        _ => true,
+    }
+}
+
 /// Walks the roots. Overlapping roots do not duplicate files. The roots themselves are not
 /// discarded for being hidden or by name (the user chose them), but they are if they are below the
 /// library or an excluded folder.
@@ -414,6 +423,29 @@ mod tests {
         assert!(is_under(Path::new("C:\\Fotos\\a\\b.jpg"), Path::new("c:\\fotos")));
         assert!(is_under(Path::new("C:\\Fotos"), Path::new("C:\\Fotos\\")));
         assert!(!is_under(Path::new("C:\\Fotos2\\b.jpg"), Path::new("C:\\Fotos")));
+    }
+
+    #[test]
+    fn resolved_containment_sees_through_junctions_and_mapped_names() {
+        // A junction is an alias of the library: the string comparison does not see it, the resolved one does.
+        let t = tempfile::tempdir().unwrap();
+        let lib = t.path().join("Biblioteca");
+        std::fs::create_dir_all(lib.join("2019")).unwrap();
+        let alias = t.path().join("Alias");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&alias)
+            .arg(&lib)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(!is_under(&alias.join("2019"), &lib), "la comparación de texto no ve el alias");
+        assert!(is_under_resolved(&alias.join("2019"), &lib));
+        assert!(is_under_resolved(&lib, &lib));
+        std::fs::create_dir_all(t.path().join("Fotos")).unwrap();
+        assert!(!is_under_resolved(&t.path().join("Fotos"), &lib));
+        // A path that cannot be resolved counts as inside (fail closed).
+        assert!(is_under_resolved(&t.path().join("no-existe"), &lib));
     }
 
     #[test]

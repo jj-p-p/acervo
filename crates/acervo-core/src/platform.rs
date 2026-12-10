@@ -88,6 +88,14 @@ pub struct FileStamp {
     pub mtime: Option<i64>,
 }
 
+/// Identity of a file on its volume: two paths with the same identity are the same file
+/// (hard links included).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileIdentity {
+    pub volume: u64,
+    pub index: u64,
+}
+
 /// Safe file operations (ADR-0007). None replaces an existing destination.
 pub trait FsOps: Send + Sync {
     /// Copy preserving the modification date. Fails with `AlreadyExists` if `dst` exists.
@@ -109,6 +117,15 @@ pub trait FsOps: Send + Sync {
     fn hash_file(&self, path: &Path) -> io::Result<Hash32>;
     /// Byte-by-byte comparison.
     fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool>;
+    /// Identity of the file behind `path`. The default only recognizes the same canonical path;
+    /// production uses the volume serial and file index.
+    fn file_identity(&self, path: &Path) -> io::Result<FileIdentity> {
+        use std::hash::{Hash, Hasher};
+        let canonical = std::fs::canonicalize(path)?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        canonical.hash(&mut h);
+        Ok(FileIdentity { volume: 0, index: h.finish() })
+    }
 
     /// Brings the data of a file to the physical disk (`FlushFileBuffers`). By default it uses
     /// `crate::hash::flush_file`.

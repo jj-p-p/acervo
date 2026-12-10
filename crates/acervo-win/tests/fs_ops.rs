@@ -268,3 +268,17 @@ fn copy_of_a_read_only_source_can_be_flushed_and_checked_without_cache() {
     perm.set_readonly(false);
     std::fs::set_permissions(&src, perm).unwrap();
 }
+
+#[test]
+fn file_identity_is_shared_by_hard_links_and_differs_between_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.jpg");
+    let link = dir.path().join("alias.jpg");
+    let other = dir.path().join("b.jpg");
+    write(&a, b"uno");
+    write(&other, b"uno");
+    std::fs::hard_link(&a, &link).unwrap();
+    let id = |p: &Path| WinFs.file_identity(p).unwrap();
+    assert_eq!(id(&a), id(&link), "un enlace duro es el mismo archivo");
+    assert_ne!(id(&a), id(&other), "dos archivos iguales no son el mismo archivo");
+}

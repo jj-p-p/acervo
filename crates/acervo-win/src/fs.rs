@@ -16,7 +16,8 @@ use windows::Win32::Storage::FileSystem::{
 use crate::util::{long_path, to_io, wide};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Ioctl::{
     PropertyStandardQuery, StorageDeviceSeekPenaltyProperty, DEVICE_SEEK_PENALTY_DESCRIPTOR,
@@ -298,6 +299,31 @@ impl FsOps for WinFs {
         let mut buf = Vec::with_capacity(len.min(acervo_core::pipeline::READ_ONCE_MAX) as usize);
         f.read_to_end(&mut buf)?;
         Ok(buf)
+    }
+
+    fn file_identity(&self, path: &Path) -> io::Result<acervo_core::platform::FileIdentity> {
+        // Opens the entry itself (not a link target), with no access rights: only the identity is read.
+        let w = long_path(path)?;
+        let h = unsafe {
+            CreateFileW(
+                PCWSTR(w.as_ptr()),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )
+        }
+        .map_err(to_io)?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        let r = unsafe { GetFileInformationByHandle(h, &mut info) };
+        let _ = unsafe { CloseHandle(h) };
+        r.map_err(to_io)?;
+        Ok(acervo_core::platform::FileIdentity {
+            volume: info.dwVolumeSerialNumber as u64,
+            index: ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
+        })
     }
 
     fn device_key(&self, path: &Path) -> Option<String> {

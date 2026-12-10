@@ -374,7 +374,8 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
             if !p.is_dir() {
                 return Err(format!("no existe la carpeta {s}"));
             }
-            if scan::is_under(&p, lib.root()) {
+            // Resolved too: a junction, mapped drive or short name can reach the library by another path.
+            if scan::is_under(&p, lib.root()) || scan::is_under_resolved(&p, lib.root()) {
                 return Err("la biblioteca no puede ser una carpeta de origen".into());
             }
             roots.push(p);

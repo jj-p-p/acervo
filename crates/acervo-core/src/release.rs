@@ -428,6 +428,26 @@ fn verify(lib: &Library, fs: &dyn FsOps, original: &Path, class: ReleaseClass, k
     }
 }
 
+/// Refuses a clone that is the library's own file under another name: a path inside the library,
+/// or the same file (identity) as the kept master, reached through a mapped drive, SUBST, a short
+/// name or a hard link. Staging it would take the only copy out of the library. An identity that
+/// cannot be read is refused too (when in doubt, the file stays where it is).
+fn refuse_library_file(lib: &Library, fs: &dyn FsOps, original: &Path, keeper_rel: &str) -> std::result::Result<(), String> {
+    if let (Ok(root), Ok(canonical)) = (std::fs::canonicalize(lib.root()), std::fs::canonicalize(original)) {
+        if canonical.starts_with(&root) {
+            return Err("el original está dentro de la biblioteca; no se prepara".into());
+        }
+    }
+    let original_id = fs.file_identity(original).map_err(|e| format!("no se pudo comprobar la identidad del original: {e}"))?;
+    // A missing master is reported by `verify`, with its own message.
+    if let Ok(keeper_id) = fs.file_identity(&lib.abs(keeper_rel)) {
+        if keeper_id == original_id {
+            return Err("el original es el mismo archivo que el conservado en la biblioteca; no se prepara".into());
+        }
+    }
+    Ok(())
+}
+
 /// Step 1: stage. `volume_root` gives the volume root of a path (injectable for
 /// tests; in production, `path_volume_root` or `GetVolumePathNameW`).
 pub fn release_stage(
@@ -485,6 +505,10 @@ pub fn release_stage(
                 skip(&mut report, format!("el original no está: {e}"));
                 continue;
             }
+        }
+        if let Err(why) = refuse_library_file(lib, fs, &original, &c.keeper_rel) {
+            skip(&mut report, why);
+            continue;
         }
         if let Err(why) = verify(lib, fs, &original, c.class, &c.keeper_rel, c.keeper_hash, c.hash) {
             skip(&mut report, why);

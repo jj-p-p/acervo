@@ -364,3 +364,70 @@ fn pending_reports_what_is_staged_until_it_is_deleted_or_undone() {
     let ids: Vec<i64> = release_pending(lib).unwrap().iter().map(|p| p.release_batch_id).collect();
     assert_eq!(ids, vec![r.release_batch_id]);
 }
+
+/// Filesystem that answers the same file identity for every path: it simulates an alias
+/// (mapped drive, SUBST, short name) of the library file. The rest delegates to `StdFs`.
+struct AliasFs;
+
+impl acervo_core::platform::FsOps for AliasFs {
+    fn copy_no_replace(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        StdFs.copy_no_replace(src, dst)
+    }
+    fn rename_no_replace(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        StdFs.rename_no_replace(src, dst)
+    }
+    fn remove_file(&self, path: &Path) -> std::io::Result<()> {
+        StdFs.remove_file(path)
+    }
+    fn create_dir_all(&self, path: &Path) -> std::io::Result<()> {
+        StdFs.create_dir_all(path)
+    }
+    fn same_volume(&self, a: &Path, b: &Path) -> std::io::Result<bool> {
+        StdFs.same_volume(a, b)
+    }
+    fn free_space(&self, path: &Path) -> std::io::Result<u64> {
+        StdFs.free_space(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        StdFs.exists(path)
+    }
+    fn hash_file(&self, path: &Path) -> std::io::Result<Hash32> {
+        StdFs.hash_file(path)
+    }
+    fn files_equal(&self, a: &Path, b: &Path) -> std::io::Result<bool> {
+        StdFs.files_equal(a, b)
+    }
+    fn file_identity(&self, _path: &Path) -> std::io::Result<acervo_core::platform::FileIdentity> {
+        Ok(acervo_core::platform::FileIdentity { volume: 1, index: 1 })
+    }
+}
+
+#[test]
+fn a_clone_that_is_the_library_file_under_another_name_is_never_staged() {
+    let f = fixture();
+    let c = release_candidates(&f.env.lib, f.import, &[ReleaseClass::Duplicates]).unwrap();
+    assert_eq!(c.len(), 1);
+    let report = release_stage(&f.env.lib, f.import, &c, &f.volume_root(), &AliasFs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(report.staged, 0, "el archivo del original es el de la biblioteca");
+    assert!(c[0].original.len() > 0 && Path::new(&c[0].original).exists(), "el original sigue en su sitio");
+}
+
+#[test]
+fn a_candidate_inside_the_library_is_refused_even_without_an_alias() {
+    let f = fixture();
+    let keeper = "2019/03/2019-03-12 20.00.00.jpg";
+    let lib_file = f.env.lib.abs(keeper);
+    assert!(lib_file.exists());
+    let bogus = ReleaseCandidate {
+        original: lib_file.display().to_string(),
+        size: std::fs::metadata(&lib_file).unwrap().len(),
+        class: ReleaseClass::Duplicates,
+        hash: acervo_core::hash::hash_file(&lib_file).unwrap(),
+        keeper_item_id: 0,
+        keeper_hash: acervo_core::hash::hash_file(&lib_file).unwrap(),
+        keeper_rel: keeper.to_string(),
+    };
+    let report = release_stage(&f.env.lib, f.import, &[bogus], &f.volume_root(), &StdFs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(report.staged, 0);
+    assert!(lib_file.exists(), "el archivo de la biblioteca nunca sale de ella");
+}

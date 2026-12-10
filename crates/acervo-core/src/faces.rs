@@ -1,26 +1,26 @@
-//! Matemática del reconocimiento facial (ADR-0010): preparación de tensores, decodificación
-//! de YuNet, NMS, alineación a la plantilla de ArcFace, similitud y agrupamiento. Todo es
-//! puro; la inferencia la hace un `FaceEngine` (Windows ML en `acervo-win`).
+//! Face recognition math (ADR-0010): tensor preparation, YuNet decoding,
+//! NMS, alignment to the ArcFace template, similarity and clustering. All of it is
+//! pure; inference is done by a `FaceEngine` (Windows ML in `acervo-win`).
 //!
-//! Convención de coordenadas: la de OpenCV, donde el entero `x` es el centro del píxel `x`.
+//! Coordinate convention: OpenCV's, where the integer `x` is the center of pixel `x`.
 
 use std::io;
 
 use crate::model::RgbImage;
 use crate::platform::FaceEngine;
 
-/// Lado de la entrada fija de YuNet `2023mar`.
+/// Side of the fixed input of YuNet `2023mar`.
 pub const DET_SIZE: u32 = 640;
-/// Lado de la entrada de SFace.
+/// Side of the SFace input.
 pub const EMB_SIZE: u32 = 112;
-/// Dimensión del vector de SFace.
+/// Dimension of the SFace vector.
 pub const EMB_DIM: usize = 128;
-/// Pasos de las tres cabezas de YuNet.
+/// Strides of YuNet's three heads.
 pub const STRIDES: [u32; 3] = [8, 16, 32];
 
-/// Puntos de referencia de ArcFace en 112x112 (ojo derecho de la persona, ojo izquierdo,
-/// nariz, comisura derecha, comisura izquierda), los mismos que usa
-/// `FaceRecognizerSF::alignCrop` de OpenCV.
+/// ArcFace reference points at 112x112 (person's right eye, left eye,
+/// nose, right mouth corner, left mouth corner), the same ones used by
+/// OpenCV's `FaceRecognizerSF::alignCrop`.
 pub const ARCFACE_REF: [[f32; 2]; 5] = [
     [38.2946, 51.6963],
     [73.5318, 51.5014],
@@ -29,12 +29,12 @@ pub const ARCFACE_REF: [[f32; 2]; 5] = [
     [70.7299, 92.2041],
 ];
 
-/// Parámetros de detección (valores por defecto de ADR-0010).
+/// Detection parameters (defaults from ADR-0010).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceParams {
     pub score_threshold: f32,
     pub nms_threshold: f32,
-    /// Lado mínimo de la caja, en píxeles de la imagen original.
+    /// Minimum side of the box, in pixels of the original image.
     pub min_size: f32,
     pub max_faces: usize,
 }
@@ -45,31 +45,31 @@ impl Default for FaceParams {
     }
 }
 
-/// Puntaje mínimo de YuNet (ADR-0010, ajustado en ADR-0020: 0,8 perdía caras de perfil,
-/// con poca luz o chicas; las detecciones falsas se descartan desde Personas).
+/// Minimum YuNet score (ADR-0010, adjusted in ADR-0020: 0.8 missed faces in profile,
+/// in low light or small; false detections are discarded from People).
 pub const SCORE_THRESHOLD: f32 = 0.75;
-/// Lado de cada mosaico de la segunda pasada, en píxeles de la imagen decodificada.
+/// Side of each tile of the second pass, in pixels of the decoded image.
 pub const TILE_SIZE: u32 = 1024;
-/// Solape entre mosaicos: una cara de hasta este lado queda entera en alguno.
+/// Overlap between tiles: a face up to this size fits whole in some tile.
 pub const TILE_OVERLAP: u32 = 160;
-/// Versión del detector. Subirla vuelve a encolar todas las fotos y videos para buscar
-/// caras de nuevo, conservando los nombres ya puestos (`Db::replace_faces`).
-/// 1: una pasada a 1280 px, umbral 0,8. 2: 2048 px + mosaicos + umbral 0,75 (ADR-0020).
+/// Detector version. Raising it requeues all photos and videos to search for
+/// faces again, keeping the names already set (`Db::replace_faces`).
+/// 1: a single pass at 1280 px, threshold 0.8. 2: 2048 px + tiles + threshold 0.75 (ADR-0020).
 pub const DETECTOR_VERSION: i64 = 2;
 
-/// Umbral de agrupamiento de caras sin persona (coseno).
+/// Clustering threshold for faces without a person (cosine).
 pub const CLUSTER_THRESHOLD: f32 = 0.40;
-/// Umbral para asignar sola una cara a una persona (coseno contra el centroide de sus caras
-/// confirmadas). Estricto: muy por encima de [`SUGGEST_THRESHOLD`] (ADR-0020).
+/// Threshold to assign a face to a person on its own (cosine against the centroid of their confirmed
+/// faces). Strict: well above [`SUGGEST_THRESHOLD`] (ADR-0020).
 pub const AUTO_ASSIGN_THRESHOLD: f32 = 0.55;
-/// Ventaja mínima sobre la segunda persona más parecida para asignar sin preguntar.
+/// Minimum margin over the second most similar person to assign without asking.
 pub const AUTO_ASSIGN_MARGIN: f32 = 0.10;
-/// Umbral para sugerir una cara a una persona (coseno contra su centroide).
+/// Threshold to suggest a face to a person (cosine against their centroid).
 pub const SUGGEST_THRESHOLD: f32 = 0.45;
 
-/// Cómo se llevó la imagen original a la entrada de 640x640: escalada por `scale` y
-/// apoyada en la esquina superior izquierda, con relleno negro abajo y a la derecha (igual
-/// que el relleno de OpenCV `FaceDetectorYN`).
+/// How the original image was brought to the 640x640 input: scaled by `scale` and
+/// placed at the top-left corner, with black padding below and to the right (same
+/// as OpenCV's `FaceDetectorYN` padding).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Letterbox {
     pub scale: f32,
@@ -77,7 +77,7 @@ pub struct Letterbox {
     pub src_h: u32,
 }
 
-/// Cara detectada, en píxeles de la imagen original.
+/// Detected face, in pixels of the original image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Detection {
     pub x: f32,
@@ -89,14 +89,14 @@ pub struct Detection {
 }
 
 impl Detection {
-    /// Caja normalizada a 0-1 respecto del tamaño de la imagen.
+    /// Box normalized to 0-1 relative to the image size.
     pub fn normalized(&self, img_w: u32, img_h: u32) -> [f32; 4] {
         let (w, h) = (img_w.max(1) as f32, img_h.max(1) as f32);
         [self.x / w, self.y / h, self.w / w, self.h / h]
     }
 }
 
-/// Cara encontrada con su vector ya normalizado.
+/// Face found with its vector already normalized.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FoundFace {
     pub detection: Detection,
@@ -111,8 +111,8 @@ fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.to_string())
 }
 
-/// Valor de un canal con interpolación bilineal; fuera de la imagen vale 0 (borde constante,
-/// como `warpAffine` por defecto).
+/// Value of a channel with bilinear interpolation; outside the image it is 0 (constant border,
+/// like `warpAffine` by default).
 fn sample(img: &RgbImage, x: f32, y: f32, ch: usize) -> f32 {
     let (w, h) = (img.width as i64, img.height as i64);
     let x0 = x.floor();
@@ -132,8 +132,8 @@ fn sample(img: &RgbImage, x: f32, y: f32, ch: usize) -> f32 {
     top * (1.0 - fy) + bottom * fy
 }
 
-/// Escala a `dw`x`dh`. Al reducir promedia el área de origen de cada píxel (evita el
-/// aliasing de muestrear una foto grande); al ampliar usa bilineal.
+/// Scales to `dw`x`dh`. When shrinking it averages the source area of each pixel (avoids
+/// the aliasing of sampling a large photo); when enlarging it uses bilinear.
 pub fn resize(img: &RgbImage, dw: u32, dh: u32) -> RgbImage {
     let dw = dw.max(1);
     let dh = dh.max(1);
@@ -176,8 +176,8 @@ pub fn resize(img: &RgbImage, dw: u32, dh: u32) -> RgbImage {
     RgbImage { width: dw, height: dh, data: out }
 }
 
-/// Tensor 1x3x640x640 para YuNet: BGR, valores 0-255, NCHW, imagen escalada al lado mayor
-/// 640 y apoyada arriba a la izquierda.
+/// 1x3x640x640 tensor for YuNet: BGR, values 0-255, NCHW, image scaled to a long side of
+/// 640 and placed at the top left.
 pub fn prepare_detector_input(img: &RgbImage) -> (Vec<f32>, Letterbox) {
     let side = DET_SIZE as usize;
     let longest = img.width.max(img.height).max(1) as f32;
@@ -214,8 +214,8 @@ fn iou(a: &Detection, b: &Detection) -> f32 {
     }
 }
 
-/// Supresión de no máximos: de mayor a menor puntaje, descarta las que se solapan con una ya
-/// elegida con IoU mayor que `threshold`.
+/// Non-maximum suppression: from highest to lowest score, discards those that overlap an already
+/// chosen one with IoU greater than `threshold`.
 pub fn nms(mut dets: Vec<Detection>, threshold: f32) -> Vec<Detection> {
     dets.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut keep: Vec<Detection> = Vec::new();
@@ -227,10 +227,10 @@ pub fn nms(mut dets: Vec<Detection>, threshold: f32) -> Vec<Detection> {
     keep
 }
 
-/// Interpreta las 12 salidas de YuNet (orden del contrato de `FaceEngine::detect`) como lo
-/// hace `FaceDetectorYNImpl::postProcess` de OpenCV 4.x
-/// (`modules/objdetect/src/face_detect.cpp`), y devuelve las caras en píxeles de la imagen
-/// original tras NMS, filtradas por tamaño mínimo y limitadas a `max_faces`.
+/// Interprets the 12 outputs of YuNet (order of the `FaceEngine::detect` contract) the way
+/// OpenCV 4.x's `FaceDetectorYNImpl::postProcess` does
+/// (`modules/objdetect/src/face_detect.cpp`), and returns the faces in pixels of the
+/// original image after NMS, filtered by minimum size and limited to `max_faces`.
 pub fn decode_yunet(outputs: &[Vec<f32>], lb: &Letterbox, p: &FaceParams) -> io::Result<Vec<Detection>> {
     if outputs.len() != 12 {
         return Err(invalid("YuNet debe entregar 12 salidas"));
@@ -284,11 +284,11 @@ pub fn decode_yunet(outputs: &[Vec<f32>], lb: &Letterbox, p: &FaceParams) -> io:
         .into_iter()
         .filter(|d| {
             let (cx, cy) = (d.x + d.w / 2.0, d.y + d.h / 2.0);
-            // Centro dentro de la imagen real (no en el relleno) y tamaño suficiente.
+            // Center inside the real image (not in the padding) and sufficient size.
             cx >= 0.0 && cy >= 0.0 && cx < iw && cy < ih && d.w.min(d.h) >= p.min_size
         })
         .map(|mut d| {
-            // Recorta la caja a la imagen.
+            // Clips the box to the image.
             let x2 = (d.x + d.w).min(iw);
             let y2 = (d.y + d.h).min(ih);
             d.x = d.x.max(0.0);
@@ -302,9 +302,9 @@ pub fn decode_yunet(outputs: &[Vec<f32>], lb: &Letterbox, p: &FaceParams) -> io:
     Ok(out)
 }
 
-/// Similitud (escala, rotación, traslación, sin reflexión) por mínimos cuadrados que lleva
-/// `src` a `dst`: devuelve `(a, b, tx, ty)` con `dst ≈ [a -b; b a]·src + t`. Es la solución
-/// cerrada de Umeyama restringida a 2D.
+/// Similarity (scale, rotation, translation, no reflection) by least squares that takes
+/// `src` to `dst`: returns `(a, b, tx, ty)` with `dst ≈ [a -b; b a]·src + t`. It is the closed
+/// form of Umeyama restricted to 2D.
 pub fn similarity_transform(src: &[[f32; 2]], dst: &[[f32; 2]]) -> Option<(f32, f32, f32, f32)> {
     if src.len() != dst.len() || src.len() < 2 {
         return None;
@@ -338,7 +338,7 @@ pub fn similarity_transform(src: &[[f32; 2]], dst: &[[f32; 2]]) -> Option<(f32, 
     Some((a as f32, b as f32, tx as f32, ty as f32))
 }
 
-/// Recorte alineado de 112x112 (RGB) a partir de los 5 puntos de la cara en `img`.
+/// Aligned 112x112 (RGB) crop from the 5 face points in `img`.
 pub fn align_face(img: &RgbImage, landmarks: &[[f32; 2]; 5]) -> Option<RgbImage> {
     let (a, b, tx, ty) = similarity_transform(landmarks, &ARCFACE_REF)?;
     let det = a * a + b * b;
@@ -362,9 +362,9 @@ pub fn align_face(img: &RgbImage, landmarks: &[[f32; 2]; 5]) -> Option<RgbImage>
     Some(RgbImage { width: side, height: side, data })
 }
 
-/// Tensor 1x3x112x112 para SFace: RGB, valores 0-255, NCHW (el modelo resta 127,5 por
-/// dentro). OpenCV llama a `blobFromImage(aligned, 1, Size(112,112), 0, swapRB=true)`
-/// sobre un BGR, que equivale a RGB aquí.
+/// 1x3x112x112 tensor for SFace: RGB, values 0-255, NCHW (the model subtracts 127.5
+/// internally). OpenCV calls `blobFromImage(aligned, 1, Size(112,112), 0, swapRB=true)`
+/// on a BGR, which is equivalent to RGB here.
 pub fn prepare_embed_input(aligned: &RgbImage) -> io::Result<Vec<f32>> {
     if aligned.width != EMB_SIZE || aligned.height != EMB_SIZE || aligned.data.len() != (EMB_SIZE * EMB_SIZE * 3) as usize {
         return Err(invalid("el recorte alineado debe ser de 112x112"));
@@ -388,7 +388,7 @@ pub fn normalize(v: &[f32]) -> Option<Vec<f32>> {
     Some(v.iter().map(|x| x / n).collect())
 }
 
-/// Similitud coseno. Para vectores ya normalizados es el producto punto.
+/// Cosine similarity. For already-normalized vectors it is the dot product.
 pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;
@@ -414,22 +414,22 @@ fn check_image(img: &RgbImage) -> io::Result<()> {
     Ok(())
 }
 
-/// Cajas de las caras de `img` en una pasada de YuNet sobre la imagen entera.
+/// Boxes of the faces of `img` in one YuNet pass over the whole image.
 fn detect_boxes(img: &RgbImage, engine: &dyn FaceEngine, p: &FaceParams) -> io::Result<Vec<Detection>> {
     let (input, lb) = prepare_detector_input(img);
     let outputs = engine.detect(&input)?;
     decode_yunet(&outputs, &lb, p)
 }
 
-/// Detecta las caras de `img` en una sola pasada y calcula el vector de cada una.
+/// Detects the faces of `img` in a single pass and computes the vector of each.
 pub fn detect_faces(img: &RgbImage, engine: &dyn FaceEngine, p: &FaceParams) -> io::Result<Vec<FoundFace>> {
     check_image(img)?;
     let dets = detect_boxes(img, engine, p)?;
     embed_detections(img, dets, engine)
 }
 
-/// Mosaicos `(x, y, ancho, alto)` de lado `tile` que cubren una imagen de `w`x`h` con al
-/// menos `overlap` píxeles de solape, repartidos de forma pareja (el último toca el borde).
+/// Tiles `(x, y, width, height)` of side `tile` that cover an image of `w`x`h` with at
+/// least `overlap` pixels of overlap, evenly distributed (the last one touches the edge).
 pub fn tile_grid(w: u32, h: u32, tile: u32, overlap: u32) -> Vec<(u32, u32, u32, u32)> {
     let axis = |len: u32| -> Vec<(u32, u32)> {
         if len <= tile || tile <= overlap {
@@ -457,11 +457,11 @@ fn crop(img: &RgbImage, x: u32, y: u32, w: u32, h: u32) -> RgbImage {
     RgbImage { width: w, height: h, data }
 }
 
-/// Detección con más alcance (ADR-0020): una pasada sobre la imagen entera (caras
-/// grandes) y, si la imagen es bastante mayor que un mosaico, otra por mosaicos solapados
-/// de [`TILE_SIZE`] (caras chicas, que en la pasada entera quedan por debajo de lo que YuNet
-/// ve). En un mosaico se descartan las caras cortadas por un borde interior (otro mosaico o
-/// la pasada entera las ve completas) y al final se unen todas con NMS.
+/// Longer-reach detection (ADR-0020): one pass over the whole image (large
+/// faces) and, if the image is considerably larger than a tile, another over overlapping tiles
+/// of [`TILE_SIZE`] (small faces, which in the whole pass fall below what YuNet
+/// sees). In a tile, faces cut by an interior edge are discarded (another tile or
+/// the whole pass sees them complete) and in the end all are merged with NMS.
 pub fn detect_faces_tiled(img: &RgbImage, engine: &dyn FaceEngine, p: &FaceParams) -> io::Result<Vec<FoundFace>> {
     check_image(img)?;
     let mut all = detect_boxes(img, engine, p)?;
@@ -489,12 +489,12 @@ pub fn detect_faces_tiled(img: &RgbImage, engine: &dyn FaceEngine, p: &FaceParam
     }
     let mut dets = nms(all, p.nms_threshold);
     dets.truncate(p.max_faces);
-    // Orden estable de izquierda a derecha y de arriba abajo.
+    // Stable order from left to right and from top to bottom.
     dets.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     embed_detections(img, dets, engine)
 }
 
-/// Calcula el vector de cada detección (en píxeles de `img`).
+/// Computes the vector of each detection (in pixels of `img`).
 fn embed_detections(img: &RgbImage, dets: Vec<Detection>, engine: &dyn FaceEngine) -> io::Result<Vec<FoundFace>> {
     let mut found = Vec::with_capacity(dets.len());
     for d in dets {
@@ -515,12 +515,12 @@ fn embed_detections(img: &RgbImage, dets: Vec<Detection>, engine: &dyn FaceEngin
     Ok(found)
 }
 
-/// Vector a bytes (f32 little endian), para guardarlo en la base.
+/// Vector to bytes (f32 little endian), to store it in the database.
 pub fn embedding_to_bytes(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
-/// Inversa de [`embedding_to_bytes`]; `None` si el largo no es múltiplo de 4.
+/// Inverse of [`embedding_to_bytes`]; `None` if the length is not a multiple of 4.
 pub fn embedding_from_bytes(b: &[u8]) -> Option<Vec<f32>> {
     if !b.len().is_multiple_of(4) {
         return None;
@@ -543,11 +543,11 @@ pub fn centroid(embs: &[&[f32]]) -> Option<Vec<f32>> {
     normalize(&sum)
 }
 
-/// Grupo de caras sin persona durante el agrupamiento incremental.
+/// Group of faces without a person during incremental clustering.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceCluster {
     pub id: i64,
-    /// Suma de los vectores normalizados de sus miembros.
+    /// Sum of the normalized vectors of its members.
     pub sum: Vec<f32>,
     pub count: u32,
 }
@@ -558,10 +558,10 @@ impl FaceCluster {
     }
 }
 
-/// Agrupamiento por líder incremental: cada cara (en el orden dado; el llamador ordena por
-/// id para que sea determinista) va al grupo de centroide más parecido si la similitud
-/// alcanza `threshold`; si no, abre un grupo nuevo con id `*next_id`. Devuelve
-/// `(id de cara, id de grupo)`. Las caras con vector nulo se omiten.
+/// Incremental leader clustering: each face (in the given order; the caller sorts by
+/// id so it is deterministic) goes to the group with the most similar centroid if the similarity
+/// reaches `threshold`; otherwise it opens a new group with id `*next_id`. Returns
+/// `(face id, group id)`. Faces with a null vector are skipped.
 pub fn cluster_incremental(
     clusters: &mut Vec<FaceCluster>,
     faces: &[(i64, Vec<f32>)],
@@ -603,8 +603,8 @@ pub fn cluster_incremental(
     out
 }
 
-/// Caras candidatas para una persona: las que alcanzan `threshold` contra su centroide, de
-/// mayor a menor similitud (a igualdad, por id).
+/// Candidate faces for a person: those reaching `threshold` against their centroid, from
+/// highest to lowest similarity (ties by id).
 pub fn suggest(person_centroid: &[f32], candidates: &[(i64, &[f32])], threshold: f32) -> Vec<(i64, f32)> {
     let mut out: Vec<(i64, f32)> = candidates
         .iter()
@@ -629,7 +629,7 @@ mod tests {
         RgbImage { width: w, height: h, data }
     }
 
-    /// Salidas vacías (todo puntaje 0) con el tamaño correcto.
+    /// Empty outputs (all scores 0) with the correct size.
     fn empty_outputs() -> Vec<Vec<f32>> {
         let mut out = Vec::new();
         for per in [1usize, 1, 4, 10] {
@@ -650,8 +650,8 @@ mod tests {
 
     #[test]
     fn arcface_template_matches_opencv() {
-        // Valores de `FaceRecognizerSF::alignCrop` (OpenCV, modules/objdetect/src/face_recognize.cpp):
-        // SFace se entrenó con caras alineadas a exactamente estos puntos.
+        // Values of `FaceRecognizerSF::alignCrop` (OpenCV, modules/objdetect/src/face_recognize.cpp):
+        // SFace was trained with faces aligned to exactly these points.
         assert_eq!(ARCFACE_REF[0], [38.2946, 51.6963]);
         assert_eq!(ARCFACE_REF[1], [73.5318, 51.5014]);
         assert_eq!(ARCFACE_REF[2], [56.0252, 71.7366]);
@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn detector_input_is_bgr_nchw_top_left_with_padding() {
-        // 2x1: píxel rojo y píxel azul. Escala 320: ancho 640, alto 320.
+        // 2x1: red pixel and blue pixel. Scale 320: width 640, height 320.
         let img = RgbImage { width: 2, height: 1, data: vec![255, 0, 0, 0, 0, 255] };
         let (t, lb) = prepare_detector_input(&img);
         assert_eq!(t.len(), 3 * 640 * 640);
@@ -672,22 +672,22 @@ mod tests {
         assert_eq!((t[0], t[plane], t[2 * plane]), (0.0, 0.0, 255.0));
         // Esquina superior derecha es azul: B=255.
         assert_eq!((t[639], t[plane + 639], t[2 * plane + 639]), (255.0, 0.0, 0.0));
-        // Debajo de la fila 320 todo es relleno negro.
+        // Below row 320 everything is black padding.
         assert_eq!(t[400 * 640 + 5], 0.0);
         assert_eq!(t[2 * plane + 400 * 640 + 5], 0.0);
-        // Y la fila 319 todavía es imagen.
+        // And row 319 is still image.
         assert_eq!(t[2 * plane + 319 * 640], 255.0);
     }
 
     #[test]
     fn resize_averages_when_shrinking() {
-        // Tablero blanco/negro de 4x4 reducido a 2x2: cada píxel promedia 2x2.
+        // Black-and-white 4x4 board reduced to 2x2: each pixel averages 2x2.
         let img = img_from_fn(4, 4, |x, y| if (x + y) % 2 == 0 { [255; 3] } else { [0; 3] });
         let r = resize(&img, 2, 2);
         for v in r.data {
             assert!((126..=129).contains(&v), "{v}");
         }
-        // Ampliar una imagen uniforme la mantiene uniforme.
+        // Enlarging a uniform image keeps it uniform.
         let up = resize(&img_from_fn(2, 2, |_, _| [9, 8, 7]), 5, 3);
         assert!(up.data.chunks(3).all(|p| p == [9, 8, 7]));
     }
@@ -736,11 +736,11 @@ mod tests {
         let mut out = empty_outputs();
         // Debajo del umbral: sqrt(0,7 * 0,7) = 0,7.
         set_anchor(&mut out, 0, 5 * 80 + 5, 0.7, 0.7, [0.0, 0.0, 2.0, 2.0], [0.0; 10]);
-        // En el relleno: fila 70 (y = 560) con imagen de solo 400 de alto.
+        // In the padding: row 70 (y = 560) with an image only 400 high.
         set_anchor(&mut out, 0, 70 * 80 + 5, 0.95, 0.95, [0.0, 0.0, 2.0, 2.0], [0.0; 10]);
         // Demasiado chica: w = h = 8 px.
         set_anchor(&mut out, 0, 10 * 80 + 40, 0.95, 0.95, [0.0, 0.0, 0.0, 0.0], [0.0; 10]);
-        // Válida: stride 16, fila 10, columna 10, w = h = 16·e.
+        // Valid: stride 16, row 10, column 10, w = h = 16·e.
         set_anchor(&mut out, 1, 10 * 40 + 10, 0.95, 0.95, [0.0, 0.0, 1.0, 1.0], [0.0; 10]);
         let lb = Letterbox { scale: 1.0, src_w: 640, src_h: 400 };
         let d = decode_yunet(&out, &lb, &FaceParams::default()).unwrap();
@@ -767,10 +767,10 @@ mod tests {
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].score, 0.95);
         assert_eq!(kept[1].score, 0.9);
-        // Solape moderado (IoU ≈ 0,14) por debajo del umbral: se conservan ambas.
+        // Moderate overlap (IoU ≈ 0.14) below the threshold: both are kept.
         let kept = nms(vec![det(0.0, 0.0, 100.0, 0.9), det(75.0, 0.0, 100.0, 0.8)], 0.3);
         assert_eq!(kept.len(), 2);
-        // Solape alto (IoU ≈ 0,54): solo la mejor.
+        // High overlap (IoU ≈ 0.54): only the best one.
         let kept = nms(vec![det(0.0, 0.0, 100.0, 0.8), det(30.0, 0.0, 100.0, 0.9)], 0.3);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].score, 0.9);
@@ -791,10 +791,10 @@ mod tests {
 
     #[test]
     fn align_samples_through_inverse_transform() {
-        // Gradiente lineal: la interpolación bilineal es exacta sobre él.
+        // Linear gradient: bilinear interpolation is exact on it.
         let img = img_from_fn(400, 400, |x, y| [(x / 2) as u8, (y / 2) as u8, 7]);
-        // Cara a escala 2, rotada 90° respecto de la plantilla y desplazada:
-        // imagen (x, y) = (300 − 2v, 50 + 2u) para el punto (u, v) de la plantilla.
+        // Face at scale 2, rotated 90° with respect to the template and shifted:
+        // image (x, y) = (300 − 2v, 50 + 2u) for the template point (u, v).
         let lm: [[f32; 2]; 5] = std::array::from_fn(|i| {
             let [u, v] = ARCFACE_REF[i];
             [300.0 - 2.0 * v, 50.0 + 2.0 * u]
@@ -862,7 +862,7 @@ mod tests {
 
     #[test]
     fn clustering_groups_similar_and_splits_far_ones() {
-        // cos 10° ≈ 0,98 (mismo grupo); cos 40° ≈ 0,77 y cos 80° ≈ 0,17 (otros grupos).
+        // cos 10° ≈ 0.98 (same group); cos 40° ≈ 0.77 and cos 80° ≈ 0.17 (other groups).
         let faces = vec![(1, unit(0.0)), (2, unit(80.0)), (3, unit(10.0)), (4, unit(85.0)), (5, unit(40.0))];
         let mut clusters = Vec::new();
         let mut next = 100;
@@ -870,11 +870,11 @@ mod tests {
         assert_eq!(a, vec![(1, 100), (2, 101), (3, 100), (4, 101), (5, 102)]);
         assert_eq!(next, 103);
         assert_eq!(clusters[0].count, 2);
-        // Incremental: una cara nueva va al grupo existente más parecido.
+        // Incremental: a new face goes to the most similar existing group.
         let b = cluster_incremental(&mut clusters, &[(6, unit(82.0))], 0.9, &mut next);
         assert_eq!(b, vec![(6, 101)]);
         assert_eq!(clusters[1].count, 3);
-        // El umbral es inclusivo: exactamente en el umbral entra.
+        // The threshold is inclusive: exactly at the threshold it gets in.
         let mut cl = vec![FaceCluster { id: 1, sum: unit(0.0), count: 1 }];
         let thr = cosine(&unit(0.0), &unit(25.0));
         assert_eq!(cluster_incremental(&mut cl, &[(7, unit(25.0))], thr, &mut next), vec![(7, 1)]);
@@ -887,10 +887,10 @@ mod tests {
             FaceCluster { id: 2, sum: unit(30.0), count: 1 },
         ];
         let mut next = 3;
-        // A 20°: cos 20° ≈ 0,94 con el 1 y cos 10° ≈ 0,98 con el 2.
+        // At 20°: cos 20° ≈ 0.94 with 1 and cos 10° ≈ 0.98 with 2.
         let a = cluster_incremental(&mut clusters, &[(9, unit(20.0))], 0.5, &mut next);
         assert_eq!(a, vec![(9, 2)]);
-        // Y el centroide del grupo se actualiza: ahora apunta a 25°.
+        // And the group's centroid is updated: it now points to 25°.
         let c = clusters[1].centroid().unwrap();
         assert!((cosine(&c, &unit(25.0)) - 1.0).abs() < 1e-5);
     }
@@ -904,7 +904,7 @@ mod tests {
         let refs: Vec<(i64, &[f32])> = cands.iter().map(|(i, v)| (*i, v.as_slice())).collect();
         let s = suggest(&c, &refs, 0.9);
         let ids: Vec<i64> = s.iter().map(|x| x.0).collect();
-        // 45° es exacto; 30° y 60° empatan (cos 15°) y se ordenan por id.
+        // 45° is exact; 30° and 60° tie (cos 15°) and are ordered by id.
         assert_eq!(ids, vec![1, 3, 4]);
     }
 
@@ -914,8 +914,8 @@ mod tests {
         fn detect(&self, input: &[f32]) -> io::Result<Vec<Vec<f32>>> {
             assert_eq!(input.len(), 3 * 640 * 640);
             let mut out = empty_outputs();
-            // Cara de 64 px del tensor centrada en (320, 320) (ancla stride 8, fila y
-            // columna 40), con los puntos de la plantilla a escala 0,5 alrededor del centro.
+            // 64 px face of the tensor centered at (320, 320) (stride 8 anchor, row and
+            // column 40), with the template points at scale 0.5 around the center.
             let mut kps = [0f32; 10];
             for k in 0..5 {
                 kps[2 * k] = (ARCFACE_REF[k][0] - 56.0) * 0.5 / 8.0;
@@ -966,8 +966,8 @@ mod tests {
         }
     }
 
-    /// Motor que "ve" un cuadrado blanco del tensor solo si mide al menos `MIN_SEEN` píxeles
-    /// del tensor, como YuNet con caras chicas.
+    /// Engine that "sees" a white square of the tensor only if it measures at least `MIN_SEEN` pixels
+    /// of the tensor, like YuNet with small faces.
     struct SquareEngine;
     const MIN_SEEN: usize = 12;
 
@@ -1027,7 +1027,7 @@ mod tests {
 
     #[test]
     fn small_faces_missed_by_the_whole_image_pass_are_found_in_tiles() {
-        // Cara de 30 px en una foto de 2048: en la pasada entera mide 9 px del tensor.
+        // 30 px face in a 2048 photo: in the whole pass it measures 9 px of the tensor.
         let img = photo_with_square(2048, 1365, 1500, 900, 30);
         let p = FaceParams { min_size: 10.0, ..FaceParams::default() };
         assert!(detect_faces(&img, &SquareEngine, &p).unwrap().is_empty(), "una sola pasada no la ve");
@@ -1041,7 +1041,7 @@ mod tests {
 
     #[test]
     fn a_big_face_is_reported_once_even_if_tiles_cut_it() {
-        // 300 px: más grande que el solape, cruza el borde entre mosaicos.
+        // 300 px: larger than the overlap, it crosses the border between tiles.
         let img = photo_with_square(2048, 1365, 900, 500, 300);
         let found = detect_faces_tiled(&img, &SquareEngine, &FaceParams::default()).unwrap();
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|f| f.detection).collect::<Vec<_>>());
@@ -1063,7 +1063,7 @@ mod tests {
         assert_eq!(faces.len(), 1);
         let f = &faces[0];
         assert!((f.embedding[0] - 0.6).abs() < 1e-6 && (f.embedding[1] - 0.8).abs() < 1e-6);
-        // Centro en 320 del tensor = 640 de la imagen = 0,5 normalizado; lado 128/1280.
+        // Center at 320 of the tensor = 640 of the image = 0.5 normalized; side 128/1280.
         assert!((f.bbox[0] + f.bbox[2] / 2.0 - 0.5).abs() < 1e-3, "{:?}", f.bbox);
         assert!((f.bbox[2] - 0.1).abs() < 1e-3, "{:?}", f.bbox);
         assert!(f.landmarks.iter().all(|p| p[0] > 0.4 && p[0] < 0.6));

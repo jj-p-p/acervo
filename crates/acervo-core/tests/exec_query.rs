@@ -1,5 +1,5 @@
-//! Consultas, facetas, edición de metadatos, XMP y familias de versiones sobre una biblioteca
-//! real en una carpeta temporal.
+//! Queries, facets, metadata editing, XMP and version families over a real library
+//! in a temporary folder.
 
 mod exec_support;
 
@@ -62,11 +62,11 @@ fn every_filter_selects_exactly_its_items() {
     assert_eq!(ids_of(&env, MediaQuery { cameras: Some(vec!["SONY ILCE-6000".into()]), ..q() }), vec![3, 1]);
     assert_eq!(ids_of(&env, MediaQuery { has_gps: Some(true), ..q() }), vec![1]);
     assert_eq!(ids_of(&env, MediaQuery { has_gps: Some(false), ..q() }).len(), 4);
-    // Texto: los comodines del usuario se buscan literalmente.
+    // Text: the user's wildcards are searched literally.
     assert_eq!(ids_of(&env, MediaQuery { text: Some("50%_".into()), ..q() }), vec![4]);
     assert_eq!(ids_of(&env, MediaQuery { text: Some("%".into()), ..q() }), vec![4]);
     assert!(ids_of(&env, MediaQuery { text: Some("inexistente".into()), ..q() }).is_empty());
-    // Paginación.
+    // Pagination.
     let r = query_items(&env.lib, &MediaQuery { limit: 2, offset: 1, ..Default::default() }).unwrap();
     assert_eq!(r.total, 5);
     assert_eq!(r.items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![3, 2]);
@@ -81,7 +81,7 @@ fn tags_rating_favorite_people_and_place_filters() {
     assert_eq!(tags.iter().map(|t| (t.name.as_str(), t.count)).collect::<Vec<_>>(), vec![("playa", 2), ("Viaje", 2)]);
     let viaje = tags.iter().find(|t| t.name == "Viaje").unwrap().id;
     let playa = tags.iter().find(|t| t.name == "playa").unwrap().id;
-    // "viaje" en otra caja reutiliza la etiqueta.
+    // "viaje" in another case reuses the tag.
     update_items(&env.lib, &[3], &ItemPatch { add_tags: Some(vec!["viaje".into()]), ..Default::default() }).unwrap();
     assert_eq!(ids_of(&env, MediaQuery { tag_ids: Some(vec![viaje]), ..q() }), vec![3, 2, 1]);
     assert_eq!(ids_of(&env, MediaQuery { tag_ids: Some(vec![viaje, playa]), ..q() }), vec![2, 1], "todas deben estar");
@@ -100,7 +100,7 @@ fn tags_rating_favorite_people_and_place_filters() {
     assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), ..q() }), vec![2]);
     assert_eq!(ids_of(&env, MediaQuery { text: Some("ana".into()), ..q() }), vec![2]);
 
-    // Quitar la última aparición de una etiqueta la elimina.
+    // Removing the last occurrence of a tag deletes it.
     update_items(&env.lib, &[1, 2], &ItemPatch { remove_tag_ids: Some(vec![playa]), ..Default::default() }).unwrap();
     assert!(tags_list(&env.lib).unwrap().iter().all(|t| t.id != playa));
 
@@ -118,7 +118,7 @@ fn tags_rating_favorite_people_and_place_filters() {
         MonthBucket { year: 2020, month: 6, count: 2 },
         MonthBucket { year: 2019, month: 3, count: 1 },
     ]);
-    // La línea de tiempo sigue el sentido de la consulta, como la cuadrícula.
+    // The timeline follows the direction of the query, like the grid.
     let asc = timeline(&env.lib, &MediaQuery { sort: Some("date_asc".into()), ..q() }).unwrap();
     assert_eq!(asc.iter().map(|b| (b.year, b.month)).collect::<Vec<_>>(), vec![(2019, 3), (2020, 6), (2021, 1)]);
     assert!(timeline(&env.lib, &MediaQuery { sort: Some("x".into()), ..q() }).is_err());
@@ -129,7 +129,7 @@ fn people_found_in_videos_filter_like_photos_and_combine_with_the_kind() {
     use acervo_core::db::faces::NewFace;
     let (env, _) = library();
     let face = |frame_ms: Option<u64>| NewFace { x: 0.1, y: 0.1, w: 0.2, h: 0.2, score: 0.9, landmarks: [0.0; 10], embedding: vec![1.0; 128], frame_ms };
-    // Ítem 2: foto. Ítem 3: video MTS con la cara de Ana en el segundo 12 y la de Luis.
+    // Item 2: photo. Item 3: MTS video with Ana's face at second 12 and Luis's.
     let in_photo = env.lib.db().insert_faces(2, &[face(None)]).unwrap();
     let in_video = env.lib.db().insert_faces(3, &[face(Some(12_000)), face(Some(30_000))]).unwrap();
     let ana = env.lib.db().person_create("Ana").unwrap();
@@ -163,7 +163,7 @@ fn edits_write_the_sidecar_and_validate_input() {
     assert_eq!(x.tags, vec!["a<b>".to_string()]);
     assert_eq!(x.description, "Hola & chao");
     assert_eq!(x.date, None, "la fecha de EXIF no se repite en el XMP");
-    // El archivo original no cambia nunca.
+    // The original file never changes.
     assert_eq!(std::fs::read(env.lib.abs("2020/06/2020-06-01 10.00.00.jpg")).unwrap(), b"2");
 
     assert!(update_items(&env.lib, &[2], &ItemPatch { rating: Some(6), ..Default::default() }).is_err());
@@ -196,7 +196,7 @@ fn tag_rename_merges_and_delete_updates_sidecars() {
 fn rebuild_from_sidecars_restores_user_metadata() {
     let (env, _) = library();
     update_items(&env.lib, &[2], &ItemPatch { rating: Some(5), add_tags: Some(vec!["boda".into()]), ..Default::default() }).unwrap();
-    // Simula perder la base: se borran calificación y etiquetas.
+    // Simulates losing the database: rating and tags are erased.
     env.lib.db().conn().execute_batch("UPDATE items SET rating = 0; DELETE FROM item_tags; DELETE FROM tags;").unwrap();
     assert_eq!(xmp::rebuild_from_sidecars(&env.lib).unwrap(), 1);
     let d = item_detail(&env.lib, 2).unwrap();
@@ -204,7 +204,7 @@ fn rebuild_from_sidecars_restores_user_metadata() {
     assert_eq!(d.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["boda"]);
 }
 
-/// Familia RAW + JPG de cámara + exportación, con un clon reescalado excluido.
+/// RAW family + camera JPG + export, with an excluded rescaled clone.
 fn family_library() -> (Env, PlanBuilder) {
     let env = Env::new();
     let mut b = PlanBuilder::default();
@@ -251,7 +251,7 @@ fn families_are_stored_grouped_and_listed_master_first() {
     assert_eq!(d.versions[0].id, raw.id);
     assert_eq!(d.versions.iter().filter(|v| v.master).count(), 1);
 
-    // El clon queda registrado con su familia y su tipo.
+    // The clone is recorded with its family and its kind.
     let (fam, kind): (Option<i64>, Option<String>) = env
         .lib
         .db()
@@ -267,7 +267,7 @@ fn a_family_joins_its_member_already_in_the_library() {
     let (env, b) = family_library();
     run(&env, &b, ImportMode::Copy, &StdFs);
     let fid: i64 = env.lib.db().conn().query_row("SELECT family_id FROM items WHERE kind = 'raw'", [], |r| r.get(0)).unwrap();
-    // Segunda importación: otra exportación de la misma toma; el RAW ya está en la biblioteca.
+    // Second import: another export of the same shot; the RAW is already in the library.
     let mut b2 = PlanBuilder::default();
     let raw_again = env.file("tarjeta2/DSC1.ARW", b"raw");
     let exp2 = env.file("export2/DSC1-bn.jpg", b"export blanco y negro");
@@ -310,7 +310,7 @@ fn adjusting_one_version_renames_the_whole_family_together() {
     for n in &names {
         assert!(env.lib.abs(n).exists(), "{n}");
     }
-    // La familia se mantiene y deshacer devuelve todo junto.
+    // The family holds and undoing returns everything together.
     let fams: i64 = env.lib.db().conn().query_row("SELECT COUNT(DISTINCT family_id) FROM items WHERE family_id IS NOT NULL", [], |r| r.get(0)).unwrap();
     assert_eq!(fams, 1);
     let undo = undo_batch(&env.lib, rep.batch_id, &StdFs, &no_progress).unwrap();

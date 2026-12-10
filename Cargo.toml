@@ -9,14 +9,14 @@ license = "MIT"
 authors = ["JP"]
 
 [profile.dev.package."*"]
-# Las dependencias (SQLite, BLAKE3) se compilan optimizadas incluso en debug: las pruebas
-# hashean archivos de verdad.
+# Dependencies (SQLite, BLAKE3) are built optimized even in debug: the tests
+# hash real files.
 opt-level = 2
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
-# Tablas de líneas en el PDB: las trazas de un pánico en registro.log salen con archivo y
-# línea (ADR-0024). El PDB queda junto al ejecutable compilado; el instalador solo lleva lo
-# que lista `bundle.resources`, así que no lo incluye.
+# Line tables in the PDB: panic traces in registro.log come out with file and
+# line (ADR-0024). The PDB sits next to the compiled executable; the installer only carries what
+# `bundle.resources` lists, so it does not include it.
 debug = "line-tables-only"

@@ -1,14 +1,14 @@
-//! Mediciones de rendimiento de la importación y de la comparación byte a byte (ADR-0023).
-//! No son pruebas: van marcadas `#[ignore]` y se corren a mano, en modo release:
+//! Performance measurements of import and of byte-by-byte comparison (ADR-0023).
+//! They are not tests: they are marked `#[ignore]` and run by hand, in release mode:
 //!
 //! ```text
 //! cargo test --release -p acervo-core --test bench_io -- --ignored --nocapture --test-threads 1
 //! ```
 //!
-//! Todo ocurre en carpetas temporales (`tempfile`), nunca en rutas del usuario. En un SSD y
-//! con la caché del sistema los números no son los de un disco mecánico: sirven para comparar
-//! dos versiones del código en la misma máquina (pasadas por byte, llamadas de sincronización,
-//! transacciones), no para predecir horas. El modelo para discos mecánicos está en
+//! Everything happens in temporary folders (`tempfile`), never in user paths. On an SSD and
+//! with the system cache the numbers are not those of a mechanical disk: they are for comparing
+//! two versions of the code on the same machine (passes per byte, sync calls,
+//! transactions), not for predicting hours. The model for mechanical disks is in
 //! `docs/rendimiento-2026-10.md`.
 
 mod exec_support;
@@ -21,7 +21,7 @@ use acervo_core::model::*;
 use acervo_core::platform::{FsOps, StdFs};
 use exec_support::*;
 
-/// Contenido pseudoaleatorio (no comprimible ni repetido entre archivos).
+/// Pseudorandom content (neither compressible nor repeated across files).
 fn noise(seed: u64, len: usize) -> Vec<u8> {
     let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut out = Vec::with_capacity(len + 8);
@@ -44,7 +44,7 @@ fn mb_s(bytes: u64, d: Duration) -> f64 {
     bytes as f64 / 1e6 / d.as_secs_f64()
 }
 
-/// Importa en modo mover `count` archivos de `size` bytes con 4 hilos y devuelve el tiempo.
+/// Imports in move mode `count` files of `size` bytes with 4 threads and returns the time.
 fn import_run(count: usize, size: usize, cross: bool) -> (Duration, u64) {
     let env = Env::new();
     let mut b = PlanBuilder::default();
@@ -98,7 +98,7 @@ fn report(name: &str, runs: usize, f: impl Fn() -> (Duration, u64, usize)) {
 #[test]
 #[ignore = "medición: cargo test --release -- --ignored bench_"]
 fn bench_import_cross_volume_large_files() {
-    // Videos grandes: lo que domina los bytes de la importación real.
+    // Large videos: what dominates the bytes of the real import.
     report("mover entre volumenes, 6 x 160 MiB", 3, || {
         let (d, b) = import_run(6, 160 << 20, true);
         (d, b, 6)
@@ -108,7 +108,7 @@ fn bench_import_cross_volume_large_files() {
 #[test]
 #[ignore = "medición: cargo test --release -- --ignored bench_"]
 fn bench_import_cross_volume_small_files() {
-    // Fotos chicas: domina el costo fijo por archivo (sincronizaciones y diario).
+    // Small photos: the fixed per-file cost dominates (syncs and journal).
     report("mover entre volumenes, 800 x 256 KiB", 3, || {
         let (d, b) = import_run(800, 256 << 10, true);
         (d, b, 800)
@@ -118,7 +118,7 @@ fn bench_import_cross_volume_small_files() {
 #[test]
 #[ignore = "medición: cargo test --release -- --ignored bench_"]
 fn bench_import_same_volume_moves() {
-    // Renombres en el mismo volumen (ADR-0019): solo diario y metadatos.
+    // Renames on the same volume (ADR-0019): only journal and metadata.
     report("mover en el mismo volumen, 2000 x 16 KiB", 3, || {
         let (d, b) = import_run(2000, 16 << 10, false);
         (d, b, 2000)
@@ -163,7 +163,7 @@ fn bench_compare_byte_to_byte() {
 #[test]
 #[ignore = "medición: cargo test --release -- --ignored bench_"]
 fn bench_journal_commits() {
-    // Una transacción del diario que espera al disco frente a una que no (ADR-0023).
+    // A journal transaction that waits for the disk versus one that does not (ADR-0023).
     let env = Env::new();
     let n = 1000;
     let one = |relaxed: bool| {

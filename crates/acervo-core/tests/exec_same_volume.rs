@@ -1,6 +1,6 @@
-//! Mover en el mismo volumen (ADR-0019): el renombre se comprueba con tamaño y fecha de
-//! modificación, sin releer el archivo; si el análisis no tiene la fecha, se relee como
-//! antes. Solo carpetas temporales.
+//! Move on the same volume (ADR-0019): the rename is checked with size and
+//! modification date, without rereading the file; if the analysis has no date, it is reread as
+//! before. Temporary folders only.
 
 mod exec_support;
 
@@ -41,7 +41,7 @@ fn op_states(env: &Env) -> Vec<String> {
     st.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
 }
 
-/// El archivo quedó en su lugar, con el problema de siempre, y nada en la biblioteca.
+/// The file stayed in its place, with the usual problem, and nothing in the library.
 fn assert_left_in_place(env: &Env, report: &acervo_core::execute::ImportReport, src: &Path) {
     assert_eq!(report.imported, 0);
     assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
@@ -88,7 +88,7 @@ fn changed_mtime_with_same_size_is_left_in_place() {
     let env = Env::new();
     let b = one(&env, true);
     let src = b.analyzed[0].file.path.clone();
-    // El usuario lo editó después del análisis sin cambiar el tamaño: otra fecha.
+    // The user edited it after the analysis without changing the size: another date.
     std::fs::write(&src, b"RAW-BYTES-1234").unwrap();
     set_mtime(&src, mtime(&src) + Duration::from_secs(3600));
     let fs = TestFs::default();
@@ -105,7 +105,7 @@ fn changed_size_with_same_mtime_is_left_in_place() {
     let src = b.analyzed[0].file.path.clone();
     let t0 = mtime(&src);
     std::fs::write(&src, b"raw-bytes-1234 y algo mas").unwrap();
-    // Algunos programas conservan la fecha al guardar: el tamaño lo delata igual.
+    // Some programs keep the date when saving: the size gives it away anyway.
     set_mtime(&src, t0);
     let fs = TestFs::default();
     let report = run(&env, &b, ImportMode::Move, &fs);
@@ -118,7 +118,7 @@ fn a_change_while_renaming_sends_the_file_back() {
     let env = Env::new();
     let b = one(&env, true);
     let src = b.analyzed[0].file.path.clone();
-    // Justo después del renombre el archivo cambia: la segunda comprobación lo detecta.
+    // Right after the rename the file changes: the second check detects it.
     let fs = TestFs { edit_after_rename: Some(1), ..Default::default() };
     let report = run(&env, &b, ImportMode::Move, &fs);
     assert_left_in_place(&env, &report, &src);
@@ -144,7 +144,7 @@ fn without_analysed_mtime_a_changed_file_is_still_detected() {
     let env = Env::new();
     let b = one(&env, false);
     let src = b.analyzed[0].file.path.clone();
-    // Mismo tamaño y misma fecha: solo el BLAKE3 lo detecta.
+    // Same size and same date: only the BLAKE3 detects it.
     let t0 = mtime(&src);
     std::fs::write(&src, b"RAW-BYTES-1234").unwrap();
     set_mtime(&src, t0);
@@ -167,7 +167,7 @@ fn a_source_that_vanished_after_analysis_fails_without_touching_anything() {
 
 #[test]
 fn copy_mode_still_rereads_every_copy() {
-    // Copiar no cambia: la copia escribe bytes nuevos y siempre se verifica releyéndola.
+    // Copy does not change: the copy writes new bytes and is always verified by rereading it.
     let env = Env::new();
     let b = one(&env, true);
     let fs = TestFs::default();

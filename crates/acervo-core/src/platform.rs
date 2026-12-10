@@ -1,7 +1,7 @@
-//! Servicios del sistema que el núcleo usa a través de traits, para poder probarlo con
-//! dobles. `acervo-win` los implementa con APIs de Windows.
+//! System services the core uses through traits, so it can be tested with
+//! doubles. `acervo-win` implements them with Windows APIs.
 //!
-//! CONTRATO: lo implementa la pista D y lo consumen las pistas B y C.
+//! CONTRACT: implemented by track D and consumed by tracks B and C.
 
 use std::io;
 use std::path::Path;
@@ -10,16 +10,16 @@ pub use crate::hash::CopyCheck;
 use crate::model::{DateTime, Hash32, MediaKind, MediaMeta, RgbImage};
 use acervo_meta::Preview;
 
-/// Decodificación de imágenes y conversión de zona horaria.
+/// Image decoding and time zone conversion.
 pub trait Platform: Send + Sync {
-    /// Convierte un instante UTC (segundos Unix) a hora de pared local con las reglas de zona
-    /// horaria vigentes en esa fecha.
+    /// Converts a UTC instant (Unix seconds) to local wall-clock time with the time zone
+    /// rules in force on that date.
     fn utc_to_local(&self, unix_secs: i64) -> DateTime;
 
-    /// Genera la miniatura del medio en `out_jpeg` (JPEG, lado mayor `max_px`, orientación
-    /// EXIF aplicada; crea la carpeta si falta; escribe en temporal y renombra) y devuelve la
-    /// imagen reducida para calcular el dHash. Para RAW, si el códec falla usa `previews`.
-    /// Para video devuelve el fotograma que entrega el Shell.
+    /// Generates the media's thumbnail at `out_jpeg` (JPEG, long side `max_px`, EXIF
+    /// orientation applied; creates the folder if missing; writes to a temporary and renames) and returns the
+    /// reduced image to compute the dHash. For RAW, if the codec fails it uses `previews`.
+    /// For video it returns the frame the Shell provides.
     fn thumbnail(
         &self,
         path: &Path,
@@ -29,17 +29,17 @@ pub trait Platform: Send + Sync {
         max_px: u32,
     ) -> io::Result<RgbImage>;
 
-    /// Decodifica la imagen completa (orientada) con el lado mayor limitado a `max_px`.
+    /// Decodes the whole image (oriented) with the long side limited to `max_px`.
     fn decode(&self, path: &Path, kind: MediaKind, previews: &[Preview], max_px: u32) -> io::Result<RgbImage>;
 
-    /// Codifica una imagen RGB como JPEG en `out` (calidad 0-100).
+    /// Encodes an RGB image as JPEG at `out` (quality 0-100).
     fn encode_jpeg(&self, img: &RgbImage, out: &Path, quality: u8) -> io::Result<()>;
 
-    /// Igual que [`Platform::thumbnail`], pero a partir del contenido completo del archivo ya
-    /// leído a memoria (`bytes`), para no volver a leer el disco. `path` sirve para lo que no
-    /// se puede decodificar desde memoria (video, Shell) y `meta` son los metadatos ya leídos
-    /// de esos mismos bytes (orientación, dimensiones declaradas y vistas previas). Por
-    /// defecto delega en `thumbnail` con la ruta.
+    /// Same as [`Platform::thumbnail`], but from the full content of the file already
+    /// read into memory (`bytes`), to avoid reading the disk again. `path` is for what
+    /// cannot be decoded from memory (video, Shell) and `meta` is the metadata already read
+    /// from those same bytes (orientation, declared dimensions and previews). By
+    /// default it delegates to `thumbnail` with the path.
     fn thumbnail_from_bytes(
         &self,
         bytes: &[u8],
@@ -54,13 +54,13 @@ pub trait Platform: Send + Sync {
         self.thumbnail(path, kind, previews, out_jpeg, max_px)
     }
 
-    /// Fotogramas de un video para buscar caras (ADR-0020), orientados y con el lado mayor
-    /// limitado a `max_px`. `pick` recibe la duración (si se conoce) y devuelve los instantes
-    /// deseados en ms; cada fotograma entregado lleva su instante real, que puede quedar hasta
-    /// `tolerance_ms` antes del pedido (para no decodificar de más tras un cuadro clave; con
-    /// 0 se entrega el primer cuadro en o después del instante, que sirve para volver a
-    /// obtener un fotograma ya visto). Un video ilegible devuelve error, nunca cuelga: las
-    /// implementaciones acotan el tiempo total. Por defecto, no soportado.
+    /// Frames of a video to search for faces (ADR-0020), oriented and with the long side
+    /// limited to `max_px`. `pick` receives the duration (if known) and returns the desired
+    /// instants in ms; each delivered frame carries its actual instant, which may fall up to
+    /// `tolerance_ms` before the requested one (to avoid decoding extra after a key frame; with
+    /// 0 the first frame at or after the instant is delivered, which is useful to
+    /// obtain a frame already seen again). An unreadable video returns an error, never hangs:
+    /// implementations bound the total time. By default, unsupported.
     fn video_frames(
         &self,
         path: &Path,
@@ -73,127 +73,127 @@ pub trait Platform: Send + Sync {
     }
 }
 
-/// Fotograma de un video y su instante real.
+/// Frame of a video and its actual instant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoFrame {
     pub ms: u64,
     pub image: RgbImage,
 }
 
-/// Tamaño y fecha de modificación (segundos Unix, como [`crate::model::SourceFile`]) de un
-/// archivo.
+/// Size and modification date (Unix seconds, like [`crate::model::SourceFile`]) of a
+/// file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
     pub size: u64,
     pub mtime: Option<i64>,
 }
 
-/// Operaciones de archivo seguras (ADR-0007). Ninguna reemplaza un destino existente.
+/// Safe file operations (ADR-0007). None replaces an existing destination.
 pub trait FsOps: Send + Sync {
-    /// Copia preservando la fecha de modificación. Falla con `AlreadyExists` si `dst` existe.
+    /// Copy preserving the modification date. Fails with `AlreadyExists` if `dst` exists.
     fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()>;
-    /// Renombra dentro del mismo volumen (sin copiar). Falla con `AlreadyExists` si `dst`
-    /// existe y con error si los volúmenes difieren: mover entre volúmenes lo hace `execute`
-    /// como copia verificada + eliminación del origen (ADR-0007).
+    /// Renames within the same volume (without copying). Fails with `AlreadyExists` if `dst`
+    /// exists and with an error if the volumes differ: moving across volumes is done by `execute`
+    /// as a verified copy + deletion of the source (ADR-0007).
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()>;
-    /// Elimina un archivo. Solo se usa sobre copias propias verificadas o parciales propios.
+    /// Deletes a file. Only used on own verified copies or own partials.
     fn remove_file(&self, path: &Path) -> io::Result<()>;
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
-    /// `true` si ambas rutas existentes (o sus carpetas más cercanas existentes) están en el
-    /// mismo volumen.
+    /// `true` if both existing paths (or their nearest existing folders) are on the
+    /// same volume.
     fn same_volume(&self, a: &Path, b: &Path) -> io::Result<bool>;
-    /// Bytes libres disponibles para el usuario en el volumen de `path`.
+    /// Free bytes available to the user on the volume of `path`.
     fn free_space(&self, path: &Path) -> io::Result<u64>;
     fn exists(&self, path: &Path) -> bool;
-    /// BLAKE3 del archivo completo.
+    /// BLAKE3 of the whole file.
     fn hash_file(&self, path: &Path) -> io::Result<Hash32>;
-    /// Comparación byte a byte.
+    /// Byte-by-byte comparison.
     fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool>;
 
-    /// Lleva al disco físico los datos de un archivo (`FlushFileBuffers`). Por defecto usa
+    /// Brings the data of a file to the physical disk (`FlushFileBuffers`). By default it uses
     /// `crate::hash::flush_file`.
     fn flush_file(&self, path: &Path) -> io::Result<()> {
         crate::hash::flush_file(path)
     }
-    /// Lleva al disco físico las entradas de una carpeta (un renombre recién hecho). Por
-    /// defecto usa `crate::hash::flush_dir`.
+    /// Brings the entries of a folder to the physical disk (a just-made rename). By
+    /// default it uses `crate::hash::flush_dir`.
     fn flush_dir(&self, dir: &Path) -> io::Result<()> {
         crate::hash::flush_dir(dir)
     }
-    /// BLAKE3 leyendo del disco y no de la caché del sistema. Se usa justo antes de eliminar
-    /// un origen, para no confiar en datos que podrían no estar escritos todavía. Por defecto
-    /// usa `crate::hash::hash_file_uncached`.
+    /// BLAKE3 reading from the disk and not from the system cache. Used right before deleting
+    /// a source, so as not to trust data that might not be written yet. By default it
+    /// uses `crate::hash::hash_file_uncached`.
     fn hash_file_uncached(&self, path: &Path) -> io::Result<Hash32> {
         crate::hash::hash_file_uncached(path)
     }
 
-    /// Como [`FsOps::copy_no_replace`], pero sin llevar los datos al disco: quien llama DEBE
-    /// llamar a [`FsOps::flush_file`] sobre `dst` antes de verificar la copia. Sirve para que
-    /// la importación suelte el disco de origen mientras el de destino termina de escribir
-    /// (ADR-0018). Por defecto, `copy_no_replace` (que ya los lleva).
+    /// Like [`FsOps::copy_no_replace`], but without bringing the data to disk: the caller MUST
+    /// call [`FsOps::flush_file`] on `dst` before verifying the copy. It lets
+    /// the import release the source disk while the destination one finishes writing
+    /// (ADR-0018). By default, `copy_no_replace` (which already brings them).
     fn copy_no_replace_unflushed(&self, src: &Path, dst: &Path) -> io::Result<()> {
         self.copy_no_replace(src, dst)
     }
 
-    /// Como [`FsOps::copy_no_replace_unflushed`], y además devuelve el BLAKE3 del contenido
-    /// de la copia. Las implementaciones reales lo calculan con los bytes que leen del origen
-    /// y escriben, mientras copian ([`crate::hash::copy_new_file_hashed`]), sin releer la
-    /// copia (ADR-0023). Por defecto, copia y luego `hash_file(dst)`.
+    /// Like [`FsOps::copy_no_replace_unflushed`], and also returns the BLAKE3 of the copy's
+    /// content. Real implementations compute it with the bytes they read from the source
+    /// and write, while copying ([`crate::hash::copy_new_file_hashed`]), without rereading the
+    /// copy (ADR-0023). By default, copy and then `hash_file(dst)`.
     fn copy_no_replace_unflushed_hashed(&self, src: &Path, dst: &Path) -> io::Result<Hash32> {
         self.copy_no_replace_unflushed(src, dst)?;
         self.hash_file(dst)
     }
 
-    /// Relee `copy` del disco físico (sin caché) y la compara byte a byte con `original`.
-    /// Por defecto, `hash_file_uncached(copy)` más `files_equal(original, copy)`; las
-    /// implementaciones reales lo hacen en una sola pasada
+    /// Rereads `copy` from the physical disk (no cache) and compares it byte by byte with `original`.
+    /// By default, `hash_file_uncached(copy)` plus `files_equal(original, copy)`; real
+    /// implementations do it in a single pass
     /// ([`crate::hash::check_copy_uncached`]).
     fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<CopyCheck> {
         Ok(CopyCheck { hash: self.hash_file_uncached(copy)?, equal: self.files_equal(original, copy)? })
     }
 
-    /// Tamaño y fecha de modificación de un archivo regular, sin leer su contenido (mover en
-    /// el mismo volumen, ADR-0019). Por defecto, [`crate::scan::file_stamp`].
+    /// Size and modification date of a regular file, without reading its content (move on
+    /// the same volume, ADR-0019). By default, [`crate::scan::file_stamp`].
     fn file_stamp(&self, path: &Path) -> io::Result<FileStamp> {
         crate::scan::file_stamp(path)
     }
 
-    /// Lee el archivo completo a memoria (el análisis lo hace una sola vez por archivo y de
-    /// ese búfer saca hash, metadatos y miniatura). Por defecto, `std::fs::read`.
+    /// Reads the whole file into memory (the analysis does it once per file and from
+    /// that buffer takes hash, metadata and thumbnail). By default, `std::fs::read`.
     fn read_all(&self, path: &Path) -> io::Result<Vec<u8>> {
         std::fs::read(path)
     }
-    /// Identidad del disco físico que contiene `path`, para leer cada disco con sus propios
-    /// hilos. `None` si no se puede saber (el análisis agrupa entonces por unidad).
+    /// Identity of the physical disk containing `path`, to read each disk with its own
+    /// threads. `None` if it cannot be known (the analysis then groups by drive).
     fn device_key(&self, path: &Path) -> Option<String> {
         let _ = path;
         None
     }
-    /// `Some(true)` si el disco tiene penalización por búsqueda (mecánico), `Some(false)` si
-    /// no (SSD), `None` si no se sabe (se trata como mecánico: un solo lector).
+    /// `Some(true)` if the disk has a seek penalty (mechanical), `Some(false)` if
+    /// not (SSD), `None` if unknown (treated as mechanical: a single reader).
     fn is_rotational(&self, path: &Path) -> Option<bool> {
         let _ = path;
         None
     }
 }
 
-/// Inferencia de los modelos de caras (ADR-0010). La preparación de tensores y la
-/// interpretación de salidas es matemática pura en `crate::faces`.
+/// Inference of the face models (ADR-0010). Tensor preparation and
+/// interpretation of outputs is pure math in `crate::faces`.
 pub trait FaceEngine: Send + Sync {
-    /// Ejecuta YuNet sobre un tensor 1x3x640x640 (BGR, 0-255, NCHW). Devuelve las 12 salidas
-    /// en el orden `cls_8, cls_16, cls_32, obj_8, obj_16, obj_32, bbox_8, bbox_16, bbox_32,
-    /// kps_8, kps_16, kps_32`, cada una aplanada.
+    /// Runs YuNet on a 1x3x640x640 tensor (BGR, 0-255, NCHW). Returns the 12 outputs
+    /// in the order `cls_8, cls_16, cls_32, obj_8, obj_16, obj_32, bbox_8, bbox_16, bbox_32,
+    /// kps_8, kps_16, kps_32`, each flattened.
     fn detect(&self, input: &[f32]) -> io::Result<Vec<Vec<f32>>>;
-    /// Ejecuta SFace sobre un tensor 1x3x112x112 (RGB, 0-255, NCHW) y devuelve 128 valores
-    /// sin normalizar.
+    /// Runs SFace on a 1x3x112x112 tensor (RGB, 0-255, NCHW) and returns 128 values
+    /// unnormalized.
     fn embed(&self, input: &[f32]) -> io::Result<Vec<f32>>;
-    /// Descripción del dispositivo en uso ("GPU: NVIDIA GeForce RTX 5060" o "CPU").
+    /// Description of the device in use ("GPU: NVIDIA GeForce RTX 5060" or "CPU").
     fn device(&self) -> String;
 }
 
-/// Implementación de `FsOps` portable con `std`, para pruebas y como referencia. NO es
-/// segura frente a carreras (comprueba existencia y luego actúa); en producción se usa la de
-/// `acervo-win`, que delega la garantía en el sistema operativo.
+/// Portable `FsOps` implementation with `std`, for tests and as a reference. It is NOT
+/// safe against races (it checks existence and then acts); in production the one in
+/// `acervo-win` is used, which delegates the guarantee to the operating system.
 pub struct StdFs;
 
 impl FsOps for StdFs {

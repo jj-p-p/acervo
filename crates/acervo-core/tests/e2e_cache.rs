@@ -1,6 +1,6 @@
-//! Caché persistente del análisis (ADR-0017) sobre el mundo realista de las pruebas de punta a
-//! punta: el plan con caché es idéntico al plan sin caché, la segunda pasada no relee nada y
-//! la importación con un análisis tomado de la caché verifica igual que siempre.
+//! Persistent analysis cache (ADR-0017) over the realistic world of the end-to-end
+//! tests: the plan with cache is identical to the plan without cache, the second pass rereads nothing and
+//! the import with an analysis taken from the cache verifies the same as always.
 
 mod e2e_support;
 
@@ -14,7 +14,7 @@ use acervo_core::pipeline::Analysis;
 use acervo_core::platform::{FsOps, StdFs};
 use e2e_support::*;
 
-/// `StdFs` que cuenta las lecturas de contenido.
+/// `StdFs` that counts the content reads.
 #[derive(Default)]
 struct CountFs {
     reads: AtomicUsize,
@@ -85,7 +85,7 @@ fn plans_with_and_without_the_cache_are_identical() {
     let roots = build_world(&w);
     let cache = AnalysisCache::open(&w.tmp.path().join("cache").join("analisis.db")).unwrap();
 
-    // Sin caché y con su propia carpeta de miniaturas: la referencia es un primer análisis.
+    // Without a cache and with its own thumbnails folder: the reference is a first analysis.
     let plain_thumbs = w.tmp.path().join("cache").join("thumbs-sin-cache");
     let plain = analyze_and_plan(&w.lib, &plain_thumbs, &roots, decisions(), &StdFs, &TestPlatform, None);
     assert!(plain.analysis.errors.is_empty(), "{:?}", plain.analysis.errors);
@@ -94,7 +94,7 @@ fn plans_with_and_without_the_cache_are_identical() {
     assert!(cold_fs.reads.load(Ordering::SeqCst) > 0);
     assert!(!cache.is_empty());
 
-    // Segunda pasada, en otro orden: todo sale de la caché y nada se relee.
+    // Second pass, in another order: everything comes from the cache and nothing is reread.
     let warm_fs = CountFs::default();
     let warm = analyze_and_plan_cached(&w.lib, &w.thumbs, &roots, decisions(), &warm_fs, &TestPlatform, Some(17), Some(&cache));
     assert_eq!(warm_fs.reads.load(Ordering::SeqCst), 0, "con la caché completa no se lee ningún archivo");
@@ -102,7 +102,7 @@ fn plans_with_and_without_the_cache_are_identical() {
     assert_eq!(rows(&cold.analysis), rows(&plain.analysis));
     let mut warm_rows = rows(&warm.analysis);
     let mut plain_rows = rows(&plain.analysis);
-    // El orden de entrada cambia `content_id`; se comparan los datos de cada archivo.
+    // The input order changes `content_id`; the data of each file is compared.
     for r in warm_rows.iter_mut().chain(plain_rows.iter_mut()) {
         r.7 = 0;
     }
@@ -119,7 +119,7 @@ fn plans_with_and_without_the_cache_are_identical() {
     assert_eq!(cold.plan.entries, plain.plan.entries, "mismo orden de entrada: plan idéntico entrada por entrada");
 }
 
-/// Destino de cada origen que entra, ordenado por ruta de origen.
+/// Destination of each source that enters, sorted by source path.
 fn destinations(plan: &Plan) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = plan
         .entries
@@ -142,8 +142,8 @@ fn importing_from_a_cached_analysis_still_verifies_every_copy() {
     let cache = AnalysisCache::open(&w.tmp.path().join("cache").join("analisis.db")).unwrap();
     let _ = analyze_and_plan_cached(&w.lib, &w.thumbs, &roots, decisions(), &StdFs, &TestPlatform, None, Some(&cache));
     let flow = analyze_and_plan_cached(&w.lib, &w.thumbs, &roots, decisions(), &StdFs, &TestPlatform, None, Some(&cache));
-    // Un origen cambia de contenido sin cambiar tamaño ni fecha después del análisis: la
-    // caché no lo ve, pero la copia verificada sí.
+    // A source changes content without changing size or date after the analysis: the
+    // cache does not see it, but the verified copy does.
     let victim = flow
         .plan
         .entries

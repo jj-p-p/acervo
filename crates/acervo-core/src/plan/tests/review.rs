@@ -1,11 +1,11 @@
-//! Regresiones de la revisión independiente (hallazgos 3, 4, 5 y 6) sobre el plan.
+//! Regressions from the independent review (findings 3, 4, 5 and 6) on the plan.
 
 use super::*;
 
 #[test]
 fn companions_of_a_raw_twin_never_inherit_its_clone_class() {
-    // Hallazgo 3: DSC1.JPG es gemelo; su .xmp queda fuera con razón propia y el .MOV sin
-    // fecha legible no es Live Photo: se importa como video independiente.
+    // Finding 3: DSC1.JPG is a twin; its .xmp is left out with its own reason and the .MOV without a
+    // readable date is not a Live Photo: it is imported as an independent video.
     let d = d0();
     let an = vec![
         raw("C:/a/DSC1.ARW", 1, d),
@@ -27,21 +27,21 @@ fn companions_of_a_raw_twin_never_inherit_its_clone_class() {
 fn a_video_without_date_is_never_a_live_photo() {
     let d = d0();
     let photo = exif(file("C:/i/IMG_1.HEIC", 1), d, Some("Apple"), Some("iPhone 12"));
-    // Con fecha a 2 s: Live Photo (compañero).
+    // With a date 2 s apart: Live Photo (companion).
     let live = video_time(file("C:/i/IMG_1.MOV", 2), dt(2019, 3, 12, 18, 42, 9), TimeOrigin::AppleCreationDate);
     let p = plan(&[photo.clone(), live]);
     assert!(matches!(entry(&p, "C:/i/IMG_1.MOV").action, PlanAction::Companion { kind: CompanionKind::LiveVideo, .. }));
     // Sin fecha: video independiente.
     let p = plan(&[photo.clone(), file("C:/i/IMG_1.MOV", 2)]);
     assert!(matches!(entry(&p, "C:/i/IMG_1.MOV").action, PlanAction::Import { .. }));
-    // La foto sin fecha y el video con fecha: tampoco.
+    // The photo without a date and the video with a date: neither.
     let p = plan(&[file("C:/i/IMG_1.HEIC", 1), video_time(file("C:/i/IMG_1.MOV", 2), d, TimeOrigin::AppleCreationDate)]);
     assert!(matches!(entry(&p, "C:/i/IMG_1.MOV").action, PlanAction::Import { .. }));
 }
 
 #[test]
 fn only_jpg_policy_discards_the_raw_with_its_own_truthful_reason() {
-    // Hallazgo 5: el RAW descartado no puede quedar como "JPG gemelo".
+    // Finding 5: the discarded RAW cannot be left as "JPG gemelo".
     let d = d0();
     let mut ctx = Ctx::new();
     ctx.decisions.policy = RetentionPolicy {
@@ -58,12 +58,12 @@ fn only_jpg_policy_discards_the_raw_with_its_own_truthful_reason() {
 
 #[test]
 fn a_burst_frame_jpg_is_never_an_export_of_another_frames_raw() {
-    // Hallazgo 4: ráfaga sin subsegundo; DSC0002 solo sobrevive como JPG.
+    // Finding 4: burst without subsecond; DSC0002 survives only as a JPG.
     let d = d0();
     let p = plan(&[raw("C:/a/DSC0001.ARW", 1, d), jpg("C:/a/DSC0001.JPG", 2, d), jpg("C:/a/DSC0002.JPG", 3, d)]);
     assert_eq!(excluded(&p, "C:/a/DSC0001.JPG").0, ExclusionReason::RawTwin);
     assert!(matches!(entry(&p, "C:/a/DSC0002.JPG").action, PlanAction::Import { .. }));
-    // También si el JPG de la cámara es más chico (tamaño de JPG configurado en la cámara).
+    // Also if the camera JPG is smaller (JPG size configured in the camera).
     let small = {
         let mut a = jpg("C:/a/DSC0003.JPG", 4, d);
         let m = a.meta.as_mut().unwrap();
@@ -80,7 +80,7 @@ fn a_burst_frame_jpg_is_never_an_export_of_another_frames_raw() {
 
 #[test]
 fn an_edited_export_of_the_raw_is_still_an_export() {
-    // El arreglo no debe apagar la regla: un JPG con Software de editor sigue siendo export.
+    // The fix must not turn off the rule: a JPG with editor Software is still an export.
     let d = d0();
     let mut lr = jpg("C:/lr/DSC0001-Edit.jpg", 2, d);
     lr.meta.as_mut().unwrap().software = Some("Adobe Photoshop Lightroom Classic 13.0".into());
@@ -90,7 +90,7 @@ fn an_edited_export_of_the_raw_is_still_an_export() {
 
 #[test]
 fn resized_needs_a_closer_match_when_the_master_has_a_capture_date() {
-    // Hallazgo 6. Maestro con EXIF: distancia 3 sí, 4 no.
+    // Finding 6. Master with EXIF: distance 3 yes, 4 no.
     let master = |p: &str| {
         let mut a = jpg(p, 1, d0());
         let m = a.meta.as_mut().unwrap();
@@ -110,7 +110,7 @@ fn resized_needs_a_closer_match_when_the_master_has_a_capture_date() {
     assert_eq!(excluded(&p, "C:/wa/IMG-WA0001.jpg").0, ExclusionReason::Resized);
     let p = plan(&[master("C:/c/DSC1.JPG"), wa(base ^ 0b1111)]);
     assert!(matches!(entry(&p, "C:/wa/IMG-WA0001.jpg").action, PlanAction::Import { .. }));
-    // Maestro sin fecha EXIF: se mantiene el umbral de 6.
+    // Master without EXIF date: the threshold of 6 is kept.
     let undated = |p: &str| {
         let mut a = visual(file(p, 1), base, 6000, 4000);
         let m = a.meta.as_mut().unwrap();
@@ -126,7 +126,7 @@ fn resized_needs_a_closer_match_when_the_master_has_a_capture_date() {
 
 // ------------------------------------------------------------------ biblioteca existente (A y B)
 
-/// RAW de la toma `d0` que ya está en la biblioteca como maestro de la familia `family`.
+/// RAW of shot `d0` that is already in the library as master of family `family`.
 fn library_raw(item: i64, family: Option<i64>) -> LibraryFile {
     let mut f = LibraryFile::basic(item, "2019/03/2019-03-12 18.42.07.arw", 5000, Hash32([200; 32]));
     f.original_name = "DSC1.ARW".into();
@@ -170,7 +170,7 @@ fn a_twin_of_a_raw_already_in_the_library_is_detected_later() {
     let ctx = with_library(vec![library_raw(7, None)]);
     let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, d0())]);
     assert_eq!(excluded(&p, "C:/n/DSC1.JPG"), (ExclusionReason::RawTwin, None, Some(7)));
-    // Otra toma con el mismo nombre pero otra fecha no es gemela.
+    // Another shot with the same name but another date is not a twin.
     let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, dt(2020, 1, 1, 0, 0, 0))]);
     assert!(matches!(entry(&p, "C:/n/DSC1.JPG").action, PlanAction::Import { .. }));
 }
@@ -193,7 +193,7 @@ fn a_kept_new_version_joins_the_library_family_with_the_next_free_label() {
 
 #[test]
 fn library_versions_count_against_max_extras() {
-    // La familia ya tiene una versión extra en la biblioteca y la política permite una.
+    // The family already has an extra version in the library and the policy allows one.
     let mut extra = library_raw(8, Some(3));
     extra.rel_path = "2019/03/2019-03-12 18.42.07 (jpg).jpg".into();
     extra.is_master = false;
@@ -212,8 +212,8 @@ fn library_versions_count_against_max_extras() {
 
 #[test]
 fn only_library_masters_anchor_families() {
-    // Una versión extra de la biblioteca (no maestra) no es ancla: un JPG nuevo de la misma
-    // toma se compara con el maestro RAW, no con ella.
+    // An extra version in the library (not a master) is not an anchor: a new JPG of the same
+    // shot is compared with the RAW master, not with it.
     let mut extra = library_raw(8, Some(3));
     extra.rel_path = "2019/03/2019-03-12 18.42.07 (export).jpg".into();
     extra.original_name = "DSC1-Edit.jpg".into();
@@ -224,7 +224,7 @@ fn only_library_masters_anchor_families() {
     let ctx = with_library(vec![extra.clone(), library_raw(7, Some(3))]);
     let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, d0())]);
     assert_eq!(excluded(&p, "C:/n/DSC1.JPG"), (ExclusionReason::RawTwin, None, Some(7)));
-    // Sin el maestro en el índice, la versión extra sola no ancla nada.
+    // Without the master in the index, the extra version alone anchors nothing.
     let ctx = with_library(vec![extra]);
     let p = ctx.build(&[jpg("C:/n/DSC1.JPG", 2, d0())]);
     assert!(matches!(entry(&p, "C:/n/DSC1.JPG").action, PlanAction::Import { .. }));

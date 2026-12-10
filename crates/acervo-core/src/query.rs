@@ -1,5 +1,5 @@
-//! Consultas de la biblioteca: filtros, línea de tiempo, facetas, detalle y edición de
-//! metadatos. Todo SQL es parametrizado: ningún valor del usuario se concatena.
+//! Library queries: filters, timeline, facets, detail and editing of
+//! metadata. All SQL is parameterized: no user value is concatenated.
 
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, OptionalExtension};
@@ -13,7 +13,7 @@ use crate::execute::Problem;
 use crate::library::Library;
 use crate::model::{Category, CompanionKind, DateSource, MediaKind, VersionKind};
 
-/// Máximo de ítems por página.
+/// Maximum items per page.
 pub const MAX_LIMIT: u32 = 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -33,7 +33,7 @@ pub struct MediaQuery {
     pub has_gps: Option<bool>,
     pub text: Option<String>,
     pub sort: Option<String>,
-    /// Una fila por familia de versiones: la del maestro (ADR-0016).
+    /// One row per version family: the master's (ADR-0016).
     pub group_versions: Option<bool>,
     #[serde(default)]
     pub offset: u32,
@@ -56,7 +56,7 @@ pub struct ItemSummary {
     pub duration_ms: Option<u64>,
     pub name: String,
     pub family_id: Option<i64>,
-    /// Versiones de la familia en la biblioteca (1 si no tiene familia).
+    /// Versions of the family in the library (1 if it has no family).
     pub version_count: u64,
     pub version_kind: Option<VersionKind>,
 }
@@ -114,7 +114,7 @@ pub struct FaceBox {
     pub person_id: Option<i64>,
     pub person_name: Option<String>,
     pub suggested: bool,
-    /// Instante del fotograma si la cara es de un video (la caja es relativa a ese fotograma).
+    /// Instant of the frame if the face is from a video (the box is relative to that frame).
     pub frame_ms: Option<u64>,
 }
 
@@ -160,7 +160,7 @@ pub struct ItemDetail {
     pub original_path: String,
     pub imported_at: String,
     pub playable: bool,
-    /// Todas las versiones de la familia, el maestro primero (vacío si no tiene familia).
+    /// All versions of the family, the master first (empty if it has no family).
     pub versions: Vec<VersionRef>,
 }
 
@@ -181,14 +181,14 @@ pub struct TagCount {
     pub count: u64,
 }
 
-/// Cámara como la ve el usuario: el modelo, precedido de la marca si el modelo no la trae.
+/// Camera as the user sees it: the model, preceded by the make if the model does not include it.
 pub const CAMERA_EXPR: &str = "(CASE
     WHEN model IS NULL OR TRIM(model) = '' THEN NULLIF(TRIM(COALESCE(make, '')), '')
     WHEN make IS NULL OR TRIM(make) = '' THEN TRIM(model)
     WHEN LOWER(TRIM(model)) LIKE LOWER(TRIM(make)) || '%' THEN TRIM(model)
     ELSE TRIM(make) || ' ' || TRIM(model) END)";
 
-/// Formatos que `<video>` de WebView2 reproduce.
+/// Formats that WebView2's `<video>` plays.
 const PLAYABLE: &[&str] = &["mp4", "m4v", "mov", "webm"];
 
 /// Valida `AAAA-MM-DD`.
@@ -202,7 +202,7 @@ fn valid_day(s: &str) -> Result<()> {
     }
 }
 
-/// Escapa `%`, `_` y `\` para `LIKE ... ESCAPE '\'`.
+/// Escapes `%`, `_` and `\` for `LIKE ... ESCAPE '\'`.
 fn like_pattern(word: &str) -> String {
     let mut out = String::from("%");
     for c in word.chars() {
@@ -219,7 +219,7 @@ fn in_list(column: &str, n: usize) -> String {
     format!("{column} IN ({})", vec!["?"; n].join(", "))
 }
 
-/// Construye `WHERE ...` y sus parámetros a partir de los filtros.
+/// Builds `WHERE ...` and its parameters from the filters.
 pub fn build_where(q: &MediaQuery) -> Result<(String, Vec<Value>)> {
     let mut conds: Vec<String> = vec!["items.pending = 0".into()];
     let mut args: Vec<Value> = Vec::new();
@@ -283,7 +283,7 @@ pub fn build_where(q: &MediaQuery) -> Result<(String, Vec<Value>)> {
         args.push(Value::Integer(f as i64));
     }
     if q.group_versions == Some(true) {
-        // Representante de la familia: el maestro, o el de menor id si el maestro no está.
+        // Representative of the family: the master, or the one with the lowest id if the master is missing.
         conds.push(
             "(items.family_id IS NULL OR items.id = (SELECT m.id FROM items m
                WHERE m.family_id = items.family_id AND m.pending = 0
@@ -309,7 +309,7 @@ pub fn build_where(q: &MediaQuery) -> Result<(String, Vec<Value>)> {
             args.push(Value::Text(like_pattern(word)));
         }
     }
-    // Los `?1` del texto se numeran por condición: se renumeran todos en orden.
+    // The `?1` in the text are numbered per condition: they are all renumbered in order.
     let mut sql = String::new();
     let mut n = 0;
     for (i, c) in conds.iter().enumerate() {
@@ -374,7 +374,7 @@ const SUMMARY_COLS: &str = "items.id, items.kind, items.hash, items.capture, ite
         (SELECT COUNT(*) FROM items v WHERE v.family_id = items.family_id AND v.pending = 0) END),
     items.version_kind";
 
-/// Página de ítems que cumplen los filtros, con el total.
+/// Page of items that meet the filters, with the total.
 pub fn query_items(lib: &Library, q: &MediaQuery) -> Result<QueryResult> {
     let (cond, mut args) = build_where(q)?;
     let order = order_by(q.sort.as_deref())?;
@@ -397,9 +397,9 @@ pub fn query_items(lib: &Library, q: &MediaQuery) -> Result<QueryResult> {
     Ok(QueryResult { total: total as u64, items })
 }
 
-/// Cantidad por mes de los ítems con fecha que cumplen los filtros, en el mismo sentido que la
-/// consulta (`date_asc` del más antiguo al más reciente; el resto al revés), para que la
-/// cuadrícula y la línea de tiempo coincidan. Ignora `offset` y `limit`.
+/// Count per month of the dated items that meet the filters, in the same direction as the
+/// query (`date_asc` from oldest to newest; the rest the other way around), so that the
+/// grid and the timeline match. Ignores `offset` and `limit`.
 pub fn timeline(lib: &Library, q: &MediaQuery) -> Result<Vec<MonthBucket>> {
     let (cond, args) = build_where(q)?;
     order_by(q.sort.as_deref())?;
@@ -423,7 +423,7 @@ fn facet_rows(conn: &rusqlite::Connection, sql: &str) -> Result<Vec<Facet>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Valores disponibles para cada filtro, con su cantidad de ítems.
+/// Available values for each filter, with their item count.
 pub fn facets(lib: &Library) -> Result<Facets> {
     let conn = lib.db().conn();
     Ok(Facets {
@@ -464,7 +464,7 @@ pub fn facets(lib: &Library) -> Result<Facets> {
     })
 }
 
-/// Detalle completo de un ítem.
+/// Full detail of an item.
 pub fn item_detail(lib: &Library, id: i64) -> Result<ItemDetail> {
     let conn = lib.db().conn();
     let detail = conn
@@ -587,8 +587,8 @@ fn clean_tag(name: &str) -> Result<String> {
     Ok(t.to_string())
 }
 
-/// Aplica un cambio a varios ítems en una transacción y luego reescribe sus `.xmp`.
-/// Devuelve los problemas al escribir los `.xmp` (la base ya quedó actualizada).
+/// Applies a change to several items in one transaction and then rewrites their `.xmp` files.
+/// Returns the problems writing the `.xmp` files (the database is already updated).
 pub fn update_items(lib: &Library, ids: &[i64], patch: &ItemPatch) -> Result<Vec<Problem>> {
     if let Some(r) = patch.rating {
         if !(0..=5).contains(&r) {
@@ -630,7 +630,7 @@ pub fn update_items(lib: &Library, ids: &[i64], patch: &ItemPatch) -> Result<Vec
                 tx.execute("DELETE FROM item_tags WHERE item_id = ?1 AND tag_id = ?2", params![id, t])?;
             }
         }
-        // Etiquetas que quedaron sin uso se eliminan.
+        // Tags left unused are deleted.
         tx.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM item_tags)", [])?;
         tx.commit()?;
     }
@@ -654,7 +654,7 @@ fn items_with_tag(lib: &Library, id: i64) -> Result<Vec<i64>> {
     Ok(rows.collect::<rusqlite::Result<Vec<i64>>>()?)
 }
 
-/// Renombra una etiqueta. Si ya existe otra con ese nombre, se fusionan.
+/// Renames a tag. If another with that name already exists, they are merged.
 pub fn tag_rename(lib: &Library, id: i64, name: &str) -> Result<Vec<Problem>> {
     let name = clean_tag(name)?;
     let items = items_with_tag(lib, id)?;
@@ -689,7 +689,7 @@ pub fn tag_delete(lib: &Library, id: i64) -> Result<Vec<Problem>> {
     Ok(crate::xmp::write_sidecars(lib, &items))
 }
 
-/// Tipo de medio de un ítem, para los protocolos de la interfaz.
+/// Media kind of an item, for the interface protocols.
 pub fn item_kind(lib: &Library, id: i64) -> Result<Option<(String, MediaKind)>> {
     Ok(lib
         .db()

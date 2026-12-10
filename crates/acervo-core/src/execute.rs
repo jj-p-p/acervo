@@ -1,30 +1,30 @@
-//! Ejecución segura del plan, deshacer y recuperación (ADR-0007, ADR-0015).
+//! Safe execution of the plan, undo and recovery (ADR-0007, ADR-0015).
 //!
-//! Garantías:
-//! - Ningún destino existente se reemplaza (`copy_no_replace`, `rename_no_replace`).
-//! - Toda copia se verifica comparando su BLAKE3 con el del análisis antes de darla por buena
-//!   (al copiar, releyendo el destino; al mover entre volúmenes, con los bytes copiados, que
-//!   después se releen del disco físico antes de quitar el origen; ADR-0023); el destino
-//!   final solo aparece por renombre desde `.acervo-parcial`.
-//! - Mover en el mismo volumen es un renombre, que no toca los datos: antes y después se
-//!   comprueba que tamaño y fecha de modificación son los del análisis (o, si el análisis no
-//!   tiene la fecha, se relee el archivo y se compara el BLAKE3); si no, el archivo queda en
-//!   su lugar (ADR-0019). Mover entre volúmenes es copia
-//!   verificada, comparación byte a byte contra el origen y, solo si coincide, eliminación
-//!   del origen (operación `remove_source`, por la salvaguarda
-//!   [`crate::library::remove_source_after_copy`]). Deshacer lo devuelve a su disco con la
-//!   misma verificación.
-//! - Los clones y lo excluido no se tocan durante la importación, en ningún modo.
-//! - Cada operación queda en el diario (`ops`) como `pending` antes de tocar el disco y como
-//!   `done` después, junto con el ítem en la misma transacción.
+//! Guarantees:
+//! - No existing destination is replaced (`copy_no_replace`, `rename_no_replace`).
+//! - Every copy is verified by comparing its BLAKE3 with the one from the analysis before accepting it
+//!   (when copying, rereading the destination; when moving across volumes, with the bytes copied, which
+//!   are then reread from the physical disk before removing the source; ADR-0023); the final
+//!   destination only appears by rename from `.acervo-parcial`.
+//! - Moving within the same volume is a rename, which does not touch the data: before and after it is
+//!   checked that size and modification date are those of the analysis (or, if the analysis
+//!   has no date, the file is reread and its BLAKE3 compared); otherwise the file stays in
+//!   its place (ADR-0019). Moving across volumes is a verified copy,
+//!   byte-by-byte comparison against the source and, only if it matches, deletion
+//!   of the source (`remove_source` operation, through the safeguard
+//!   [`crate::library::remove_source_after_copy`]). Undo returns it to its disk with the
+//!   same verification.
+//! - Clones and excluded files are not touched during the import, in any mode.
+//! - Each operation is in the journal (`ops`) as `pending` before touching the disk and as
+//!   `done` afterwards, together with the item in the same transaction.
 //!
-//! Paralelismo (ADR-0018): varios hilos importan a la vez, cada uno una unidad (un principal
-//! y después sus compañeros). Cada disco físico tiene turnos para las operaciones pesadas
-//! (uno si es mecánico): el de origen mientras se copia, el de la biblioteca mientras se
-//! relee (un renombre en el mismo volumen no toma turno: solo toca metadatos). El diario se
-//! escribe en transacciones cortas, nunca con la base tomada durante una operación de disco,
-//! y el `seq` de cada entrada es el de una ejecución de un solo hilo. Las garantías de arriba
-//! valen igual para cada archivo.
+//! Parallelism (ADR-0018): several threads import at once, each one a unit (a primary
+//! and then its companions). Each physical disk has turns for heavy operations
+//! (one if mechanical): the source's while copying, the library's while
+//! rereading (a rename within the same volume takes no turn: it only touches metadata). The journal is
+//! written in short transactions, never with the database held during a disk operation,
+//! and the `seq` of each entry is that of a single-threaded run. The guarantees above
+//! hold equally for each file.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -48,7 +48,7 @@ use crate::model::{
 };
 use crate::platform::{FileStamp, FsOps};
 
-/// Margen de espacio libre que se exige además de lo que se va a escribir.
+/// Margin of free space required in addition to what will be written.
 pub const SPACE_MARGIN: u64 = 1 << 30;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -67,9 +67,9 @@ pub struct ImportReport {
     pub bytes: u64,
     pub failed: Vec<Problem>,
     pub cancelled: bool,
-    /// Modo mover entre volúmenes: orígenes eliminados tras verificar su copia.
+    /// Move-across-volumes mode: sources deleted after verifying their copy.
     pub sources_removed: u64,
-    /// Modo mover entre volúmenes: importados cuyo origen quedó en su lugar, con el motivo.
+    /// Move-across-volumes mode: imported files whose source was left in place, with the reason.
     pub sources_kept: Vec<Problem>,
 }
 
@@ -84,17 +84,17 @@ pub struct UndoReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryReport {
-    /// Operaciones a medias que estaban completas en el disco y se dieron por hechas.
+    /// Half-done operations that were complete on disk and were considered done.
     pub completed: u64,
-    /// Operaciones que no llegaron a hacerse.
+    /// Operations that never got done.
     pub failed: u64,
-    /// Operaciones que se revirtieron para dejar todo consistente.
+    /// Operations that were reverted to leave everything consistent.
     pub reverted: u64,
-    /// Operaciones pospuestas porque su disco no está conectado (quedan pendientes).
+    /// Operations postponed because their disk is not connected (they stay pending).
     pub postponed: u64,
     pub problems: Vec<Problem>,
-    /// Problemas GRAVES que el usuario debe ver: por ejemplo, un origen eliminado cuya copia
-    /// en la biblioteca no está o no coincide. Acervo no toca nada en esos casos.
+    /// SERIOUS problems the user must see: for example, a deleted source whose copy
+    /// in the library is missing or does not match. Acervo touches nothing in those cases.
     pub alerts: Vec<Problem>,
 }
 
@@ -152,18 +152,18 @@ fn load_ops(lib: &Library, sql_where: &str, p: impl rusqlite::Params) -> Result<
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Qué se hace con cada entrada del plan.
+/// What is done with each plan entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Copy,
-    /// Renombre en el mismo volumen.
+    /// Rename within the same volume.
     Move,
-    /// Copia verificada y luego eliminación del origen verificada (otro volumen).
+    /// Verified copy and then verified deletion of the source (another volume).
     CrossMove,
 }
 
-/// Nombre del formato que se guarda en la base: el del contenedor para imágenes y la
-/// extensión para RAW y video (más útil para el usuario: "arw", "mts").
+/// Name of the format stored in the database: the container's for images and the
+/// extension for RAW and video (more useful for the user: "arw", "mts").
 pub fn format_name(a: &Analyzed) -> String {
     let by_ext = || if a.file.ext.is_empty() { "desconocido".to_string() } else { a.file.ext.clone() };
     match a.meta.as_ref().map(|m| m.format) {
@@ -219,25 +219,25 @@ fn partial_path(lib: &Library, rel: &str) -> PathBuf {
 }
 
 fn same_volume(fs: &dyn FsOps, a: &Path, b: &Path) -> bool {
-    // Ante la duda, "no": entonces se copia y el original no se toca.
+    // When in doubt, "no": then it is copied and the original is not touched.
     fs.same_volume(a, b).unwrap_or(false)
 }
 
-/// Hilos de la importación (ADR-0018). Con discos mecánicos, uno copia mientras otro verifica
-/// y los demás escriben en el diario; con SSD, todos trabajan a la vez.
+/// Import threads (ADR-0018). With mechanical disks, one copies while another verifies
+/// and the rest write to the journal; with SSDs, all work at once.
 pub const EXEC_WORKERS: usize = 4;
-/// Operaciones de disco pesadas (copiar, releer) a la vez en un disco sin penalización por
-/// búsqueda. En uno mecánico o desconocido, una sola: dos lecturas a la vez obligan al
-/// cabezal a saltar y rinden menos que una.
+/// Heavy disk operations (copy, reread) at once on a disk with no seek
+/// penalty. On a mechanical or unknown one, a single one: two reads at once force the
+/// head to jump and perform worse than one.
 const SSD_SLOTS: usize = 4;
 
-/// Turnos de un disco físico: cuántas operaciones pesadas puede haber a la vez en él.
+/// Turns of a physical disk: how many heavy operations can be on it at once.
 struct DiskSlots {
     free: Mutex<usize>,
     freed: Condvar,
 }
 
-/// Turno tomado; se devuelve al soltarlo (también si el hilo entra en pánico).
+/// Turn taken; it is returned when released (also if the thread panics).
 struct Slot<'a>(&'a DiskSlots);
 
 impl DiskSlots {
@@ -245,8 +245,8 @@ impl DiskSlots {
         Self { free: Mutex::new(n.max(1)), freed: Condvar::new() }
     }
 
-    /// Espera un turno. Nunca se espera un turno teniendo otro ni con la base tomada, así que
-    /// no hay ciclos: quien tiene un turno siempre termina su operación y lo devuelve.
+    /// Waits for a turn. A turn is never awaited while holding another or with the database held, so
+    /// there are no cycles: whoever holds a turn always finishes its operation and returns it.
     fn enter(&self) -> Slot<'_> {
         let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
         while *free == 0 {
@@ -264,18 +264,18 @@ impl Drop for Slot<'_> {
     }
 }
 
-/// Discos físicos que toca la importación: el de cada origen y el de la biblioteca.
+/// Physical disks the import touches: that of each source and the library's.
 struct Disks {
     slots: Vec<DiskSlots>,
-    /// Clave y si es mecánico (o desconocido), por disco, para el registro.
+    /// Key and whether it is mechanical (or unknown), per disk, for the log.
     info: Vec<(String, bool)>,
-    /// Disco del origen de cada entrada del plan.
+    /// Disk of each plan entry's source.
     of_entry: Vec<usize>,
     library: usize,
 }
 
 impl Disks {
-    /// La identidad del disco se consulta una vez por carpeta, como en el análisis.
+    /// The disk identity is queried once per folder, as in the analysis.
     fn new(fs: &dyn FsOps, plan: &Plan, actions: &[Option<(Action, String)>], root: &Path) -> Self {
         let mut d = Disks { slots: Vec::new(), info: Vec::new(), of_entry: vec![0; plan.entries.len()], library: 0 };
         let mut by_key: HashMap<String, usize> = HashMap::new();
@@ -286,7 +286,7 @@ impl Disks {
             }
             let key = fs.device_key(dir).unwrap_or_else(|| crate::pipeline::drive_of(dir));
             let n = *by_key.entry(key.clone()).or_insert_with(|| {
-                // Desconocido cuenta como mecánico: un turno nunca rinde peor que varios.
+                // Unknown counts as mechanical: one turn never performs worse than several.
                 let rotational = fs.is_rotational(dir).unwrap_or(true);
                 d.slots.push(DiskSlots::new(if rotational { 1 } else { SSD_SLOTS }));
                 d.info.push((key, rotational));
@@ -314,29 +314,29 @@ impl Disks {
     }
 }
 
-/// Lo que comparten los hilos de una importación.
+/// What the threads of an import share.
 struct Ctx<'a> {
     lib: &'a Library,
     plan: &'a Plan,
     analyzed: &'a [Analyzed],
     actions: &'a [Option<(Action, String)>],
     family_of: &'a HashMap<u32, i64>,
-    /// Posición de cada entrada en el orden secuencial (principales y luego compañeros): es
-    /// el `seq` del diario, el mismo que tendría una ejecución de un solo hilo.
+    /// Position of each entry in sequential order (primaries and then companions): it is
+    /// the journal's `seq`, the same a single-threaded run would have.
     seq_of: &'a [usize],
     batch: i64,
     added_at: &'a str,
     fs: &'a dyn FsOps,
     cancel: &'a Cancel,
     disks: &'a Disks,
-    /// Unidades de trabajo: un principal seguido de sus compañeros (o un compañero huérfano).
+    /// Units of work: a primary followed by its companions (or an orphan companion).
     units: &'a [Vec<usize>],
     next: AtomicUsize,
-    /// Un error grave (la base no responde) o un pánico: nadie empieza otra unidad.
+    /// A serious error (the database does not respond) or a panic: nobody starts another unit.
     stop: AtomicBool,
 }
 
-/// Cómo terminó una entrada.
+/// How an entry ended.
 enum Outcome {
     Imported,
     Companion,
@@ -348,11 +348,11 @@ struct EntryResult {
     size: u64,
     path: String,
     outcome: Outcome,
-    /// Ítem creado (principal importado), para sus compañeros.
+    /// Item created (imported primary), for its companions.
     item: Option<i64>,
-    /// Bytes nuevos escritos en la biblioteca.
+    /// New bytes written to the library.
     bytes: u64,
-    /// Mover entre volúmenes: origen eliminado (`Ok`) o conservado con el motivo.
+    /// Move across volumes: source deleted (`Ok`) or kept with the reason.
     source: Option<std::result::Result<(), String>>,
 }
 
@@ -361,7 +361,7 @@ enum Msg {
     Fatal(Error),
 }
 
-/// Si el hilo termina en pánico, los demás no empiezan otra unidad (como un corte).
+/// If the thread ends in a panic, the others do not start another unit (like a cut).
 struct StopOnPanic<'a>(&'a AtomicBool);
 
 impl Drop for StopOnPanic<'_> {
@@ -372,14 +372,14 @@ impl Drop for StopOnPanic<'_> {
     }
 }
 
-/// Copia verificada `src → <dst>.acervo-parcial → <dst>`. Si algo falla, limpia el parcial
-/// propio (por la salvaguarda) y devuelve el error.
+/// Verified copy `src → <dst>.acervo-parcial → <dst>`. If anything fails, it cleans up its own partial
+/// (through the safeguard) and returns the error.
 ///
-/// Al copiar, la copia se relee y su BLAKE3 se compara con el del análisis. Al mover entre
-/// volúmenes, el BLAKE3 se calcula mientras se copia, sobre los bytes leídos del origen y
-/// escritos (ADR-0023): esa relectura solo leía la caché del sistema (o, en un archivo más
-/// grande que la caché, el disco entero otra vez), y la verificación que de verdad lee el
-/// disco físico viene después, antes de quitar el origen, comparando byte a byte con él.
+/// When copying, the copy is reread and its BLAKE3 compared with the one from the analysis. When moving across
+/// volumes, the BLAKE3 is computed while copying, over the bytes read from the source and
+/// written (ADR-0023): that reread only read the system cache (or, for a file
+/// larger than the cache, the whole disk again), and the verification that really reads the
+/// physical disk comes later, before removing the source, comparing byte by byte against it.
 fn verified_copy(ctx: &Ctx, i: usize, action: Action, dst_rel: &str, hash: Hash32) -> Result<()> {
     let (lib, fs) = (ctx.lib, ctx.fs);
     let src = &ctx.plan.entries[i].source;
@@ -391,7 +391,7 @@ fn verified_copy(ctx: &Ctx, i: usize, action: Action, dst_rel: &str, hash: Hash3
     if fs.exists(&dst) {
         return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "el destino ya existe")));
     }
-    // Turno del disco de origen solo mientras se leen sus datos.
+    // Source disk's turn only while its data is read.
     let copied = {
         let _slot = ctx.disks.slots[ctx.disks.of_entry[i]].enter();
         if action == Action::CrossMove {
@@ -403,7 +403,7 @@ fn verified_copy(ctx: &Ctx, i: usize, action: Action, dst_rel: &str, hash: Hash3
     let written = match copied {
         Ok(h) => h,
         Err(e) => {
-            // Un parcial que ya estaba (AlreadyExists) no es de esta copia: no se toca.
+            // A partial that was already there (AlreadyExists) is not from this copy: it is not touched.
             if e.kind() != std::io::ErrorKind::AlreadyExists && fs.exists(&tmp) {
                 let _ = remove_own_file(lib, fs, ctx.batch, dst_rel, OwnFile::Partial);
             }
@@ -411,7 +411,7 @@ fn verified_copy(ctx: &Ctx, i: usize, action: Action, dst_rel: &str, hash: Hash3
         }
     };
     let result = (|| -> Result<()> {
-        // Los datos al disco físico antes de verificar (revisión, hallazgo 2).
+        // The data to the physical disk before verifying (review, finding 2).
         fs.flush_file(&tmp)?;
         let got = match written {
             Some(h) => h,
@@ -423,8 +423,8 @@ fn verified_copy(ctx: &Ctx, i: usize, action: Action, dst_rel: &str, hash: Hash3
             ));
         }
         fs.rename_no_replace(&tmp, &dst)?;
-        // El nombre final al disco. Si falla no se pierde nada (el origen sigue en su lugar);
-        // antes de eliminar un origen se vuelve a exigir, y ahí sí es obligatorio.
+        // The final name to disk. If it fails nothing is lost (the source stays in place);
+        // before deleting a source it is required again, and there it is mandatory.
         if let Some(parent) = dst.parent() {
             let _ = fs.flush_dir(parent);
         }
@@ -438,8 +438,8 @@ fn verified_copy(ctx: &Ctx, i: usize, action: Action, dst_rel: &str, hash: Hash3
 
 const CHANGED_LEFT_IN_PLACE: &str = "el archivo cambió desde el análisis; se dejó en su lugar";
 
-/// Tamaño y fecha que el análisis registró para el origen de la entrada `i`, si sirven para
-/// comprobarlo sin leerlo: hace falta la fecha y que el análisis sea de ese mismo archivo.
+/// Size and date the analysis recorded for the source of entry `i`, if they suffice to
+/// check it without reading it: the date is needed and the analysis must be of that same file.
 fn analysed_stamp(ctx: &Ctx, i: usize) -> Option<FileStamp> {
     let e = &ctx.plan.entries[i];
     let file = &ctx.analyzed.get(e.source_index)?.file;
@@ -447,11 +447,11 @@ fn analysed_stamp(ctx: &Ctx, i: usize) -> Option<FileStamp> {
     (file.path == e.source && file.size == e.size).then_some(FileStamp { size: e.size, mtime: Some(mtime) })
 }
 
-/// Renombre de un original del mismo volumen hacia la biblioteca (ADR-0019). El renombre no
-/// toca los datos, así que basta comprobar que el archivo es el analizado: si el análisis
-/// registró su fecha, se comparan tamaño y fecha de modificación antes y después de renombrar
-/// (sin leerlo); si no, se relee el archivo movido y se compara su BLAKE3. Si no es el
-/// analizado, no se mueve o se devuelve a su lugar.
+/// Rename of an original on the same volume into the library (ADR-0019). The rename does not
+/// touch the data, so it is enough to check that the file is the analyzed one: if the analysis
+/// recorded its date, size and modification date are compared before and after renaming
+/// (without reading it); otherwise the moved file is reread and its BLAKE3 compared. If it is not the
+/// analyzed one, it is not moved or is returned to its place.
 fn verified_move(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()> {
     let (lib, fs) = (ctx.lib, ctx.fs);
     let src = &ctx.plan.entries[i].source;
@@ -461,18 +461,18 @@ fn verified_move(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()>
     }
     let ok = match analysed_stamp(ctx, i) {
         Some(expected) => {
-            // Solo metadatos: no hace falta turno de disco.
+            // Metadata only: no disk turn is needed.
             if fs.file_stamp(src)? != expected {
                 return Err(Error::Invalid(CHANGED_LEFT_IN_PLACE.into()));
             }
             fs.rename_no_replace(src, &dst)?;
-            // Otra vez sobre el archivo ya movido: cierra la ventana entre la comprobación y el
-            // renombre (el renombre conserva la fecha de modificación).
+            // Again on the already-moved file: closes the window between the check and the
+            // rename (the rename keeps the modification date).
             fs.file_stamp(&dst).map(|s| s == expected).unwrap_or(false)
         }
         None => {
-            // Sin fecha del análisis, relectura completa: la operación pesada, en el disco de
-            // la biblioteca.
+            // Without the analysis date, a full reread: the heavy operation, on the
+            // library's disk.
             let _slot = ctx.disks.slots[ctx.disks.library].enter();
             fs.rename_no_replace(src, &dst)?;
             fs.hash_file(&dst).map(|h| h == hash).unwrap_or(false)
@@ -490,7 +490,7 @@ fn verified_move(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()>
     Ok(())
 }
 
-/// Ejecuta el plan con [`EXEC_WORKERS`] hilos. Ver las garantías del módulo.
+/// Runs the plan with [`EXEC_WORKERS`] threads. See the module's guarantees.
 #[allow(clippy::too_many_arguments)]
 pub fn execute(
     lib: &Library,
@@ -505,10 +505,10 @@ pub fn execute(
     execute_with_workers(lib, plan, analyzed, mode, sources, fs, progress, cancel, EXEC_WORKERS)
 }
 
-/// [`execute`] con un número de hilos dado (1 = de a un archivo). El resultado (ítems,
-/// rutas, familias, estados y `seq` del diario, informe) no depende del número de hilos;
-/// solo cambian el orden de los identificadores de fila y el de las líneas del registro.
-/// `progress` se llama siempre desde el hilo que llama a esta función.
+/// [`execute`] with a given number of threads (1 = one file at a time). The result (items,
+/// paths, families, states and journal `seq`, report) does not depend on the number of threads;
+/// only the order of the row identifiers and that of the log lines change.
+/// `progress` is always called from the thread that calls this function.
 #[allow(clippy::too_many_arguments)]
 pub fn execute_with_workers(
     lib: &Library,
@@ -525,8 +525,8 @@ pub fn execute_with_workers(
     let root = lib.root().to_path_buf();
     let mut report = ImportReport::default();
 
-    // 1. Validación del plan y decisión de la acción de cada entrada. Lo excluido (clones,
-    //    carpetas excluidas) no tiene acción: no se toca.
+    // 1. Plan validation and decision of each entry's action. What is excluded (clones,
+    //    excluded folders) has no action: it is not touched.
     let mut seen_dst: HashSet<String> = HashSet::new();
     let mut actions: Vec<Option<(Action, String)>> = Vec::with_capacity(plan.entries.len());
     for e in &plan.entries {
@@ -551,7 +551,7 @@ pub fn execute_with_workers(
         actions.push(act);
     }
 
-    // 2. Espacio: solo las copias escriben bytes nuevos en el volumen de la biblioteca.
+    // 2. Space: only copies write new bytes to the library volume.
     let needed: u64 = plan
         .entries
         .iter()
@@ -566,8 +566,8 @@ pub fn execute_with_workers(
         }
     }
 
-    // 3. Lote, familias y registro de excluidos (con su conservado y su familia, para
-    //    Eliminar clones).
+    // 3. Batch, families and record of excluded files (with their kept file and their family, for
+    //    Delete clones).
     let family_of: HashMap<u32, i64>;
     let batch = {
         let mut conn = lib.db().conn();
@@ -602,9 +602,9 @@ pub fn execute_with_workers(
     };
     report.batch_id = batch;
 
-    // 4. Orden del diario: principales y luego compañeros (`seq`). Para trabajar, cada
-    //    principal forma una unidad con sus compañeros, que van después de él en el mismo
-    //    hilo; un compañero cuyo principal no se importa forma una unidad sola (y falla).
+    // 4. Journal order: primaries and then companions (`seq`). To work, each
+    //    primary forms a unit with its companions, which go after it in the same
+    //    thread; a companion whose primary is not imported forms a unit on its own (and fails).
     let mut order: Vec<usize> = Vec::new();
     for pass in 0..2 {
         for (i, e) in plan.entries.iter().enumerate() {
@@ -645,8 +645,8 @@ pub fn execute_with_workers(
     ));
     cancel.info(&format!("Importación con {workers} hilos; discos: {}", disks.describe()));
 
-    // 5. Los hilos copian, verifican y escriben el diario; este hilo junta los resultados e
-    //    informa el avance (siempre desde aquí, en orden y sin retroceder).
+    // 5. The threads copy, verify and write the journal; this thread gathers the results and
+    //    reports progress (always from here, in order and without going backwards).
     let ctx = Ctx {
         lib,
         plan,
@@ -699,10 +699,10 @@ pub fn execute_with_workers(
         }
     });
     if let Some(e) = fatal {
-        // El lote ya empezó: lo hecho está en el diario y el plan no se puede volver a
-        // ejecutar tal cual. Todos los hilos terminaron, así que se intenta cerrar ahora lo
-        // que quedó a medias con la misma recuperación de la apertura; si la base tampoco
-        // responde, queda "en curso" y la recuperación lo cierra al reabrir (ADR-0024).
+        // The batch has already started: what was done is in the journal and the plan cannot be
+        // executed again as is. All threads finished, so it tries to close now what
+        // was left half-done with the same recovery as on opening; if the database does not
+        // respond either, it stays "in progress" and recovery closes it on reopening (ADR-0024).
         cancel.error(&format!("Error grave a mitad de la importación: {}", describe(&e)));
         let recovered = match recover(lib, fs) {
             Ok(r) => {
@@ -719,10 +719,10 @@ pub fn execute_with_workers(
         return Err(Error::Interrupted { batch, cause: describe(&e), recovered });
     }
 
-    // 6. Informe en el orden del diario, idéntico al de una ejecución de un solo hilo.
+    // 6. Report in journal order, identical to that of a single-threaded run.
     for r in &results {
         let Some(r) = r else {
-            // Solo una cancelación deja unidades sin empezar.
+            // Only a cancellation leaves units unstarted.
             report.cancelled = true;
             continue;
         };
@@ -761,12 +761,12 @@ pub fn execute_with_workers(
     Ok(report)
 }
 
-/// Un hilo de la importación: toma unidades hasta que no quedan, se cancela o hay que parar.
+/// An import thread: takes units until none remain, it is cancelled or it must stop.
 fn worker(ctx: &Ctx, tx: mpsc::Sender<Msg>) {
     let _guard = StopOnPanic(&ctx.stop);
     loop {
-        // Pausa y cancelación solo entre unidades: la que está en curso termina con la
-        // verificación y el registro en el diario de cada uno de sus archivos.
+        // Pause and cancellation only between units: the one in progress finishes with the
+        // verification and journal record of each of its files.
         if ctx.stop.load(Ordering::SeqCst) || !ctx.cancel.wait_if_paused() || ctx.stop.load(Ordering::SeqCst) {
             return;
         }
@@ -790,9 +790,9 @@ fn worker(ctx: &Ctx, tx: mpsc::Sender<Msg>) {
     }
 }
 
-/// Importa una entrada: diario pendiente, disco, cierre del diario y, al mover entre
-/// volúmenes, eliminación verificada del origen. `primary_item` es el ítem del principal de
-/// un compañero (`None` si el principal falló). Un `Err` es grave (la base no responde).
+/// Imports an entry: pending journal, disk, journal close and, when moving across
+/// volumes, verified deletion of the source. `primary_item` is the item of a
+/// companion's primary (`None` if the primary failed). An `Err` is serious (the database does not respond).
 fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryResult> {
     let e = &ctx.plan.entries[i];
     let (action, dst_rel) = ctx.actions[i].clone().expect("solo entradas con acción");
@@ -806,13 +806,13 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
         source: None,
     };
 
-    // Compañero cuyo principal no entró: no se trae solo.
+    // Companion whose primary did not get in: it is not brought on its own.
     if matches!(e.action, PlanAction::Companion { .. }) && primary_item.is_none() {
         r.outcome = Outcome::Failed("no se importó porque su archivo principal falló".into());
         return Ok(r);
     }
 
-    // a. Diario: operación pendiente + fila pendiente, en una transacción.
+    // a. Journal: pending operation + pending row, in one transaction.
     let op_kind = if action == Action::Move { "move" } else { "copy" };
     let pending = (|| -> Result<(i64, Option<i64>, Option<i64>)> {
         let mut conn = ctx.lib.db().conn();
@@ -874,11 +874,11 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
         Action::Move => verified_move(ctx, i, &dst_rel, e.hash),
     };
 
-    // c. Cierre en el diario. Al mover entre volúmenes, en la misma transacción queda
-    //    pendiente la eliminación del origen: se registra antes de tocarlo, y esa
-    //    transacción espera al disco. Al copiar o renombrar, el cierre de una operación que
-    //    salió bien no espera al disco (ADR-0023): si un corte lo deshace, la operación queda
-    //    pendiente y la recuperación la da por hecha al encontrarla completa en el disco.
+    // c. Close in the journal. When moving across volumes, in the same transaction the
+    //    deletion of the source is left pending: it is recorded before touching it, and that
+    //    transaction waits for the disk. When copying or renaming, the close of an operation that
+    //    went well does not wait for the disk (ADR-0023): if a cut undoes it, the operation stays
+    //    pending and recovery considers it done on finding it complete on disk.
     let close = |tx: &rusqlite::Transaction<'_>| -> Result<Option<i64>> {
         let mut remove_op = None;
         match &disk {
@@ -950,10 +950,10 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
         }
     }
 
-    // d. Mover entre volúmenes: con la copia ya verificada y registrada, la salvaguarda
-    //    elimina el origen solo si la copia, releída del disco físico, tiene el hash del
-    //    diario y es idéntica byte a byte al origen. La relectura usa el turno del disco de
-    //    la biblioteca.
+    // d. Move across volumes: with the copy already verified and recorded, the safeguard
+    //    deletes the source only if the copy, reread from the physical disk, has the journal's
+    //    hash and is byte-identical to the source. The reread uses the turn of the
+    //    library's disk.
     if let Some(rs) = remove_op {
         let removed = {
             let _slot = ctx.disks.slots[ctx.disks.library].enter();
@@ -961,8 +961,8 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
         };
         match removed {
             Ok(()) => {
-                // Sin esperar al disco (ADR-0023): si un corte lo deshace, la recuperación
-                // encuentra el origen eliminado y la copia completa, y la da por hecha.
+                // Without waiting for the disk (ADR-0023): if a cut undoes it, recovery
+                // finds the source deleted and the copy complete, and considers it done.
                 ctx.lib.db().relaxed_tx(|tx| {
                     tx.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [rs])?;
                     Ok(())
@@ -983,14 +983,14 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
     Ok(r)
 }
 
-/// Asigna a cada familia del plan un `family_id` estable de la biblioteca. Si algún miembro
-/// ya está en la biblioteca (`library_item`), la familia se une a la de ese ítem (y si ese
-/// ítem no tenía familia, se le crea una con él como maestro).
+/// Assigns each family of the plan a stable library `family_id`. If any member
+/// is already in the library (`library_item`), the family joins that item's (and if that
+/// item had no family, one is created with it as master).
 fn assign_families(tx: &rusqlite::Transaction<'_>, plan: &Plan) -> Result<HashMap<u32, i64>> {
     let mut out: HashMap<u32, i64> = HashMap::new();
     for e in &plan.entries {
-        // El ítem ancla de la biblioteca llega por el clon excluido o por la propia familia
-        // (versión nueva que se suma a una familia que ya está en la biblioteca).
+        // The library anchor item arrives through the excluded clone or through the family itself
+        // (a new version added to a family that is already in the library).
         let Some(f) = e.family else { continue };
         let item = match &e.action {
             PlanAction::Exclude { library_item: Some(item), .. } => *item,
@@ -1089,8 +1089,8 @@ fn insert_item_row(
     Ok(())
 }
 
-/// Captura EXIF (original o digitalizada) con su subsegundo, la misma que usan las reglas de
-/// familia del plan.
+/// EXIF capture (original or digitized) with its subsecond, the same one the plan's family
+/// rules use.
 fn exif_capture_of(a: &Analyzed) -> Option<(crate::model::DateTime, Option<u16>)> {
     use acervo_meta::TimeOrigin;
     let m = a.meta.as_ref()?;
@@ -1115,7 +1115,7 @@ fn describe(e: &Error) -> String {
 
 // ---------------------------------------------------------------- deshacer
 
-/// Ruta de origen de una operación: absoluta (importación) o relativa (renombre de ajuste).
+/// Source path of an operation: absolute (import) or relative (adjustment rename).
 fn op_src(lib: &Library, op: &Op) -> PathBuf {
     if op.kind == "rename" {
         lib.abs(&op.src)
@@ -1124,8 +1124,8 @@ fn op_src(lib: &Library, op: &Op) -> PathBuf {
     }
 }
 
-/// Ruta de destino de una operación: absoluta en las de liberar espacio, relativa a la
-/// biblioteca en las demás.
+/// Destination path of an operation: absolute for those that free space, relative to the
+/// library for the rest.
 fn op_dst(lib: &Library, op: &Op) -> PathBuf {
     if op.kind == "stage" || op.kind == "delete" {
         PathBuf::from(&op.dst)
@@ -1134,7 +1134,7 @@ fn op_dst(lib: &Library, op: &Op) -> PathBuf {
     }
 }
 
-/// Termina en la base la reversión de una operación cuyo efecto en disco ya se revirtió.
+/// Finishes in the database the reversion of an operation whose effect on disk was already reverted.
 fn finish_undo(lib: &Library, op: &Op) -> Result<()> {
     let mut conn = lib.db().conn();
     let tx = conn.transaction()?;
@@ -1181,7 +1181,7 @@ fn set_op_state(lib: &Library, op: i64, state: &str, error: Option<&str>) -> Res
     Ok(())
 }
 
-/// Revierte en disco una operación hecha. Devuelve si se eliminó (copia) o se restauró.
+/// Reverts on disk a done operation. Returns whether it was deleted (copy) or restored.
 fn revert_on_disk(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<bool> {
     match op.kind.as_str() {
         "copy" => {
@@ -1208,9 +1208,9 @@ fn revert_on_disk(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<bool> {
     }
 }
 
-/// Devuelve a su disco un origen que se eliminó al mover entre volúmenes: copia verificada
-/// desde la biblioteca a `<origen>.acervo-parcial` y renombre sin reemplazo. La copia de la
-/// biblioteca la quita después la reversión de su operación `copy`.
+/// Returns to its disk a source that was deleted when moving across volumes: verified copy
+/// from the library to `<source>.acervo-parcial` and rename without replacing. The library's
+/// copy is removed afterwards by the reversion of its `copy` operation.
 fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
     let from = lib.abs(&op.dst);
     let to = PathBuf::from(&op.src);
@@ -1244,7 +1244,7 @@ fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
     result
 }
 
-/// Deshace un lote (importación o ajuste de fecha) recorriendo el diario al revés.
+/// Undoes a batch (import or date adjustment) walking the journal backwards.
 pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(Progress)) -> Result<UndoReport> {
     let _job = lib.begin_job("deshacer")?;
     let state: Option<String> = lib
@@ -1258,8 +1258,8 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
         Some("running") => return Err(Error::Invalid(format!("el lote {batch} todavía está en curso"))),
         _ => {}
     }
-    // Un lote posterior que tocó los mismos ítems (un ajuste, una preparación de clones)
-    // debe deshacerse antes.
+    // A later batch that touched the same items (an adjustment, a clone preparation)
+    // must be undone first.
     if let Some(l) = later_batch(lib, batch)? {
         return Err(Error::Invalid(format!(
             "el lote {l} cambió archivos de este lote; deshaz primero el lote {l}"
@@ -1273,14 +1273,14 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     let mut report = UndoReport::default();
     let mut dirs: Vec<String> = Vec::new();
     let mut staging_dirs: Vec<PathBuf> = Vec::new();
-    // Secuencias cuyo origen (eliminado al mover entre volúmenes) no se pudo devolver: su
-    // copia en la biblioteca es la única que queda y no se toca.
+    // Sequences whose source (deleted when moving across volumes) could not be returned: their
+    // copy in the library is the only one left and is not touched.
     let mut unrestored: HashSet<i64> = HashSet::new();
     for (n, op) in ops.iter().enumerate() {
         progress(Progress { stage: "undo", done: n as u64, total, detail: Some(op.dst.clone()), bytes_done, bytes_total });
         bytes_done += op.size;
-        // Se vuelve a comprobar antes de cada operación: si mientras tanto otro lote empezó a
-        // usar estos archivos, se detiene sin tocar nada más (revisión, hallazgo 7).
+        // It is checked again before each operation: if in the meantime another batch started to
+        // use these files, it stops without touching anything else (review, finding 7).
         if let Some(l) = later_batch(lib, batch)? {
             report.problems.push(Problem {
                 path: op_dst(lib, op).display().to_string(),
@@ -1296,7 +1296,7 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
             continue;
         }
         if op.kind == "delete" {
-            // Una eliminación definitiva no se deshace; su preparación lo informa.
+            // A permanent deletion is not undone; its preparation reports it.
             continue;
         }
         if op.kind == "stage" && !fs.exists(&op_dst(lib, op)) && crate::release::was_deleted(lib, op.batch, &op.dst)? {
@@ -1348,8 +1348,8 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     Ok(report)
 }
 
-/// `true` si la raíz del volumen de `p` (una letra de unidad o un recurso de red) existe.
-/// Una ruta relativa se considera presente.
+/// `true` if the root of the volume of `p` (a drive letter or a network resource) exists.
+/// A relative path is considered present.
 fn volume_present(p: &Path) -> bool {
     match p.ancestors().last() {
         Some(root) if p.is_absolute() => root.exists(),
@@ -1357,10 +1357,10 @@ fn volume_present(p: &Path) -> bool {
     }
 }
 
-/// Primer lote posterior a `batch` con operaciones hechas sobre sus mismos ítems.
+/// First batch after `batch` with operations done on the same items.
 fn later_batch(lib: &Library, batch: i64) -> Result<Option<i64>> {
-    // También cuenta un lote que generó una versión a partir de un ítem de este lote
-    // (ADR-0022): la versión mejorada se deshace antes que la importación de su original.
+    // A batch that generated a version from an item of this batch also counts
+    // (ADR-0022): the enhanced version is undone before the import of its original.
     Ok(lib.db().conn().query_row(
         "SELECT MIN(b) FROM (
            SELECT o2.batch_id AS b FROM ops o1 JOIN ops o2 ON o2.item_id = o1.item_id
@@ -1375,14 +1375,14 @@ fn later_batch(lib: &Library, batch: i64) -> Result<Option<i64>> {
     )?)
 }
 
-// ---------------------------------------------------------------- recuperación
+// ---------------------------------------------------------------- recovery
 
-/// Reconcilia las operaciones que quedaron a medias (corte de luz, cierre forzado).
+/// Reconciles the operations left half-done (power cut, forced close).
 pub fn recover(lib: &Library, fs: &dyn FsOps) -> Result<RecoveryReport> {
     let mut report = RecoveryReport::default();
     for op in load_ops(lib, "state IN ('pending', 'undoing') ORDER BY batch_id DESC, seq DESC, id DESC", [])? {
-        // Con el disco de origen o de destino desconectado no se puede saber qué pasó: la
-        // operación queda pendiente hasta la próxima apertura (revisión, hallazgo 8).
+        // With the source or destination disk disconnected it cannot be known what happened: the
+        // operation stays pending until the next opening (review, finding 8).
         if let Some(missing) = [op_src(lib, &op), op_dst(lib, &op)].iter().find(|p| !volume_present(p)) {
             report.postponed += 1;
             report.problems.push(Problem {
@@ -1396,7 +1396,7 @@ pub fn recover(lib: &Library, fs: &dyn FsOps) -> Result<RecoveryReport> {
             report.problems.push(Problem { path: op.dst.clone(), error: describe(&err) });
         }
     }
-    // Lotes que quedaron "en curso": terminaron con el cierre.
+    // Batches left "in progress": they ended with the close.
     lib.db().conn().execute(
         "UPDATE batches SET finished_at = COALESCE(finished_at, ?1),
             state = CASE WHEN EXISTS (SELECT 1 FROM ops WHERE ops.batch_id = batches.id AND ops.state = 'done')
@@ -1440,8 +1440,8 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
     let src = op_src(lib, op);
     match op.kind.as_str() {
         "generate" => {
-            // Completa solo si el hash ya está en el diario (se registra antes de renombrar) y
-            // el destino lo tiene; si no, se descarta el parcial y el ítem pendiente.
+            // Completes only if the hash is already in the journal (it is recorded before renaming) and
+            // the destination has it; otherwise the partial and the pending item are discarded.
             let complete = !crate::derived::unhashed(&op.hash)
                 && fs.exists(&dst)
                 && fs.hash_file(&dst).map(|h| h == op.hash).unwrap_or(false);
@@ -1474,10 +1474,10 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
             }
         }
         "remove_source" => {
-            // Si el origen sigue existiendo, queda en su lugar (nada se pierde). Si ya no
-            // existe, la eliminación llegó a hacerse: solo se da por buena si la copia de la
-            // biblioteca está en el disco con el hash del diario; si no, es una alerta grave y
-            // no se toca nada (revisión, hallazgo 2).
+            // If the source still exists, it stays in place (nothing is lost). If it no longer
+            // exists, the deletion did happen: it is only accepted if the copy in the
+            // library is on disk with the journal's hash; otherwise it is a serious alert and
+            // nothing is touched (review, finding 2).
             if fs.exists(&src) {
                 mark_pending_failed(lib, op, "interrumpida; el origen quedó en su lugar")?;
                 report.failed += 1;
@@ -1504,7 +1504,7 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
                     mark_pending_done(lib, op)?;
                     report.completed += 1;
                 } else {
-                    // Contenido distinto del analizado: se devuelve a su lugar original.
+                    // Content different from the analyzed one: it is returned to its original place.
                     fs.rename_no_replace(&dst, &src)?;
                     mark_pending_failed(lib, op, "el archivo cambió desde el análisis; se devolvió a su lugar")?;
                     report.reverted += 1;
@@ -1533,8 +1533,8 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
             }
         }
         "rename" => {
-            // Los renombres de un ajuste se confirman todos juntos con la base; si quedaron
-            // pendientes, el ajuste de ese ítem no terminó: se revierte.
+            // The renames of an adjustment are all committed together with the database; if they were left
+            // pending, the adjustment of that item did not finish: it is reverted.
             if fs.exists(&dst) && !fs.exists(&src) {
                 fs.rename_no_replace(&dst, &src)?;
                 report.reverted += 1;
@@ -1554,7 +1554,7 @@ fn recover_undoing(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
         "copy" => !fs.exists(&dst),
         "generate" => !fs.exists(&dst),
         "remove_source" => {
-            // Devuelto solo si el origen está completo; un parcial propio se descarta.
+            // Returned only if the source is complete; its own partial is discarded.
             let src = op_src(lib, op);
             let mut partial = src.clone().into_os_string();
             partial.push(PARTIAL_SUFFIX);
@@ -1602,7 +1602,7 @@ pub fn batches_list(lib: &Library) -> Result<Vec<BatchInfo>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Archivos excluidos de un lote: (ruta, motivo, conservado).
+/// Files excluded from a batch: (path, reason, kept).
 pub fn excluded_of_batch(lib: &Library, batch: i64) -> Result<Vec<(String, String, Option<String>)>> {
     let conn = lib.db().conn();
     let mut stmt = conn.prepare("SELECT path, reason, keeper FROM excluded WHERE batch_id = ?1 ORDER BY id")?;

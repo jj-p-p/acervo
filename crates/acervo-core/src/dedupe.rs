@@ -1,8 +1,8 @@
-//! Confirmación de duplicados exactos (ADR-0004).
+//! Confirmation of exact duplicates (ADR-0004).
 //!
-//! El hash solo agrupa candidatos con el mismo tamaño; la decisión la toma la comparación
-//! byte a byte contra el representante de cada clase. Si una comparación falla por error de
-//! lectura, el archivo queda en una clase propia: ante la duda se importa, nunca se descarta.
+//! The hash only groups candidates with the same size; the decision is made by the byte-by-byte
+//! comparison against the representative of each class. If a comparison fails due to a read
+//! error, the file ends up in a class of its own: when in doubt it is imported, never discarded.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -14,18 +14,18 @@ use crate::platform::FsOps;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DedupeResult {
-    /// `content_id` → id del ítem de la biblioteca que tiene ese mismo contenido.
+    /// `content_id` → id of the library item that has that same content.
     pub library_items_by_content: HashMap<u32, i64>,
-    /// Grupos con el mismo (tamaño, hash) que la comparación de bytes separó.
+    /// Groups with the same (size, hash) that the byte comparison split apart.
     pub split_groups: usize,
-    /// Comparaciones byte a byte que no se pudieron hacer (ruta, error).
+    /// Byte-by-byte comparisons that could not be done (path, error).
     pub errors: Vec<(PathBuf, String)>,
     /// Comparaciones byte a byte realizadas.
     pub comparisons: usize,
 }
 
-/// Orden de preferencia entre copias idénticas: ruta más corta y, a igualdad, la primera en
-/// orden alfabético sin distinguir mayúsculas (y luego exacto, para ser total).
+/// Order of preference among identical copies: shortest path and, on a tie, the first in
+/// case-insensitive alphabetical order (and then exact, to make it total).
 pub fn preferred_copy(a: &Path, b: &Path) -> Ordering {
     let sa = a.to_string_lossy();
     let sb = b.to_string_lossy();
@@ -41,10 +41,10 @@ enum Member {
     Source(usize),
 }
 
-/// Asigna `content_id` a cada analizado: dos archivos comparten id solo si son idénticos
-/// byte a byte. Incluye en la comparación los archivos de la biblioteca (`library_root` +
-/// `rel_path`). Los ids son deterministas: dependen del contenido y las rutas, no del orden
-/// de `analyzed`.
+/// Assigns `content_id` to each analyzed file: two files share an id only if they are identical
+/// byte by byte. Library files are included in the comparison (`library_root` +
+/// `rel_path`). The ids are deterministic: they depend on content and paths, not on the order
+/// of `analyzed`.
 pub fn confirm(
     analyzed: &mut [Analyzed],
     library: &LibraryIndex,
@@ -54,7 +54,7 @@ pub fn confirm(
     confirm_par(analyzed, library, library_root, fs, 1, &|_| {}, &|| false).map(|r| r.expect("sin cancelación"))
 }
 
-/// Avance de la comparación: grupos y bytes de los grupos ya resueltos.
+/// Comparison progress: groups and bytes of the groups already resolved.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConfirmProgress {
     pub groups_done: u64,
@@ -63,18 +63,18 @@ pub struct ConfirmProgress {
     pub bytes_total: u64,
 }
 
-/// Grupo de candidatos con el mismo (tamaño, hash) y al menos un origen, con sus miembros en
-/// orden fijo.
+/// Group of candidates with the same (size, hash) and at least one source, with its members in
+/// fixed order.
 struct Group {
     size: u64,
     members: Vec<Member>,
     paths: Vec<PathBuf>,
 }
 
-/// Clase local de cada miembro, errores y comparaciones hechas en un grupo.
+/// Local class of each member, errors and comparisons done in a group.
 type Solved = (Vec<usize>, Vec<(PathBuf, String)>, usize);
 
-/// Resuelve las clases de un grupo comparando cada miembro con el representante de cada clase.
+/// Resolves the classes of a group by comparing each member with the representative of each class.
 fn solve(group: &Group, fs: &dyn FsOps) -> Solved {
     let mut reps: Vec<usize> = Vec::new();
     let mut class_of = Vec::with_capacity(group.paths.len());
@@ -105,10 +105,10 @@ fn solve(group: &Group, fs: &dyn FsOps) -> Solved {
     (class_of, errors, comparisons)
 }
 
-/// Como [`confirm`], pero compara los grupos en paralelo (`threads` = 0: automático), informa
-/// avance y se puede cancelar (`Ok(None)`). Los grupos son independientes: cada hilo resuelve
-/// las clases de un grupo y los ids se asignan después en el orden fijo de los grupos, así que
-/// el resultado es el mismo con cualquier número de hilos.
+/// Like [`confirm`], but compares the groups in parallel (`threads` = 0: automatic), reports
+/// progress and can be cancelled (`Ok(None)`). The groups are independent: each thread resolves
+/// the classes of one group and the ids are assigned afterwards in the groups' fixed order, so
+/// the result is the same with any number of threads.
 pub fn confirm_par(
     analyzed: &mut [Analyzed],
     library: &LibraryIndex,
@@ -139,7 +139,7 @@ pub fn confirm_par(
         p
     };
 
-    // Biblioteca primero (por ruta relativa), luego orígenes por ruta preferida.
+    // Library first (by relative path), then sources by preferred path.
     let mut work: Vec<Group> = Vec::new();
     for ((size, _), mut members) in groups {
         members.sort_by(|x, y| match (x, y) {
@@ -161,7 +161,7 @@ pub fn confirm_par(
         work.push(Group { size, members, paths });
     }
 
-    // Solo los grupos de 2 o más necesitan leer; el resto es una clase propia sin comparar.
+    // Only groups of 2 or more need to read; the rest is a class of its own with no comparison.
     let multi: Vec<usize> = (0..work.len()).filter(|&g| work[g].members.len() > 1).collect();
     let weight = |g: &Group| g.size.saturating_mul(g.members.len() as u64);
     let total = ConfirmProgress {
@@ -195,7 +195,7 @@ pub fn confirm_par(
                 let Some(&g) = multi.get(n) else { break };
                 let group = &work[g];
                 *solved[g].lock().unwrap() = Some(solve(group, fs));
-                // Serializado para que el avance nunca retroceda.
+                // Serialized so that progress never goes backwards.
                 let _guard = report.lock().unwrap();
                 let gd = groups_done.fetch_add(1, Relaxed) + 1;
                 let bd = bytes_done.fetch_add(weight(group), Relaxed) + weight(group);
@@ -213,8 +213,8 @@ pub fn confirm_par(
         result.errors.extend(errors);
         result.comparisons += comparisons;
         let n_classes = class_of.iter().max().map_or(1, |m| m + 1);
-        // Id de cada clase local, asignado en orden de aparición, con el ítem de biblioteca de
-        // su representante.
+        // Id of each local class, assigned in order of appearance, with the library item of
+        // its representative.
         let mut ids: Vec<Option<(u32, Option<i64>)>> = vec![None; n_classes];
         let mut assigned_ids: Vec<u32> = Vec::new();
         for (m, &c) in group.members.iter().zip(&class_of) {
@@ -239,7 +239,7 @@ pub fn confirm_par(
         if n_classes > 1 {
             result.split_groups += 1;
         }
-        // Solo interesan las clases de la biblioteca a las que se unió algún origen.
+        // Only the library classes that some source joined are of interest.
         for (id, item) in ids.into_iter().flatten() {
             if let Some(item) = item {
                 if assigned_ids.contains(&id) {
@@ -257,9 +257,9 @@ pub(crate) mod tests {
     use crate::model::{FileClass, LibraryFile, MediaKind, SourceFile};
     use std::sync::Mutex;
 
-    /// Doble de `FsOps` que compara por un mapa de contenido "real" y registra llamadas.
+    /// `FsOps` double that compares by a "real" content map and records calls.
     pub struct FakeFs {
-        /// Contenido verdadero de cada ruta (lo que vería la comparación de bytes).
+        /// True content of each path (what the byte comparison would see).
         pub content: HashMap<PathBuf, Vec<u8>>,
         pub fail: Vec<PathBuf>,
         pub calls: Mutex<Vec<(PathBuf, PathBuf)>>,
@@ -341,7 +341,7 @@ pub(crate) mod tests {
         assert_ne!(v[0].content_id, v[2].content_id);
         assert_ne!(v[2].content_id, 0);
         assert_eq!(r.split_groups, 0);
-        // Cada copia se compara contra el representante (la ruta preferida).
+        // Each copy is compared against the representative (the preferred path).
         let calls = fs.calls.lock().unwrap();
         assert_eq!(calls.len(), 2);
         assert!(calls.iter().all(|(rep, _)| rep == Path::new("C:/a/1.jpg")));
@@ -396,7 +396,7 @@ pub(crate) mod tests {
         let r = confirm(&mut v, &lib, &root, &fs).unwrap();
         assert_eq!(v[0].content_id, v[1].content_id);
         assert_eq!(r.library_items_by_content.get(&v[0].content_id), Some(&42));
-        // Biblioteca con mismo hash pero bytes distintos: no cuenta.
+        // Library with the same hash but different bytes: does not count.
         let mut fs2 = FakeFs::new();
         fs2.content.insert(root.join("2019").join("03").join("x.jpg"), b"ZZZ".to_vec());
         fs2.content.insert(PathBuf::from("C:/a.jpg"), b"AAA".to_vec());
@@ -430,14 +430,14 @@ pub(crate) mod tests {
         assert_eq!(preferred_copy(Path::new("C:/a.jpg"), Path::new("C:/a.jpg")), Ordering::Equal);
     }
 
-    /// Muchos grupos: copias exactas, grupos que la comparación separa y únicos.
+    /// Many groups: exact copies, groups the comparison splits apart, and unique files.
     fn many() -> (FakeFs, Vec<Analyzed>) {
         let mut fs = FakeFs::new();
         let mut v = Vec::new();
         for g in 0..60u32 {
             for k in 0..(g % 5 + 1) {
                 let p = format!("C:/g{g}/copia{k}.jpg");
-                // En los grupos múltiplos de 7 la última copia difiere aunque el hash coincida.
+                // In the groups that are multiples of 7 the last copy differs even though the hash matches.
                 let body = if g % 7 == 0 && k > 0 && k == g % 5 { b"distinto".to_vec() } else { format!("c{g}").into_bytes() };
                 fs.content.insert(PathBuf::from(&p), body);
                 v.push(src(&p, 10 + g as u64, (g % 250) as u8));

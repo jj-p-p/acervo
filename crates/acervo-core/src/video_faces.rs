@@ -1,26 +1,26 @@
-//! Caras en videos (ADR-0020): qué fotogramas mirar y cómo reducir las detecciones de todos
-//! ellos a una cara por persona. Todo es puro; la extracción de fotogramas la hace
-//! `Platform::video_frames` y la detección `faces::detect_faces`.
+//! Faces in videos (ADR-0020): which frames to look at and how to reduce the detections of all
+//! of them to one face per person. All of it is pure; frame extraction is done by
+//! `Platform::video_frames` and detection by `faces::detect_faces`.
 
 use crate::faces::{self, FoundFace, EMB_SIZE};
 
-/// Separación objetivo entre fotogramas muestreados.
+/// Target spacing between sampled frames.
 pub const FRAME_INTERVAL_MS: u64 = 4_000;
-/// Tope de fotogramas por video: el costo de un video queda acotado al de una docena de
-/// fotos, sea cual sea su duración.
+/// Cap on frames per video: the cost of a video is bounded to that of a dozen
+/// photos, whatever its duration.
 pub const MAX_FRAMES: usize = 12;
-/// Fracción del principio y del final que se salta (fundidos, cámara apuntando al piso).
+/// Fraction of the start and the end that is skipped (fades, camera pointing at the floor).
 pub const EDGE_FRACTION: f64 = 0.05;
-/// Similitud (coseno) a partir de la cual dos caras del mismo video son la misma persona.
-/// Es el umbral de agrupamiento general (`faces::CLUSTER_THRESHOLD`): dentro de un mismo
-/// video la luz y la cámara se mantienen, así que la misma persona suele superar de lejos
-/// este valor, y además dos caras de un mismo fotograma nunca se unen.
+/// Similarity (cosine) from which two faces of the same video are the same person.
+/// It is the general clustering threshold (`faces::CLUSTER_THRESHOLD`): within one
+/// video the light and the camera stay the same, so the same person usually exceeds
+/// this value by far, and also two faces of the same frame are never merged.
 pub const VIDEO_DEDUP_THRESHOLD: f32 = faces::CLUSTER_THRESHOLD;
 
-/// Instantes (ms desde el inicio) de los fotogramas a analizar de un video de
-/// `duration_ms`. Se reparte el tramo central (sin el 5 % de cada borde) en `n` partes
-/// iguales, con `n = ceil(tramo / 4 s)` entre 1 y [`MAX_FRAMES`], y se toma el centro de cada
-/// parte. Sin duración conocida (o cero) se mira solo el primer fotograma.
+/// Instants (ms from the start) of the frames to analyze of a video of
+/// `duration_ms`. The central stretch (without 5 % at each edge) is split into `n` equal
+/// parts, with `n = ceil(stretch / 4 s)` between 1 and [`MAX_FRAMES`], and the center of each
+/// part is taken. Without a known duration (or zero) only the first frame is looked at.
 pub fn frame_times(duration_ms: Option<u64>) -> Vec<u64> {
     let d = match duration_ms {
         Some(d) if d > 0 => d,
@@ -41,20 +41,20 @@ pub struct FrameFace {
     pub face: FoundFace,
 }
 
-/// Una persona dentro de un video: la mejor de sus caras y el vector promedio de todas.
+/// A person within a video: the best of their faces and the average vector of all.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoPerson {
-    /// Fotograma y caja de la cara de mejor calidad (de ahí sale el recorte).
+    /// Frame and box of the best-quality face (the crop comes from there).
     pub best: FrameFace,
-    /// Centroide normalizado de todas sus caras en el video: más estable que un solo
-    /// fotograma frente a gestos y perfiles.
+    /// Normalized centroid of all their faces in the video: more stable than a single
+    /// frame against expressions and profiles.
     pub embedding: Vec<f32>,
-    /// En cuántos fotogramas apareció.
+    /// In how many frames they appeared.
     pub frames: u32,
 }
 
-/// Calidad de una cara para elegir la representativa: puntaje del detector por el lado
-/// menor de la caja, saturado en la entrada de SFace (más grande que 112 px no aporta).
+/// Quality of a face to choose the representative: detector score times the shorter
+/// side of the box, saturated at the SFace input (larger than 112 px adds nothing).
 pub fn quality(f: &FoundFace) -> f32 {
     let side = f.detection.w.min(f.detection.h).max(0.0);
     f.detection.score * (side.min(EMB_SIZE as f32) / EMB_SIZE as f32)
@@ -66,13 +66,13 @@ struct Group {
     frames: Vec<u64>,
 }
 
-/// Reduce las caras de todos los fotogramas de un video a una por persona.
+/// Reduces the faces of all the frames of a video to one per person.
 ///
-/// Agrupamiento por líder en orden de calidad descendente (a igualdad, por instante y
-/// posición, para que sea determinista): cada cara se une al grupo de centroide más
-/// parecido si alcanza `threshold` y si ese grupo no tiene ya una cara del mismo fotograma
-/// (dos caras simultáneas son dos personas); si no, abre un grupo propio. El primero de cada
-/// grupo es, por el orden, su mejor cara. El resultado va por instante y posición.
+/// Leader clustering in descending quality order (ties by instant and
+/// position, to be deterministic): each face joins the group with the most similar
+/// centroid if it reaches `threshold` and if that group does not already have a face of the same frame
+/// (two simultaneous faces are two people); otherwise, it opens a group of its own. The first of each
+/// group is, by the order, its best face. The result goes by instant and position.
 pub fn dedup(mut found: Vec<FrameFace>, threshold: f32) -> Vec<VideoPerson> {
     found.retain(|f| faces::normalize(&f.face.embedding).is_some());
     found.sort_by(|a, b| {
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn two_faces_in_the_same_frame_are_never_merged() {
-        // Gemelos: vectores casi iguales, pero aparecen juntos en el mismo fotograma.
+        // Twins: almost equal vectors, but they appear together in the same frame.
         let got = dedup(
             vec![at(1_000, face(10.0, 80.0, 0.9, &ANA)), at(1_000, face(500.0, 80.0, 0.9, &ANA2))],
             VIDEO_DEDUP_THRESHOLD,

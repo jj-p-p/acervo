@@ -1,13 +1,13 @@
-//! Ajuste de fecha de ítems de la biblioteca (ADR-0006): sumar o restar un desfase (reloj de
-//! la cámara mal configurado), fijar una fecha (ítems sin fecha) o tomar la fecha del nombre
-//! original del archivo (copias de WhatsApp y otras que quedaron sin fecha). Renombra el
-//! archivo, sus compañeros y sus `.xmp` según ADR-0003, con diario (lote `adjust`, deshacible
-//! con `execute::undo_batch`), y registra una fecha manual en el `.xmp`. El original nunca se
-//! modifica.
+//! Date adjustment of library items (ADR-0006): add or subtract an offset (misconfigured camera
+//! clock), set a date (items without a date) or take the date from the original
+//! file name (WhatsApp copies and others left without a date). Renames the
+//! file, its companions and its `.xmp` files per ADR-0003, with a journal (`adjust` batch, undoable
+//! with `execute::undo_batch`), and records a manual date in the `.xmp`. The original is never
+//! modified.
 //!
-//! Todos los renombres de un ítem quedan `pending` hasta que la base se actualiza en la
-//! misma transacción que los marca `done`; si algo se interrumpe, la recuperación los
-//! revierte.
+//! All renames of an item stay `pending` until the database is updated in the
+//! same transaction that marks them `done`; if anything is interrupted, recovery
+//! reverts them.
 
 use std::collections::HashSet;
 
@@ -28,13 +28,13 @@ pub enum DateAdjustment {
     Shift { seconds: i64 },
     /// "AAAA-MM-DD hh:mm:ss"
     Set { date: String },
-    /// La fecha que trae el nombre original del archivo (`dates::from_filename`): con hora si
-    /// la tiene, si no el día a las 00:00:00. En una familia manda el nombre del maestro.
+    /// The date carried by the original file name (`dates::from_filename`): with time if
+    /// it has one, otherwise the day at 00:00:00. In a family the master's name rules.
     FromName,
 }
 
 impl DateAdjustment {
-    /// El ajuste se calcula una vez para el maestro y se aplica igual a toda su familia.
+    /// The adjustment is computed once for the master and applied equally to its whole family.
     fn master_drives_family(&self) -> bool {
         matches!(self, DateAdjustment::FromName)
     }
@@ -48,7 +48,7 @@ pub struct AdjustReport {
     pub problems: Vec<Problem>,
 }
 
-/// Raíz de nombre para una fecha (ADR-0003): `AAAA-MM-DD hh.mm.ss`.
+/// Name stem for a date (ADR-0003): `YYYY-MM-DD hh.mm.ss`.
 pub fn base_stem(dt: &DateTime) -> String {
     format!(
         "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
@@ -56,7 +56,7 @@ pub fn base_stem(dt: &DateTime) -> String {
     )
 }
 
-/// Carpeta para una fecha y categoría.
+/// Folder for a date and category.
 pub fn dated_dir(dt: &DateTime, category: Category) -> String {
     let ym = format!("{:04}/{:02}", dt.year, dt.month);
     match category {
@@ -65,7 +65,7 @@ pub fn dated_dir(dt: &DateTime, category: Category) -> String {
     }
 }
 
-/// Primera raíz libre `dir/base`, `dir/base_2`, `dir/base_3`… (sin distinguir mayúsculas).
+/// First free stem `dir/base`, `dir/base_2`, `dir/base_3`... (case-insensitive).
 pub fn allocate_stem(dir: &str, base: &str, taken: &HashSet<String>) -> String {
     let first = format!("{dir}/{base}");
     if !taken.contains(&first.to_lowercase()) {
@@ -90,7 +90,7 @@ struct ItemState {
     version_kind: Option<VersionKind>,
 }
 
-/// Archivo a renombrar de un ítem.
+/// File to rename for an item.
 struct FileMove {
     from: String,
     to: String,
@@ -106,7 +106,7 @@ struct Pending {
     files: Vec<FileMove>,
 }
 
-/// Etiqueta de una versión extra en su nombre (ADR-0016).
+/// Label of an extra version in its name (ADR-0016).
 pub fn version_label(kind: Option<VersionKind>) -> &'static str {
     match kind {
         Some(VersionKind::Raw) => "raw",
@@ -125,7 +125,7 @@ fn family_members(lib: &Library, fid: i64) -> Result<Vec<i64>> {
     Ok(rows.collect::<rusqlite::Result<Vec<i64>>>()?)
 }
 
-/// Maestro de una familia, si está en la biblioteca.
+/// Master of a family, if it is in the library.
 fn family_master(lib: &Library, fid: i64) -> Result<Option<ItemState>> {
     for id in family_members(lib, fid)? {
         if let Some(it) = load_item(lib, id)? {
@@ -137,7 +137,7 @@ fn family_master(lib: &Library, fid: i64) -> Result<Option<ItemState>> {
     Ok(None)
 }
 
-/// Renombres de un ítem hacia `stem`: el archivo, sus compañeros y sus `.xmp` propios.
+/// Renames of an item to `stem`: the file, its companions and its own `.xmp` files.
 fn files_for(lib: &Library, fs: &dyn FsOps, it: &ItemState, stem: &str) -> Vec<FileMove> {
     let old_stem = rel_stem(&it.rel).to_string();
     let suffix_of = |rel: &str| -> Option<String> {
@@ -149,12 +149,12 @@ fn files_for(lib: &Library, fs: &dyn FsOps, it: &ItemState, stem: &str) -> Vec<F
     let main_suffix = suffix_of(&it.rel).unwrap_or_default();
     files.push(FileMove { from: it.rel.clone(), to: format!("{stem}{main_suffix}"), item: Some(it.id), companion: None });
     for (cid, crel) in &it.companions {
-        // Un compañero siempre comparte la raíz de su ítem; si no (dato raro), se omite.
+        // A companion always shares its item's stem; otherwise (odd data) it is skipped.
         if let Some(suffix) = suffix_of(crel) {
             files.push(FileMove { from: crel.clone(), to: format!("{stem}{suffix}"), item: None, companion: Some(*cid) });
         }
     }
-    // `.xmp` propios que no son compañeros registrados.
+    // Own `.xmp` files that are not registered companions.
     for suffix in [".xmp", ".acervo.xmp"] {
         let from = format!("{old_stem}{suffix}");
         let registered = files.iter().any(|f| f.from.eq_ignore_ascii_case(&from));
@@ -163,7 +163,7 @@ fn files_for(lib: &Library, fs: &dyn FsOps, it: &ItemState, stem: &str) -> Vec<F
         }
     }
     if files[0].from == files[0].to {
-        // Misma ruta: solo cambia la fuente de la fecha.
+        // Same path: only the date source changes.
         files.clear();
     }
     files
@@ -211,17 +211,17 @@ fn load_item(lib: &Library, id: i64) -> Result<Option<ItemState>> {
     }))
 }
 
-/// Fuente que queda registrada tras un desfase o una fecha fija.
+/// Source recorded after an offset or a fixed date.
 const MANUAL: &str = "manual";
 
 fn now_unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// Fecha nueva y fuente con que queda registrada.
+/// New date and the source it is recorded with.
 type NewDate = (DateTime, &'static str);
 
-/// Fecha nueva de un ítem y la fuente con que queda registrada.
+/// New date of an item and the source it is recorded with.
 fn new_date(item: &ItemState, adj: &DateAdjustment, now: i64) -> std::result::Result<NewDate, String> {
     let (dt, source) = match adj {
         DateAdjustment::Shift { seconds } => {
@@ -251,8 +251,8 @@ fn new_date(item: &ItemState, adj: &DateAdjustment, now: i64) -> std::result::Re
     Ok((dt, source))
 }
 
-/// Ajusta la fecha de los ítems indicados. Un ítem con familia de versiones (ADR-0016) arrastra
-/// a toda su familia: las versiones se renombran juntas con la raíz del maestro y su etiqueta.
+/// Adjusts the date of the given items. An item with a version family (ADR-0016) drags
+/// its whole family along: the versions are renamed together with the master's stem and their label.
 pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn FsOps) -> Result<AdjustReport> {
     let _job = lib.begin_job("ajustar fechas")?;
     if let DateAdjustment::Set { date } = adj {
@@ -280,14 +280,14 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
     }
     items.sort_by_key(|it| it.id);
 
-    // Raíces ocupadas, liberando las de los ítems que se van a mover: un desfase puede
-    // llevar un ítem al nombre que hoy ocupa otro del mismo ajuste.
+    // Occupied stems, freeing those of the items about to move: an offset can
+    // take an item to the name another item of the same adjustment holds today.
     let mut taken = lib.index()?.taken_stems;
     for it in &items {
         taken.remove(&rel_stem(&it.rel).to_lowercase());
     }
 
-    // Unidades: una familia completa o un ítem suelto. El maestro va primero.
+    // Units: a whole family or a single item. The master goes first.
     let mut units: Vec<Vec<ItemState>> = Vec::new();
     let mut by_family: std::collections::BTreeMap<i64, usize> = std::collections::BTreeMap::new();
     for it in items {
@@ -306,9 +306,9 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
         u.sort_by_key(|it| (!it.is_master, it.id));
     }
 
-    // Fechas nuevas; si un miembro no admite el ajuste, la familia entera queda igual. Con
-    // la fecha del nombre, la del maestro vale para toda la familia (las versiones extra suelen
-    // llamarse distinto: `DSC1-Edit.jpg`).
+    // New dates; if a member does not accept the adjustment, the whole family stays as is. With
+    // the date from the name, the master's applies to the whole family (extra versions usually
+    // have a different name: `DSC1-Edit.jpg`).
     let now = now_unix();
     let mut planned: Vec<(Vec<(ItemState, NewDate)>, DateTime)> = Vec::new();
     'units: for u in units {
@@ -328,9 +328,9 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
         let master_dt = members[0].0;
         planned.push((u.into_iter().zip(members).collect(), master_dt));
     }
-    // Orden determinista: por fecha nueva del maestro y luego ruta actual. Con la fecha del
-    // nombre, los del mismo día reciben `_2`, `_3`… en el orden de su nombre original
-    // (`-WA0015`, `-WA0016`…), no en el de su ruta actual.
+    // Deterministic order: by the master's new date and then current path. With the date from the
+    // name, those of the same day get `_2`, `_3`... in the order of their original name
+    // (`-WA0015`, `-WA0016`...), not in the order of their current path.
     let by_name = matches!(adj, DateAdjustment::FromName);
     planned.sort_by(|a, b| {
         let (ma, mb) = (&a.0[0].0, &b.0[0].0);
@@ -380,7 +380,7 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
     };
     report.batch_id = batch;
 
-    // Ejecuta en rondas: un ítem se mueve cuando todos sus destinos están libres.
+    // Runs in rounds: an item moves when all its destinations are free.
     let mut seq: i64 = 0;
     let mut remaining = pending;
     loop {
@@ -436,7 +436,7 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
         checked_rel(&f.to)?;
     }
 
-    // Diario: todos los renombres pendientes.
+    // Journal: all pending renames.
     let mut op_ids = Vec::new();
     {
         let mut conn = lib.db().conn();
@@ -464,7 +464,7 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
         tx.commit()?;
     }
 
-    // Disco, con reversión de lo hecho si algo falla.
+    // Disk, rolling back what was done if something fails.
     let mut done: Vec<usize> = Vec::new();
     let mut failure = None;
     for (k, f) in p.files.iter().enumerate() {
@@ -479,9 +479,9 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
         }
     }
     if let Some(err) = failure {
-        // Lo que no se pudo devolver a su nombre anterior queda con el nombre nuevo: la base
-        // pasa a apuntar ahí y su operación queda hecha (deshacible), para que el archivo
-        // nunca quede sin registro (revisión independiente, hallazgo 11).
+        // What could not be returned to its previous name stays with the new name: the database
+        // now points there and its operation is marked done (undoable), so the file
+        // never ends up unregistered (independent review, finding 11).
         let mut stuck: Vec<usize> = Vec::new();
         for &k in done.iter().rev() {
             let f = &p.files[k];
@@ -511,7 +511,7 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
         return Err(err);
     }
 
-    // Base: ítem, compañeros y diario en una transacción.
+    // Database: item, companions and journal in one transaction.
     {
         let mut conn = lib.db().conn();
         let tx = conn.transaction()?;
@@ -527,7 +527,7 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
             params![fmt_capture(&p.new_dt), p.new_source, category_str(p.new_category), p.item.id],
         )?;
         if p.files.is_empty() {
-            // Sin renombre: igual queda en el diario para poder deshacer la fecha.
+            // No rename: it still goes in the journal so the date can be undone.
             *seq += 1;
             tx.execute(
                 "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, data)
@@ -546,13 +546,13 @@ fn apply_one(lib: &Library, fs: &dyn FsOps, batch: i64, seq: &mut i64, p: &Pendi
         }
     }
     if let Err(e) = crate::xmp::write_sidecar(lib, p.item.id) {
-        // La fecha ya está en la base; el `.xmp` se reintenta en la próxima edición.
+        // The date is already in the database; the `.xmp` is retried on the next edit.
         return Err(Error::Invalid(format!("fecha cambiada, pero no se pudo escribir el .xmp: {e}")));
     }
     Ok(())
 }
 
-/// Vista previa de un ajuste para un ítem.
+/// Preview of an adjustment for an item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdjustPreview {
@@ -563,7 +563,7 @@ pub struct AdjustPreview {
     pub error: Option<String>,
 }
 
-/// Fecha actual y nueva de cada ítem, sin tocar nada.
+/// Current and new date of each item, touching nothing.
 pub fn preview(lib: &Library, ids: &[i64], adj: &DateAdjustment) -> Result<Vec<AdjustPreview>> {
     let now = now_unix();
     let mut out = Vec::new();
@@ -573,8 +573,8 @@ pub fn preview(lib: &Library, ids: &[i64], adj: &DateAdjustment) -> Result<Vec<A
             continue;
         }
         if let Some(it) = load_item(lib, *id)? {
-            // Con la fecha del nombre, una versión extra toma la de su maestro, igual que al
-            // aplicar el ajuste.
+            // With the date from the name, an extra version takes its master's, just as when
+            // applying the adjustment.
             let source = match (adj.master_drives_family(), it.family_id, it.is_master) {
                 (true, Some(fid), false) => family_master(lib, fid)?,
                 _ => None,

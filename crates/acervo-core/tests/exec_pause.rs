@@ -1,7 +1,7 @@
-//! Pausa de la importación (ADR-0017, ADR-0018): se detiene entre unidades, nunca a mitad de
-//! una copia; lo que estaba en curso termina con su verificación, reanuda donde quedó y
-//! cancelar en pausa termina limpio. Toda espera está acotada para que una regresión haga
-//! fallar la prueba en vez de colgarla.
+//! Import pause (ADR-0017, ADR-0018): it stops between units, never in the middle of
+//! a copy; what was in progress finishes with its verification, resumes where it left off and
+//! cancelling while paused ends cleanly. Every wait is bounded so that a regression makes
+//! the test fail instead of hanging it.
 
 mod exec_support;
 
@@ -33,7 +33,7 @@ fn ten(env: &Env) -> PlanBuilder {
     b
 }
 
-/// Corre la importación (con los hilos por defecto) en otro hilo.
+/// Runs the import (with the default threads) in another thread.
 fn spawn<F: FsOps + 'static>(env: &Arc<Env>, b: &Arc<PlanBuilder>, fs: &Arc<F>, cancel: &Arc<Cancel>) -> mpsc::Receiver<ImportReport> {
     let (tx, rx) = mpsc::channel();
     let (env, b, fs, cancel) = (env.clone(), b.clone(), fs.clone(), cancel.clone());
@@ -60,8 +60,8 @@ fn wait_until(what: &str, cond: impl Fn() -> bool) {
     }
 }
 
-/// Arranca con la compuerta cerrada, espera a que los cuatro hilos tengan su copia en curso
-/// (pendiente en el diario), pausa y abre la compuerta: esas cuatro terminan.
+/// Starts with the gate closed, waits for the four threads to have their copy in progress
+/// (pending in the journal), pauses and opens the gate: those four finish.
 fn start_and_pause_with_four_in_flight(env: &Arc<Env>, cancel: &Arc<Cancel>) -> mpsc::Receiver<ImportReport> {
     let b = Arc::new(ten(env));
     let fs = Arc::new(ParFs { gate: Gate::new(false), ..Default::default() });
@@ -94,7 +94,7 @@ fn pause_finishes_what_is_in_progress_and_resume_continues_from_there() {
     let env = Arc::new(Env::new());
     let cancel = Arc::new(Cancel::new(false));
     let rx = start_and_pause_with_four_in_flight(&env, &cancel);
-    // Lo que estaba en curso quedó completo y verificado; nada a medias, nada nuevo.
+    // What was in progress is complete and verified; nothing half-done, nothing new.
     let snap = snapshot(env.lib.root());
     assert!(snap.keys().all(|k| !k.contains("parcial")), "{snap:?}");
     std::thread::sleep(QUIET);

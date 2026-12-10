@@ -1,4 +1,4 @@
-//! Pruebas de la caché persistente del análisis (ADR-0017).
+//! Tests of the persistent analysis cache (ADR-0017).
 
 use super::*;
 use crate::model::{CompanionKind, DateTime};
@@ -45,7 +45,7 @@ fn metadata_round_trips_exactly() {
     assert_eq!(meta_from_json(&meta_to_json(&m)), Some(m.clone()));
     let mut empty = MediaMeta::empty(Format::Mp4);
     assert_eq!(meta_from_json(&meta_to_json(&empty)), Some(empty.clone()));
-    // Todas las fuentes de fecha y todos los formatos sobreviven.
+    // All date sources and all formats survive.
     for (o, _) in ORIGINS {
         empty.capture = Some(ts(o, TimeBasis::Utc));
         assert_eq!(meta_from_json(&meta_to_json(&empty)).unwrap().capture, empty.capture);
@@ -146,11 +146,11 @@ fn hit_only_when_path_size_and_mtime_match() {
     let got = c.get(&f, &e.thumbs).expect("misma ruta, tamaño y fecha");
     same(&got, &a);
     assert_eq!(got.content_id, 0, "content_id lo asigna dedupe, nunca la caché");
-    // La ruta se compara normalizada (mayúsculas y separadores de Windows).
+    // The path is compared normalized (Windows uppercase/lowercase and separators).
     let mut upper = f.clone();
     upper.path = PathBuf::from(f.path.to_string_lossy().to_uppercase().replace('\\', "/"));
     assert!(c.get(&upper, &e.thumbs).is_some());
-    // Cualquier cambio de tamaño o fecha obliga a releer.
+    // Any change of size or date forces a reread.
     assert!(c.get(&SourceFile { size: 1001, ..f.clone() }, &e.thumbs).is_none());
     assert!(c.get(&SourceFile { mtime: Some(1_600_000_001), ..f.clone() }, &e.thumbs).is_none());
     assert!(c.get(&SourceFile { mtime: None, ..f.clone() }, &e.thumbs).is_none());
@@ -192,7 +192,7 @@ fn results_are_written_in_batches_and_survive_a_hard_close() {
     for i in 0..BATCH + 3 {
         c.put(&analyzed(file(&e.src, &format!("f{i}.jpg"), 10, Some(1)), (i % 250) as u8, false), false);
     }
-    // Cierre abrupto: sin `flush` ni `Drop`. Lo del lote completo ya está en disco.
+    // Abrupt shutdown: no `flush` and no `Drop`. What belongs to the full batch is already on disk.
     std::mem::forget(c);
     let c = AnalysisCache::open(&e.db).unwrap();
     assert_eq!(c.len(), BATCH);

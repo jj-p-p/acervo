@@ -1,4 +1,4 @@
-//! Pruebas de familias y política de conservación (ADR-0015, ADR-0016).
+//! Tests of families and retention policy (ADR-0015, ADR-0016).
 
 use super::*;
 
@@ -21,8 +21,8 @@ const LR: &str = "C:/lr/DSC01234-Edit.jpg";
 const PS: &str = "C:/ps/copia web.jpg";
 const S: &str = "2019/03/2019-03-12 18.42.07";
 
-/// La familia del ejemplo del usuario: un RAW, su JPG gemelo, un export del RAW (Lightroom, a
-/// resolución completa) y un export del JPG (Photoshop, reducido para la web).
+/// The family of the user's example: a RAW, its twin JPG, an export of the RAW (Lightroom, at
+/// full resolution) and an export of the JPG (Photoshop, reduced for the web).
 fn family() -> Vec<Analyzed> {
     vec![
         sw(px(raw(RAW, 1, d0()), 6024, 4024), CAM),
@@ -74,7 +74,7 @@ fn run(p: RetentionPolicy) -> Plan {
     run_with(&family(), |d| d.policy = p)
 }
 
-/// Destino si entra, o "clase -> guardián" si queda como clon.
+/// Destination if it enters, or "class -> keeper" if it stays as a clone.
 fn outcome(p: &Plan, src: &str) -> String {
     match &entry(p, src).action {
         PlanAction::Import { dest_rel, .. } => dest_rel.clone(),
@@ -100,7 +100,7 @@ fn preset_only_the_best() {
     assert_eq!(p.summary.exports, 2);
     let clone_bytes: u64 = family()[1..].iter().map(|a| a.file.size).sum();
     assert_eq!(p.summary.clone_bytes, clone_bytes);
-    // La política por defecto es esta misma.
+    // The default policy is this same one.
     assert_eq!(outcomes(&run(RetentionPolicy::default())), outcomes(&p));
 }
 
@@ -138,13 +138,13 @@ fn preset_every_version() {
 
 #[test]
 fn only_jpg_without_a_jpg_keeps_the_raw() {
-    // Sin JPG de cámara ni exportación, el RAW va antes que la reducida en la prioridad.
+    // Without a camera JPG or export, the RAW goes before the reduced one in priority.
     let wa = visual(px(file("C:/wa/IMG-20190312-WA0001.jpg", 9), 1600, 1068), H ^ 0b1, 1600, 1068);
     let an = vec![sw(px(raw(RAW, 1, d0()), 6024, 4024), CAM), wa];
     let p = run_with(&an, |d| d.policy = only_jpg());
     assert_eq!(outcome(&p, RAW), format!("{S}.arw"));
     assert_eq!(outcome(&p, "C:/wa/IMG-20190312-WA0001.jpg"), format!("Resized -> {RAW}"));
-    // Un RAW sin familia entra siempre.
+    // A RAW without a family always enters.
     let p = run_with(&an[..1], |d| d.policy = only_jpg());
     assert_eq!(outcome(&p, RAW), format!("{S}.arw"));
     assert!(entry(&p, RAW).family.is_none());
@@ -161,7 +161,7 @@ fn max_extras_counts_the_always_versions() {
     assert_eq!(o[3], format!("Export -> {RAW}"));
     let o = outcomes(&run(mk(None)));
     assert_eq!(o[3], format!("{S} (export 2).jpg"));
-    // `always` se respeta aunque exceda el cupo.
+    // `always` is respected even if it exceeds the quota.
     let o = outcomes(&run(policy(STD, [Always; 4], Some(0))));
     assert_eq!(o[3], format!("{S} (export 2).jpg"));
 }
@@ -172,7 +172,7 @@ fn force_clone_never_leaves_a_family_without_versions() {
         d.force_clone.insert(0);
     });
     assert_eq!(outcome(&p, RAW), format!("{S}.arw"));
-    // Si hay otra versión conservada, el clon forzado se respeta y ella pasa a ser maestro.
+    // If there is another kept version, the forced clone is respected and it becomes the master.
     let p = run_with(&family(), |d| {
         d.policy = raw_plus_jpg();
         d.force_clone.insert(0);
@@ -239,7 +239,7 @@ fn identical_copies_of_members_are_duplicates_and_belong_to_the_family() {
     assert_eq!(outcome(&p, "D:/respaldo/DSC01234.ARW"), format!("Duplicate -> {RAW}"));
     assert_eq!(outcome(&p, "D:/respaldo/DSC01234.JPG"), format!("Duplicate -> {JPG}"));
     assert_eq!(entry(&p, "D:/respaldo/DSC01234.JPG").family.unwrap().kind, CameraJpeg);
-    // Copia de un clon: hereda la clase del clon y apunta al maestro.
+    // Copy of a clone: it inherits the clone's class and points to the master.
     let p = run_with(&an, |d| d.policy = only_best());
     assert_eq!(outcome(&p, "D:/respaldo/DSC01234.JPG"), format!("RawTwin -> {RAW}"));
 }
@@ -262,7 +262,7 @@ fn whatsapp_copy_of_a_large_jpg_is_resized() {
     let p = plan(&[master, wa]);
     assert_eq!(outcome(&p, "C:/wa/IMG-20190312-WA0007.jpg"), "Resized -> C:/cam/DSC9.JPG");
     assert_eq!(p.summary.resized, 1);
-    // Misma resolución: no es reducida.
+    // Same resolution: it is not reduced.
     let master = sw(px(visual(exif(file("C:/cam/DSC9.JPG", 1), d0(), Some("SONY"), Some("ILCE-6000")), H, 6000, 4000), 6000, 4000), CAM);
     let same = px(visual(file("C:/wa/x.jpg", 2), H ^ 0b111, 6000, 4000), 6000, 4000);
     assert!(matches!(entry(&plan(&[master, same]), "C:/wa/x.jpg").action, PlanAction::Import { .. }));
@@ -281,7 +281,7 @@ fn companion_of_a_clone_stays_out_and_is_never_a_clone() {
     let mut an = family();
     an.push(file("C:/lr/DSC01234-Edit.xmp", 50));
     let p = plan(&an);
-    // Revisión, hallazgo 3: queda en su lugar con su propia razón (apunta a su principal).
+    // Review, finding 3: it stays in place with its own reason (points to its primary).
     assert_eq!(outcome(&p, "C:/lr/DSC01234-Edit.xmp"), format!("CompanionOfExcluded -> {LR}"));
     let p = run_with(&an, |d| d.policy = everything());
     assert_eq!(dest(&p, "C:/lr/DSC01234-Edit.xmp"), format!("{S} (export).xmp"));
@@ -321,7 +321,7 @@ fn export_and_resized_distance_bounds() {
     assert_eq!(outcome(&plan(&[m(), exp(H ^ 0xFFF)]), "C:/e/x.jpg"), "Export -> C:/cam/A.JPG");
     assert!(matches!(entry(&plan(&[m(), exp(H ^ 0x1FFF)]), "C:/e/x.jpg").action, PlanAction::Import { .. }));
     let wa = |h: u64| px(visual(file("C:/wa/y.jpg", 3), h, 1600, 1067), 1600, 1067);
-    // El maestro tiene fecha EXIF: el umbral de reescalada es 3 (revisión, hallazgo 6).
+    // The master has an EXIF date: the rescaled threshold is 3 (review, finding 6).
     assert_eq!(outcome(&plan(&[m(), wa(H ^ 0x7)]), "C:/wa/y.jpg"), "Resized -> C:/cam/A.JPG");
     assert!(matches!(entry(&plan(&[m(), wa(H ^ 0xF)]), "C:/wa/y.jpg").action, PlanAction::Import { .. }));
 }
@@ -387,9 +387,9 @@ fn only_the_family_master_entry_is_flagged_master() {
     assert_eq!(entry(&p, "D:/respaldo/DSC01234.ARW").family.unwrap().kind, Raw);
 }
 
-/// Paridad con la interfaz: los mismos casos que `src/lib/retention.test.ts` evalúa con la
-/// réplica en TypeScript de la regla de ADR-0016. Si una de las dos implementaciones cambia y
-/// la otra no, falla alguna de las dos pruebas.
+/// Parity with the interface: the same cases that `src/lib/retention.test.ts` evaluates with the
+/// TypeScript replica of the ADR-0016 rule. If one of the two implementations changes and
+/// the other does not, one of the two tests fails.
 #[test]
 fn retention_matches_the_interface_cases() {
     #[derive(serde::Deserialize)]
@@ -403,7 +403,7 @@ fn retention_matches_the_interface_cases() {
     }
     let cases: Vec<Case> = serde_json::from_str(include_str!("../../../../../src/lib/retention-cases.json")).unwrap();
     assert!(cases.len() >= 10);
-    // Mismo orden que EXAMPLE_FAMILY: 0 RAW, 1 JPG, 2 export del RAW, 3 export del JPG.
+    // Same order as EXAMPLE_FAMILY: 0 RAW, 1 JPG, 2 export of the RAW, 3 export of the JPG.
     let srcs = [RAW, JPG, LR, PS];
     for c in cases {
         let p = run_with(&family(), |d| {

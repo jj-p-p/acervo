@@ -1,17 +1,17 @@
-//! Eliminar clones (ADR-0014, ADR-0015): el ÚNICO lugar, junto con mover entre volúmenes,
-//! donde Acervo elimina archivos del usuario.
+//! Delete clones (ADR-0014, ADR-0015): the ONLY place, together with moving across volumes,
+//! where Acervo deletes user files.
 //!
-//! Dos pasos:
-//! 1. [`release_stage`] (deshacible con `execute::undo_batch`): cada candidato de un lote de
-//!    importación terminado se verifica **en ese momento** (duplicados y originales ya
-//!    copiados: comparación byte a byte con su copia en la biblioteca; gemelos, exportaciones,
-//!    reescaladas y parecidas: el maestro sigue en la biblioteca con su hash y el clon no
-//!    cambió) y se traslada con un renombre en su mismo volumen a
-//!    `<raíz del volumen>\Acervo - clones por eliminar\<lote>\<clase>\<ruta>`.
-//! 2. [`release_delete`]: solo si el usuario confirma la cantidad exacta, cada archivo
-//!    preparado se vuelve a verificar y recién entonces se elimina, uno a uno, sin
-//!    recursión. La salvaguarda solo permite eliminar dentro de la carpeta de preparación de
-//!    ese lote y solo archivos que el diario registra como preparados por ese lote.
+//! Two steps:
+//! 1. [`release_stage`] (undoable with `execute::undo_batch`): each candidate of a finished
+//!    import batch is verified **at that moment** (duplicates and originals already
+//!    copied: byte-by-byte comparison with their copy in the library; twins, exports,
+//!    rescaled and look-alikes: the master is still in the library with its hash and the clone
+//!    did not change) and is moved with a rename on its same volume to
+//!    `<volume root>\Acervo - clones por eliminar\<batch>\<class>\<path>`.
+//! 2. [`release_delete`]: only if the user confirms the exact count, each staged
+//!    file is verified again and only then deleted, one by one, without
+//!    recursion. The safeguard only allows deleting inside the staging folder of
+//!    that batch and only files the journal records as staged by that batch.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -25,26 +25,26 @@ use crate::library::Library;
 use crate::model::{Cancel, Hash32, Progress};
 use crate::platform::FsOps;
 
-/// Nombre de la carpeta de preparación en la raíz de cada volumen.
+/// Name of the staging folder at the root of each volume.
 pub const STAGING_DIR: &str = "Acervo - clones por eliminar";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseClass {
-    /// Originales que quedaron en su lugar al importar en modo copiar: su contenido idéntico
-    /// está en la biblioteca.
+    /// Originals left in place when importing in copy mode: their identical content
+    /// is in the library.
     InLibrary,
-    /// Copias idénticas byte a byte de un maestro (incluye "ya en la biblioteca").
+    /// Byte-identical copies of a master (includes "already in the library").
     Duplicates,
     /// JPG gemelos de un RAW conservado.
     RawTwins,
-    /// RAW descartados porque se conservó su JPG (ajuste "Solo el JPG", ADR-0016).
+    /// RAW discarded because its JPG was kept ("Solo el JPG" setting, ADR-0016).
     RawDiscarded,
-    /// Exportaciones o ediciones derivadas del maestro.
+    /// Exports or edits derived from the master.
     Exports,
-    /// Versiones reescaladas o recomprimidas del maestro.
+    /// Rescaled or recompressed versions of the master.
     Resized,
-    /// Parecidas descartadas por el usuario.
+    /// Look-alikes dismissed by the user.
     NearDiscarded,
 }
 
@@ -75,7 +75,7 @@ impl ReleaseClass {
         ALL_CLASSES.into_iter().find(|c| c.as_str() == s)
     }
 
-    /// Carpeta dentro de la preparación.
+    /// Folder inside the staging area.
     fn dir(self) -> &'static str {
         match self {
             ReleaseClass::InLibrary => "originales ya copiados",
@@ -88,13 +88,13 @@ impl ReleaseClass {
         }
     }
 
-    /// `true` si el contenido idéntico está en la biblioteca (se verifica byte a byte); si no,
-    /// se verifica que el maestro siga en la biblioteca con su hash.
+    /// `true` if the identical content is in the library (verified byte by byte); otherwise,
+    /// it is verified that the master is still in the library with its hash.
     fn identical_in_library(self) -> bool {
         matches!(self, ReleaseClass::InLibrary | ReleaseClass::Duplicates)
     }
 
-    /// Motivo de exclusión del plan que corresponde a la clase (no aplica a `InLibrary`).
+    /// Plan exclusion reason corresponding to the class (does not apply to `InLibrary`).
     fn reasons(self) -> &'static [&'static str] {
         match self {
             ReleaseClass::InLibrary => &[],
@@ -108,21 +108,21 @@ impl ReleaseClass {
     }
 }
 
-/// Original que se podría liberar.
+/// Original that could be freed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseCandidate {
     pub original: String,
     pub size: u64,
     pub class: ReleaseClass,
-    /// Hash del original según el lote.
+    /// Hash of the original according to the batch.
     #[serde(serialize_with = "ser_hash")]
     pub hash: Hash32,
-    /// Ítem de la biblioteca que se conserva.
+    /// Library item that is kept.
     pub keeper_item_id: i64,
     #[serde(serialize_with = "ser_hash")]
     pub keeper_hash: Hash32,
-    /// Archivo de la biblioteca contra el que se verifica (relativo, `/`).
+    /// Library file it is verified against (relative, `/`).
     #[serde(skip)]
     pub keeper_rel: String,
 }
@@ -131,20 +131,20 @@ fn ser_hash<S: serde::Serializer>(h: &Hash32, s: S) -> std::result::Result<S::Ok
     s.serialize_str(&h.to_hex())
 }
 
-/// Clones de un mismo maestro, para revisarlos juntos.
+/// Clones of the same master, to review them together.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseGroup {
     pub keeper_item_id: i64,
     #[serde(serialize_with = "ser_hash")]
     pub keeper_hash: Hash32,
-    /// Ruta del maestro en la biblioteca (relativa, `/`).
+    /// Path of the master in the library (relative, `/`).
     pub keeper_rel: String,
     pub clones: Vec<ReleaseCandidate>,
 }
 
-/// Agrupa los candidatos por el maestro que se conserva. Los grupos van en el orden de la
-/// biblioteca (por ruta, que empieza por la fecha) y los clones de cada grupo, por ruta.
+/// Groups the candidates by the master that is kept. Groups follow the library
+/// order (by path, which starts with the date) and the clones of each group, by path.
 pub fn group_by_keeper(candidates: Vec<ReleaseCandidate>) -> Vec<ReleaseGroup> {
     let mut by_keeper: BTreeMap<(String, i64), Vec<ReleaseCandidate>> = BTreeMap::new();
     for c in candidates {
@@ -170,7 +170,7 @@ pub struct ReleaseClassSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VolumeBytes {
-    /// Clase de los candidatos sumados: la interfaz suma solo las clases elegidas.
+    /// Class of the added candidates: the interface adds only the chosen classes.
     pub class: ReleaseClass,
     pub volume: String,
     pub bytes: u64,
@@ -195,8 +195,8 @@ pub struct ReleaseReport {
     pub cancelled: bool,
 }
 
-/// Raíz de volumen por la letra o el recurso UNC de la ruta (`D:\x\y` → `D:\`). En
-/// producción se puede inyectar `GetVolumePathNameW` (puntos de montaje).
+/// Volume root by the drive letter or UNC resource of the path (`D:\x\y` → `D:\`). In
+/// production `GetVolumePathNameW` (mount points) can be injected.
 pub fn path_volume_root(p: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for c in p.components() {
@@ -212,8 +212,8 @@ pub fn path_volume_root(p: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Ruta debajo de la raíz del volumen (sin la letra): `D:\Fotos\x.jpg` con raíz `D:\` →
-/// `Fotos\x.jpg`. `None` si `p` no está dentro de `root` o tiene `..`.
+/// Path below the volume root (without the letter): `D:\Fotos\x.jpg` with root `D:\` →
+/// `Fotos\x.jpg`. `None` if `p` is not inside `root` or has `..`.
 fn under_root(p: &Path, root: &Path) -> Option<PathBuf> {
     let rest = p.strip_prefix(root).ok()?;
     if rest.as_os_str().is_empty() || rest.components().any(|c| !matches!(c, Component::Normal(_))) {
@@ -236,21 +236,21 @@ fn import_batch_done(lib: &Library, batch: i64) -> Result<()> {
     }
 }
 
-/// `true` si la extensión de la ruta es de un medio (imagen, RAW o video).
+/// `true` if the path's extension is that of a media file (image, RAW or video).
 fn is_media_path(p: &str) -> bool {
     let ext = Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     matches!(crate::scan::classify(&ext), crate::model::FileClass::Media(_))
 }
 
-/// Candidatos de las clases pedidas de un lote de importación terminado. Excluye lo que ya
-/// está en una preparación activa o se eliminó.
+/// Candidates of the requested classes of a finished import batch. Excludes what is already
+/// in an active staging or was deleted.
 pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseClass]) -> Result<Vec<ReleaseCandidate>> {
     import_batch_done(lib, import_batch)?;
     let conn = lib.db().conn();
     let mut out = Vec::new();
 
     if classes.contains(&ReleaseClass::InLibrary) {
-        // Importados por copia cuyo original sigue en su lugar (no se movió entre volúmenes).
+        // Imported by copy whose original is still in place (not moved across volumes).
         let mut stmt = conn.prepare(
             "SELECT o.src, o.size, o.hash, o.item_id,
                     COALESCE(c.rel_path, i.rel_path), COALESCE(c.hash, i.hash)
@@ -278,8 +278,8 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
     }
 
     if classes.contains(&ReleaseClass::Duplicates) {
-        // Cualquier ítem con el mismo hash tiene el mismo contenido (se verifica byte a byte
-        // al preparar y al eliminar).
+        // Any item with the same hash has the same content (verified byte by byte
+        // when staging and when deleting).
         let mut stmt = conn.prepare(
             "SELECT e.path, e.hash,
                     (SELECT i.id FROM items i WHERE i.hash = e.hash AND i.pending = 0 ORDER BY i.id LIMIT 1),
@@ -324,8 +324,8 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
         if !classes.contains(&class) {
             continue;
         }
-        // El maestro es el ítem que este mismo lote trajo desde la ruta del conservado. El
-        // tamaño del clon se lee del disco (el clon no tiene operación en el diario).
+        // The master is the item this same batch brought from the kept file's path. The
+        // clone's size is read from disk (the clone has no operation in the journal).
         for reason in class.reasons() {
             let mut stmt = conn.prepare(
                 "SELECT e.path, e.hash, i.id, i.rel_path, i.hash
@@ -351,15 +351,15 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
         }
     }
 
-    // Fuera lo que ya está preparado (y no deshecho) o eliminado en otra liberación.
+    // Out go those already staged (and not undone) or deleted in another release.
     let mut busy = conn.prepare(
         "SELECT 1 FROM ops o JOIN batches b ON b.id = o.batch_id
          WHERE b.kind = 'release' AND o.kind = 'stage' AND o.state = 'done' AND o.src = ?1 LIMIT 1",
     )?;
     let mut filtered = Vec::with_capacity(out.len());
     for c in out {
-        // Solo medios: un compañero (.xmp, .aae, XML, .thm, .srt) nunca se propone para
-        // eliminar, aunque algún registro lo trajera (revisión, hallazgo 3).
+        // Media only: a companion (.xmp, .aae, XML, .thm, .srt) is never proposed for
+        // deletion, even if some record brought it (review, finding 3).
         if !is_media_path(&c.original) {
             continue;
         }
@@ -367,8 +367,8 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
             filtered.push(c);
         }
     }
-    // El tamaño de los clones sin operación en el diario se lee del disco, ya sin la base
-    // bloqueada: en discos mecánicos son miles de lecturas de metadatos.
+    // The size of clones without an operation in the journal is read from disk, now with the database
+    // unlocked: on mechanical disks that is thousands of metadata reads.
     drop(busy);
     drop(conn);
     for c in &mut filtered {
@@ -379,7 +379,7 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
     Ok(filtered)
 }
 
-/// Resumen por clase y por volumen, para que el usuario elija.
+/// Summary per class and per volume, for the user to choose.
 pub fn release_overview(lib: &Library, import_batch: i64) -> Result<ReleaseOverview> {
     let all = release_candidates(lib, import_batch, &ALL_CLASSES)?;
     let mut classes: BTreeMap<ReleaseClass, (u64, u64)> = BTreeMap::new();
@@ -401,7 +401,7 @@ pub fn release_overview(lib: &Library, import_batch: i64) -> Result<ReleaseOverv
     })
 }
 
-/// Verificación que exige cada clase, en el momento de llamarla.
+/// Verification each class requires, at the moment of calling it.
 fn verify(lib: &Library, fs: &dyn FsOps, original: &Path, class: ReleaseClass, keeper_rel: &str, keeper_hash: Hash32, hash: Hash32) -> std::result::Result<(), String> {
     let keeper = lib.abs(keeper_rel);
     if !fs.exists(&keeper) {
@@ -428,8 +428,8 @@ fn verify(lib: &Library, fs: &dyn FsOps, original: &Path, class: ReleaseClass, k
     }
 }
 
-/// Paso 1: preparar. `volume_root` da la raíz del volumen de una ruta (inyectable para
-/// pruebas; en producción, `path_volume_root` o `GetVolumePathNameW`).
+/// Step 1: stage. `volume_root` gives the volume root of a path (injectable for
+/// tests; in production, `path_volume_root` or `GetVolumePathNameW`).
 pub fn release_stage(
     lib: &Library,
     import_batch: i64,
@@ -455,7 +455,7 @@ pub fn release_stage(
     let mut bytes_done = 0u64;
     cancel.info(&format!("Preparar clones: {total} candidatos"));
     for (seq, c) in candidates.iter().enumerate() {
-        // Pausa y cancelación entre archivos.
+        // Pause and cancellation between files.
         if !cancel.wait_if_paused() {
             report.cancelled = true;
             break;
@@ -547,7 +547,7 @@ pub fn release_stage(
     Ok(report)
 }
 
-/// Archivo preparado y todavía no eliminado.
+/// Staged file not yet deleted.
 struct Staged {
     seq: i64,
     original: String,
@@ -557,7 +557,7 @@ struct Staged {
     item: i64,
     class: ReleaseClass,
     keeper_rel: String,
-    /// Tamaño del maestro según la biblioteca (`None` si el ítem ya no existe).
+    /// Size of the master according to the library (`None` if the item no longer exists).
     keeper_size: Option<u64>,
 }
 
@@ -609,24 +609,24 @@ fn staged_files(lib: &Library, batch: i64) -> Result<Vec<Staged>> {
     Ok(out)
 }
 
-/// Estado de un lote de liberación: lo que sigue preparado esperando la eliminación
-/// definitiva y lo que ya se eliminó. Permite terminar otro día una preparación.
+/// State of a release batch: what remains staged awaiting final
+/// deletion and what was already deleted. It lets a staging be finished another day.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleasePending {
     pub release_batch_id: i64,
-    /// Lote de importación del que salieron los clones.
+    /// Import batch the clones came from.
     pub import_batch_id: i64,
-    /// Archivos preparados (trasladados) que todavía no se eliminaron ni se devolvieron.
+    /// Staged (moved) files not yet deleted or returned.
     pub staged: u64,
     pub staged_bytes: u64,
-    /// Archivos ya eliminados definitivamente.
+    /// Files already permanently deleted.
     pub deleted: u64,
     pub deleted_bytes: u64,
 }
 
-/// Lotes de liberación con algo preparado o eliminado, del más nuevo al más viejo. Solo lee
-/// el diario: no toca ningún archivo. Los lotes deshechos o todavía en curso no aparecen.
+/// Release batches with something staged or deleted, from newest to oldest. It only reads
+/// the journal: it touches no file. Undone batches or those still in progress do not appear.
 pub fn release_pending(lib: &Library) -> Result<Vec<ReleasePending>> {
     let conn = lib.db().conn();
     let mut stmt = conn.prepare(
@@ -663,7 +663,7 @@ pub fn release_pending(lib: &Library) -> Result<Vec<ReleasePending>> {
     Ok(out)
 }
 
-/// `true` si `path` se preparó en `batch` y luego se eliminó definitivamente.
+/// `true` if `path` was staged in `batch` and later permanently deleted.
 pub fn was_deleted(lib: &Library, batch: i64, path: &str) -> Result<bool> {
     let n: i64 = lib.db().conn().query_row(
         "SELECT COUNT(*) FROM ops WHERE batch_id = ?1 AND kind = 'delete' AND state = 'done' AND src = ?2",
@@ -673,9 +673,9 @@ pub fn was_deleted(lib: &Library, batch: i64, path: &str) -> Result<bool> {
     Ok(n > 0)
 }
 
-/// Salvaguarda de la eliminación: `path` debe estar registrado como destino de `stage` del
-/// lote, y su ruta canonicalizada debe quedar dentro de la carpeta de preparación de ese
-/// lote (`...\Acervo - para liberar\<lote>`), también canonicalizada.
+/// Deletion safeguard: `path` must be registered as the `stage` destination of the
+/// batch, and its canonicalized path must be inside that batch's staging folder
+/// (`...\Acervo - para liberar\<batch>`), also canonicalized.
 pub fn check_deletable(lib: &Library, batch: i64, path: &str) -> Result<PathBuf> {
     let staging: Option<String> = lib
         .db()
@@ -710,16 +710,16 @@ pub fn check_deletable(lib: &Library, batch: i64, path: &str) -> Result<PathBuf>
     Ok(PathBuf::from(path))
 }
 
-/// `AAAA-MM-DDThh:mm:ssZ` (como lo escribe [`now_iso`]) en segundos Unix.
+/// `YYYY-MM-DDThh:mm:ssZ` (as [`now_iso`] writes it) to Unix seconds.
 fn started_at_unix(s: &str) -> Option<i64> {
     let (date, z) = s.split_at_checked(19)?;
     (z == "Z").then_some(())?;
     crate::db::parse_capture(date).map(|d| d.to_unix())
 }
 
-/// Segunda verificación de un archivo preparado (ADR-0026). La preparación ya comparó su
-/// contenido con el del maestro; aquí basta con que ninguno de los dos haya cambiado desde
-/// que empezó: mismo tamaño y sin modificaciones posteriores, la regla de ADR-0019.
+/// Second verification of a staged file (ADR-0026). The staging already compared its
+/// content with the master's; here it is enough that neither of them has changed since
+/// it started: same size and no later modifications, the rule of ADR-0019.
 fn unchanged_since_staging(lib: &Library, fs: &dyn FsOps, path: &Path, s: &Staged, since: i64) -> std::result::Result<(), String> {
     let clone = fs.file_stamp(path).map_err(|e| format!("no se pudo leer: {e}"))?;
     if clone.size != s.size {
@@ -741,12 +741,12 @@ fn unchanged_since_staging(lib: &Library, fs: &dyn FsOps, path: &Path, s: &Stage
     Ok(())
 }
 
-/// Archivos por grupo al eliminar: el diario se escribe una vez por grupo y no dos por
-/// archivo, que en un disco mecánico costaba ~75 ms por archivo (ADR-0026).
+/// Files per group when deleting: the journal is written once per group and not twice per
+/// file, which on a mechanical disk cost ~75 ms per file (ADR-0026).
 const DELETE_CHUNK: usize = 200;
 
-/// Paso 2: eliminar definitivamente lo preparado en `release_batch`. `confirm_count` es la
-/// cantidad que escribió el usuario; si no coincide, no se elimina nada.
+/// Step 2: permanently delete what was staged in `release_batch`. `confirm_count` is the
+/// count the user typed; if it does not match, nothing is deleted.
 pub fn release_delete(
     lib: &Library,
     release_batch: i64,
@@ -790,7 +790,7 @@ pub fn release_delete(
     cancel.info(&format!("Eliminar definitivamente: {total} archivos preparados"));
     let mut n = 0u64;
     'chunks: for chunk in staged.chunks(DELETE_CHUNK) {
-        // 1. Comprobar cada archivo del grupo (sin tocar nada todavía).
+        // 1. Check each file of the group (touching nothing yet).
         let mut ready: Vec<(&Staged, PathBuf)> = Vec::with_capacity(chunk.len());
         for s in chunk {
             if !cancel.wait_if_paused() {
@@ -807,15 +807,15 @@ pub fn release_delete(
                     continue;
                 }
             };
-            // Segunda verificación, justo antes de eliminar, sin releer (ADR-0026).
+            // Second verification, right before deleting, without rereading (ADR-0026).
             if let Err(why) = unchanged_since_staging(lib, fs, &path, s, staged_since) {
                 report.skipped.push(Problem { path: s.path.clone(), error: format!("no se elimina: {why}") });
                 continue;
             }
             ready.push((s, path));
         }
-        // 2. Anotar el grupo como pendiente en una sola transacción (ADR-0026): si la app se
-        //    corta antes del paso 4, la recuperación mira cuáles siguen en la preparación.
+        // 2. Note the group as pending in a single transaction (ADR-0026): if the app is
+        //    cut before step 4, recovery looks at which ones are still in the staging.
         let ops: Vec<i64> = {
             let mut conn = lib.db().conn();
             let tx = conn.transaction()?;
@@ -835,7 +835,7 @@ pub fn release_delete(
         };
         // 3. Eliminar.
         let results: Vec<std::io::Result<()>> = ready.iter().map(|(_, path)| fs.remove_file(path)).collect();
-        // 4. Confirmar el resultado del grupo en una sola transacción.
+        // 4. Commit the group's result in a single transaction.
         {
             let mut conn = lib.db().conn();
             let tx = conn.transaction()?;
@@ -880,15 +880,15 @@ pub fn release_delete(
     Ok(report)
 }
 
-/// Elimina carpetas VACÍAS de la preparación de `batch`, desde cada `dir` hacia arriba hasta
-/// la carpeta del lote inclusive (y `Acervo - para liberar` si quedó vacía). Nunca borra
-/// contenido: `remove_dir` falla si la carpeta tiene algo.
+/// Deletes EMPTY folders of the staging of `batch`, from each `dir` upward up to
+/// the batch folder inclusive (and `Acervo - para liberar` if it was left empty). It never deletes
+/// content: `remove_dir` fails if the folder has anything.
 pub fn prune_staging(_lib: &Library, batch: i64, dirs: &[PathBuf]) {
     let mut dirs = dirs.to_vec();
     dirs.sort();
     dirs.dedup();
     for d in dirs.iter().rev() {
-        // Ubica la carpeta del lote dentro de la ruta.
+        // Locates the batch folder within the path.
         let comps: Vec<_> = d.components().collect();
         let Some(pos) = comps.windows(2).position(|w| {
             w[0].as_os_str() == STAGING_DIR && w[1].as_os_str() == batch.to_string().as_str()

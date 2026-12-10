@@ -1,7 +1,7 @@
-//! Archivo XMP pareja (ADR-0008). Acervo nunca escribe dentro de una foto o un video: los
-//! metadatos del usuario van a la base y a `<raíz>.xmp`, que leen Lightroom, darktable y
-//! digiKam. Un `.xmp` que no escribió Acervo (sin `acervo:Owner="Acervo"`) no se toca: en
-//! ese caso se escribe `<raíz>.acervo.xmp`.
+//! Sidecar XMP file (ADR-0008). Acervo never writes inside a photo or a video: the user's
+//! metadata goes to the database and to `<stem>.xmp`, which Lightroom, darktable and
+//! digiKam read. An `.xmp` that Acervo did not write (without `acervo:Owner="Acervo"`) is not touched: in
+//! that case `<stem>.acervo.xmp` is written.
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ use crate::db::{date_source_from_str, parse_capture, Error, Result};
 use crate::library::Library;
 use crate::model::{DateSource, DateTime};
 
-/// Marca de propiedad que identifica los XMP escritos por Acervo.
+/// Ownership mark that identifies the XMPs written by Acervo.
 pub const OWNER_ATTR: &str = "acervo:Owner=\"Acervo\"";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,13 +20,13 @@ pub struct SidecarData {
     pub description: String,
     pub tags: Vec<String>,
     pub people: Vec<String>,
-    /// Fecha fijada o ajustada por el usuario (va a `exif:DateTimeOriginal`).
+    /// Date set or adjusted by the user (goes to `exif:DateTimeOriginal`).
     pub date: Option<DateTime>,
     pub city: Option<String>,
     pub country: Option<String>,
 }
 
-/// Escapa texto para contenido y atributos XML.
+/// Escapes text for XML content and attributes.
 pub fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -36,7 +36,7 @@ pub fn escape(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
-            // Caracteres de control no permitidos en XML 1.0: se omiten.
+            // Control characters not allowed in XML 1.0: they are omitted.
             c if (c as u32) < 0x20 && c != '\t' && c != '\n' && c != '\r' => {}
             c => out.push(c),
         }
@@ -44,7 +44,7 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-/// Inversa de [`escape`], más referencias numéricas.
+/// Inverse of [`escape`], plus numeric references.
 pub fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -137,19 +137,19 @@ pub fn render(data: &SidecarData) -> String {
     )
 }
 
-/// `true` si el XMP lo escribió Acervo.
+/// `true` if the XMP was written by Acervo.
 pub fn is_owned(xml: &str) -> bool {
     xml.contains(OWNER_ATTR)
 }
 
-/// Valor de una propiedad simple en forma de atributo (`ns:Name="v"`) o de elemento
+/// Value of a simple property as an attribute (`ns:Name="v"`) or as an element
 /// (`<ns:Name>v</ns:Name>`).
 fn simple(xml: &str, name: &str) -> Option<String> {
     let attr = format!("{name}=");
     let mut from = 0;
     while let Some(i) = xml[from..].find(&attr) {
         let at = from + i;
-        // Que no sea el final de otro nombre (p. ej. `xmp:Rating` dentro de `MicrosoftPhoto:xmp:Rating`).
+        // It must not be the end of another name (e.g. `xmp:Rating` inside `MicrosoftPhoto:xmp:Rating`).
         let ok_before = at == 0 || matches!(xml.as_bytes()[at - 1], b' ' | b'\n' | b'\r' | b'\t');
         let rest = &xml[at + attr.len()..];
         if ok_before {
@@ -168,7 +168,7 @@ fn simple(xml: &str, name: &str) -> Option<String> {
     Some(unescape(block.trim()))
 }
 
-/// Contenido entre `<name ...>` y `</name>`.
+/// Content between `<name ...>` and `</name>`.
 fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let open = format!("<{name}");
     let mut from = 0;
@@ -209,8 +209,8 @@ fn list_items(block: &str) -> Vec<String> {
     out
 }
 
-/// Lee un XMP (propio o de Lightroom/darktable/digiKam). Es tolerante: lo que no entiende
-/// lo ignora.
+/// Reads an XMP (own or from Lightroom/darktable/digiKam). It is tolerant: what it does not understand
+/// it ignores.
 pub fn parse(xml: &str) -> SidecarData {
     let rating = simple(xml, "xmp:Rating")
         .and_then(|r| r.trim().parse::<f64>().ok())
@@ -233,12 +233,12 @@ pub fn parse(xml: &str) -> SidecarData {
     }
 }
 
-/// Rutas candidatas del XMP de un medio: `<raíz>.xmp` y `<raíz>.acervo.xmp`.
+/// Candidate paths of a media file's XMP: `<stem>.xmp` and `<stem>.acervo.xmp`.
 pub fn sidecar_paths(media: &Path) -> (PathBuf, PathBuf) {
     (media.with_extension("xmp"), media.with_extension("acervo.xmp"))
 }
 
-/// Datos actuales del ítem para su XMP.
+/// Current data of the item for its XMP.
 pub fn sidecar_data(lib: &Library, item_id: i64) -> Result<(String, SidecarData)> {
     let row = lib
         .db()
@@ -285,7 +285,7 @@ pub fn sidecar_data(lib: &Library, item_id: i64) -> Result<(String, SidecarData)
     ))
 }
 
-/// Escribe (o reescribe) el XMP del ítem de forma atómica. Devuelve la ruta escrita.
+/// Writes (or rewrites) the item's XMP atomically. Returns the path written.
 pub fn write_sidecar(lib: &Library, item_id: i64) -> Result<PathBuf> {
     let (rel, data) = sidecar_data(lib, item_id)?;
     let media = lib.abs(&rel);
@@ -303,8 +303,8 @@ pub fn write_sidecar(lib: &Library, item_id: i64) -> Result<PathBuf> {
         f.write_all(render(&data).as_bytes())?;
         f.sync_all()?;
     }
-    // Reemplazar solo está permitido sobre un XMP propio (o inexistente); el ajeno nunca
-    // llega aquí porque se eligió `alt`. Se vuelve a comprobar justo antes por si apareció.
+    // Replacing is only allowed over an own XMP (or a nonexistent one); a foreign one never
+    // gets here because `alt` was chosen. It is checked again right before in case one appeared.
     if let Ok(bytes) = std::fs::read(&target) {
         if !is_owned(&String::from_utf8_lossy(&bytes)) {
             let _ = std::fs::remove_file(&tmp);
@@ -315,7 +315,7 @@ pub fn write_sidecar(lib: &Library, item_id: i64) -> Result<PathBuf> {
     Ok(target)
 }
 
-/// Escribe el XMP de varios ítems y devuelve los problemas sin detenerse.
+/// Writes the XMP of several items and returns the problems without stopping.
 pub fn write_sidecars(lib: &Library, ids: &[i64]) -> Vec<crate::execute::Problem> {
     let mut problems = Vec::new();
     for id in ids {
@@ -326,9 +326,9 @@ pub fn write_sidecars(lib: &Library, ids: &[i64]) -> Vec<crate::execute::Problem
     problems
 }
 
-/// Aplica a la base los metadatos de los `.xmp` de la biblioteca (reconstrucción tras
-/// perder la base): calificación, descripción, etiquetas y personas. Devuelve cuántos ítems
-/// se actualizaron.
+/// Applies to the database the metadata of the library's `.xmp` files (rebuild after
+/// losing the database): rating, description, tags and people. Returns how many items
+/// were updated.
 pub fn rebuild_from_sidecars(lib: &Library) -> Result<u64> {
     let items: Vec<(i64, String)> = {
         let conn = lib.db().conn();
@@ -346,7 +346,7 @@ pub fn rebuild_from_sidecars(lib: &Library) -> Result<u64> {
                 merged = Some(match merged {
                     None => d,
                     Some(mut m) => {
-                        // El propio de Acervo (alt) gana en lo que define.
+                        // Acervo's own (alt) wins on what it defines.
                         if d.rating > 0 {
                             m.rating = d.rating;
                         }

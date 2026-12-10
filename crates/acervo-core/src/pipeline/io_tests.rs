@@ -1,5 +1,5 @@
-//! Pruebas de la organización de E/S del análisis: lectores por disco, presupuesto de
-//! memoria, lectura única, cancelación, determinismo y avance por bytes.
+//! Tests of the analysis I/O organization: readers per disk, memory
+//! budget, single read, cancellation, determinism and progress by bytes.
 
 use super::*;
 use crate::model::{DateTime, MediaMeta, RgbImage};
@@ -10,26 +10,26 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 
-/// `FsOps` sobre `StdFs` que simula discos por carpeta de primer nivel (`ssd*`, `hdd*`,
-/// otra = desconocido), cuenta lecturas y aperturas, y puede demorar cada lectura.
+/// `FsOps` over `StdFs` that simulates disks by top-level folder (`ssd*`, `hdd*`,
+/// other = unknown), counts reads and opens, and can delay each read.
 #[derive(Default)]
 struct DiskFs {
     reads: AtomicUsize,
     hashes: AtomicUsize,
     device_queries: AtomicUsize,
-    /// Bytes leídos y todavía no entregados a la miniatura (lo controla `CountPlatform`).
+    /// Bytes read and not yet delivered to the thumbnail (controlled by `CountPlatform`).
     outstanding: Arc<AtomicU64>,
     peak: AtomicU64,
-    /// Semilla para demoras pseudoaleatorias por archivo (0 = sin demora).
+    /// Seed for pseudorandom per-file delays (0 = no delay).
     jitter_seed: u64,
-    /// Rutas leídas, en orden de lectura por disco.
+    /// Paths read, in per-disk read order.
     order: Mutex<Vec<PathBuf>>,
-    /// Pausa el trabajo al completar esa cantidad de lecturas (pruebas de pausa).
+    /// Pauses the job after completing that many reads (pause tests).
     pause_after: Option<(usize, Arc<Cancel>)>,
 }
 
 fn top_dir(p: &Path) -> String {
-    // .../<raíz temporal>/<disco>/...: el nombre de la carpeta que empieza con ssd/hdd/otro.
+    // .../<temp root>/<disk>/...: the folder name that starts with ssd/hdd/other.
     p.ancestors()
         .filter_map(|a| a.file_name())
         .map(|n| n.to_string_lossy().into_owned())
@@ -103,14 +103,14 @@ impl FsOps for DiskFs {
     }
 }
 
-/// `Platform` que cuenta qué camino se usó y puede ser lento (CPU ocupada).
+/// `Platform` that counts which path was used and can be slow (busy CPU).
 #[derive(Default)]
 struct CountPlatform {
     by_path: AtomicUsize,
     from_bytes: AtomicUsize,
     slow_ms: u64,
     outstanding: Option<Arc<AtomicU64>>,
-    /// Entra en pánico con los archivos cuyo primer byte es este (un códec roto).
+    /// Panics on files whose first byte is this one (a broken codec).
     panic_on: Option<u8>,
 }
 
@@ -174,7 +174,7 @@ fn source(path: &Path) -> SourceFile {
     SourceFile { path: path.to_path_buf(), size, mtime: Some(0), class: crate::scan::classify(&ext), ext }
 }
 
-/// Árbol con tres "discos" (SSD, HDD, desconocido), varias carpetas y contenidos repetidos.
+/// Tree with three "disks" (SSD, HDD, unknown), several folders and repeated contents.
 fn tree(root: &Path, per_disk: usize, size: usize) -> Vec<SourceFile> {
     let mut files = Vec::new();
     for disk in ["ssd0", "hdd0", "unk0"] {
@@ -229,7 +229,7 @@ fn groups_by_disk_with_one_reader_per_hdd_and_unknown() {
     assert_eq!(by_key["hdd0"].readers, HDD_READERS);
     assert_eq!(SSD_READERS, 4);
     assert_eq!(HDD_READERS, 1);
-    // Sin identidad de disco, se agrupa por unidad y cuenta como mecánico.
+    // Without a disk identity, it is grouped by drive and counts as mechanical.
     let unk = groups.iter().find(|g| g.key != "ssd0" && g.key != "hdd0").unwrap();
     assert_eq!(unk.readers, HDD_READERS);
     for g in &groups {
@@ -239,7 +239,7 @@ fn groups_by_disk_with_one_reader_per_hdd_and_unknown() {
         sorted.sort();
         assert_eq!(keys, sorted, "cada disco se recorre en orden de ruta");
     }
-    // Una consulta de disco por carpeta, no por archivo: 3 discos x 3 carpetas.
+    // One disk query per folder, not per file: 3 disks x 3 folders.
     assert_eq!(fs.device_queries.load(Ordering::SeqCst), 9);
 }
 
@@ -257,13 +257,13 @@ fn reads_each_file_once_and_never_rereads_it_for_hash_meta_or_thumbnail() {
     assert_eq!(a.analyzed.len(), 19);
     assert_eq!(fs.reads.load(Ordering::SeqCst), 19, "una lectura por archivo");
     assert_eq!(fs.hashes.load(Ordering::SeqCst), 0, "el hash sale del búfer, no de releer");
-    // Contenidos repetidos: la miniatura se genera una vez por contenido distinto y desde
-    // memoria; nunca por ruta.
+    // Repeated contents: the thumbnail is generated once per distinct content and from
+    // memory; never by path.
     assert_eq!(plat.by_path.load(Ordering::SeqCst), 0);
-    // Seis contenidos distintos (i % 7 con i < 6): al menos una miniatura por contenido; dos
-    // copias simultáneas pueden generarla dos veces, nunca ninguna.
+    // Six distinct contents (i % 7 with i < 6): at least one thumbnail per content; two
+    // simultaneous copies may generate it twice, never none.
     assert!(plat.from_bytes.load(Ordering::SeqCst) >= 6);
-    // El hash calculado desde el búfer es el mismo que el del archivo.
+    // The hash computed from the buffer is the same as the file's.
     for x in &a.analyzed {
         assert_eq!(x.hash, crate::hash::hash_file(&x.file.path).unwrap());
     }
@@ -276,7 +276,7 @@ fn large_files_are_hashed_by_streaming_and_thumbnailed_by_path() {
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(&p, [5u8, 6, 7]).unwrap();
     let fs = DiskFs::default();
-    // Tamaño declarado por encima del umbral: el lector no lo carga a memoria.
+    // Declared size above the threshold: the reader does not load it into memory.
     match read_payload(&p, READ_ONCE_MAX + 1, &fs).unwrap() {
         Payload::Streamed(h) => assert_eq!(h, crate::hash::hash_file(&p).unwrap()),
         Payload::Bytes(_) => panic!("un archivo grande no se lee entero"),
@@ -286,7 +286,7 @@ fn large_files_are_hashed_by_streaming_and_thumbnailed_by_path() {
         Payload::Bytes(b) => assert_eq!(b, vec![5, 6, 7]),
         Payload::Streamed(_) => panic!("hasta el umbral se lee entero"),
     }
-    // El procesamiento de un archivo en streaming genera la miniatura por ruta.
+    // Processing a file in streaming generates the thumbnail by path.
     let plat = CountPlatform::default();
     let lib = LibraryIndex::default();
     let thumbs = t.path().join("th");
@@ -310,9 +310,9 @@ fn large_files_are_hashed_by_streaming_and_thumbnailed_by_path() {
 #[test]
 fn memory_in_flight_stays_under_the_cap_when_the_cpu_is_slow() {
     let t = tempfile::tempdir().unwrap();
-    // 30 archivos de 10 KB en un SSD (4 lectores rápidos) y CPU lenta (1 hilo, 5 ms).
+    // 30 files of 10 KB on an SSD (4 fast readers) and a slow CPU (1 thread, 5 ms).
     let files: Vec<SourceFile> = tree(t.path(), 30, 10_000).into_iter().filter(|f| top_dir(&f.path) == "ssd0").collect();
-    // Contenidos únicos, para que cada uno genere miniatura (y descuente lo pendiente).
+    // Unique contents, so that each one generates a thumbnail (and discounts what is pending).
     for (i, f) in files.iter().enumerate() {
         let mut d = std::fs::read(&f.path).unwrap();
         d[0] = i as u8;
@@ -324,8 +324,8 @@ fn memory_in_flight_stays_under_the_cap_when_the_cpu_is_slow() {
     let a = ctx_run(files, &fs, &plat, &t.path().join("th"), 1, cap, &|_| {}, &Cancel::new(false));
     assert_eq!(a.analyzed.len(), 30);
     let peak = fs.peak.load(Ordering::SeqCst);
-    // Lo leído y no procesado nunca supera el tope (más un archivo en tránsito hacia la CPU,
-    // que ya se descontó del presupuesto pero no del contador de la prueba).
+    // What is read and not processed never exceeds the cap (plus one file in transit to the CPU,
+    // already discounted from the budget but not from the test's counter).
     assert!(peak <= cap + 10_000, "pico {peak} con tope {cap}");
     assert!(peak >= 20_000, "con 4 lectores rápidos el tope debe llenarse: pico {peak}");
 }
@@ -381,7 +381,7 @@ fn cancelling_stops_reading_quickly() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
-/// Huella comparable de un análisis.
+/// Comparable fingerprint of an analysis.
 fn fingerprint(a: &Analysis) -> Vec<(PathBuf, Hash32, Option<u64>, u32)> {
     a.analyzed.iter().map(|x| (x.file.path.clone(), x.hash, x.dhash, x.content_id)).collect()
 }
@@ -398,7 +398,7 @@ fn result_does_not_depend_on_arrival_order() {
         let a = ctx_run(files.clone(), &fs, &plat, &th, threads, 0, &|_| {}, &Cancel::new(false));
         runs.push(fingerprint(&a));
     }
-    // Mismo orden que la entrada, sea cual sea el orden de llegada.
+    // Same order as the input, whatever the order of arrival.
     let input: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
     for r in &runs {
         assert_eq!(r.iter().map(|x| x.0.clone()).collect::<Vec<_>>(), input);
@@ -437,7 +437,7 @@ fn every_disk_is_read_and_each_disk_in_path_order_with_one_reader() {
     let order = fs.order.into_inner().unwrap();
     let disks: HashSet<String> = order.iter().map(|p| top_dir(p)).collect();
     assert_eq!(disks.len(), 3);
-    // En un disco mecánico (un lector) el orden de lectura es exactamente el de las rutas.
+    // On a mechanical disk (one reader) the read order is exactly that of the paths.
     let hdd: Vec<String> = order.iter().filter(|p| top_dir(p) == "hdd0").map(|p| crate::scan::path_key(p)).collect();
     let mut sorted = hdd.clone();
     sorted.sort();
@@ -451,10 +451,10 @@ fn cpu_threads_default_leaves_two_cores_free() {
     assert_eq!(cpu_threads(0), n.saturating_sub(2).max(2));
 }
 
-// ------------------------------------------------------------------ pausa y caché (ADR-0017)
+// ------------------------------------------------------------------ pause and cache (ADR-0017)
 //
-// Toda espera de estas pruebas está acotada (`recv_timeout`): si una mutación rompe la pausa o
-// la cancelación, la prueba falla en segundos en vez de colgarse.
+// Every wait in these tests is bounded (`recv_timeout`): if a mutation breaks the pause or
+// the cancellation, the test fails in seconds instead of hanging.
 
 use crate::analysis_cache::AnalysisCache;
 use std::sync::mpsc;
@@ -484,7 +484,7 @@ fn ctx_run_cached(
     analyze(files, &ctx, progress, cancel)
 }
 
-/// Corre el análisis en otro hilo.
+/// Runs the analysis in another thread.
 fn spawn_analysis(
     files: Vec<SourceFile>,
     thumbs: PathBuf,
@@ -500,7 +500,7 @@ fn spawn_analysis(
     rx
 }
 
-/// Espera a que el contador de lecturas deje de moverse y lo devuelve.
+/// Waits for the read counter to stop moving and returns it.
 fn settled_reads(fs: &DiskFs) -> usize {
     let mut last = fs.reads.load(Ordering::SeqCst);
     for _ in 0..100 {
@@ -541,7 +541,7 @@ fn pause_mid_run_stops_reading_and_resume_gives_the_same_result() {
     let rx = spawn_analysis(files.clone(), t.path().join("th"), fs.clone(), cancel.clone());
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "pausado no termina");
     let paused_reads = settled_reads(&fs);
-    // Solo terminan las lecturas que ya estaban en curso (a lo sumo una por lector).
+    // Only the reads already in progress finish (at most one per reader).
     assert!(paused_reads <= 10 + SSD_READERS + 2, "leyó {paused_reads} de {n} pese a la pausa");
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(fs.reads.load(Ordering::SeqCst), paused_reads, "sigue leyendo en pausa");
@@ -549,7 +549,7 @@ fn pause_mid_run_stops_reading_and_resume_gives_the_same_result() {
     let a = rx.recv_timeout(LIMIT).expect("al reanudar termina");
     assert!(!a.cancelled);
     assert_eq!(fs.reads.load(Ordering::SeqCst), n, "cada archivo se lee una sola vez");
-    // Mismo resultado que sin pausa.
+    // Same result as without pause.
     let plain = ctx_run(files, &DiskFs::default(), &CountPlatform::default(), &t.path().join("th2"), 2, 0, &|_| {}, &Cancel::new(false));
     assert_eq!(fingerprint(&a), fingerprint(&plain));
 }
@@ -609,7 +609,7 @@ fn with_the_cache_unchanged_files_are_not_read_again() {
         "sin lecturas no hay avance de lectura que medir"
     );
 
-    // Un archivo con otro tamaño y otro con otra fecha se releen; el resto no.
+    // A file with another size and another with another date are reread; the rest are not.
     let mut changed = files.clone();
     std::fs::write(&changed[0].path, [9u8; 40]).unwrap();
     changed[0] = source(&changed[0].path);
@@ -644,7 +644,7 @@ fn a_cancelled_analysis_keeps_its_work_in_the_cache() {
     assert!(a.cancelled);
     let kept = cache.len();
     assert!((25..n).contains(&kept), "guardados {kept} de {n}");
-    // Al volver a analizar, solo se lee lo que faltó.
+    // When analyzing again, only what was missing is read.
     let fs2 = DiskFs::default();
     let b = ctx_run_cached(files, &fs2, &plat, &th, Some(&cache), &|_| {}, &Cancel::new(false));
     assert!(!b.cancelled);
@@ -652,8 +652,8 @@ fn a_cancelled_analysis_keeps_its_work_in_the_cache() {
     assert_eq!(fs2.reads.load(Ordering::SeqCst), n - kept);
 }
 
-/// Un pánico con un archivo es un error de ese archivo: el análisis termina, el resto se
-/// analiza y el presupuesto de memoria se devuelve (si no, con un tope chico se colgaría).
+/// A panic on a file is an error of that file: the analysis finishes, the rest is
+/// analyzed and the memory budget is returned (otherwise, with a small cap it would hang).
 #[test]
 fn a_panic_with_one_file_is_a_per_file_error() {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -666,6 +666,6 @@ fn a_panic_with_one_file_is_a_per_file_error() {
         let _ = tx.send((a.analyzed.len(), a.errors.len(), a.cancelled));
     });
     let (ok, errors, cancelled) = rx.recv_timeout(Duration::from_secs(60)).expect("el análisis no se colgó");
-    // 21 archivos, uno por disco con contenido 3 (i % 7 == 3): tres errores.
+    // 21 files, one per disk with content 3 (i % 7 == 3): three errors.
     assert_eq!((ok, errors, cancelled), (18, 3, false));
 }

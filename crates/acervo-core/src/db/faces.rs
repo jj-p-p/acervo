@@ -1,8 +1,8 @@
-//! Personas y caras en la base (ADR-0010). La matemática (detección, vectores,
-//! agrupamiento) vive en `crate::faces`; aquí solo se guarda y se consulta.
+//! People and faces in the database (ADR-0010). The math (detection, vectors,
+//! clustering) lives in `crate::faces`; here things are only stored and queried.
 //!
-//! Las funciones que cambian a quién pertenece una cara devuelven los ítems afectados,
-//! para que quien llama reescriba sus `.xmp` (personas en `Iptc4xmpExt:PersonInImage`).
+//! The functions that change who a face belongs to return the affected items,
+//! so that the caller rewrites their `.xmp` files (people in `Iptc4xmpExt:PersonInImage`).
 
 use rusqlite::{params, params_from_iter, OptionalExtension, Transaction};
 use serde::Serialize;
@@ -11,7 +11,7 @@ use super::{blob_hash, kind_from_str, now_iso, Db, Error, Result};
 use crate::faces::FoundFace;
 use crate::model::{Hash32, MediaKind};
 
-/// Cara nueva detectada en un ítem. Coordenadas normalizadas 0-1 sobre la imagen orientada.
+/// New face detected in an item. Coordinates normalized 0-1 over the oriented image.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewFace {
     pub x: f32,
@@ -23,12 +23,12 @@ pub struct NewFace {
     pub landmarks: [f32; 10],
     /// Vector de 128 valores normalizado.
     pub embedding: Vec<f32>,
-    /// Instante del fotograma (ms) si la cara salió de un video (ADR-0020).
+    /// Instant of the frame (ms) if the face came from a video (ADR-0020).
     pub frame_ms: Option<u64>,
 }
 
 impl NewFace {
-    /// Cara para guardar a partir de una detección. Caja y puntos ya vienen normalizados.
+    /// Face to store from a detection. Box and points are already normalized.
     pub fn from_found(f: &FoundFace, frame_ms: Option<u64>) -> Self {
         let mut landmarks = [0f32; 10];
         for (k, p) in f.landmarks.iter().enumerate() {
@@ -48,7 +48,7 @@ impl NewFace {
     }
 }
 
-/// Cara para el agrupamiento.
+/// Face for clustering.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceRow {
     pub id: i64,
@@ -57,11 +57,11 @@ pub struct FaceRow {
     pub person_id: Option<i64>,
     pub cluster_id: Option<i64>,
     pub dismissed: bool,
-    /// Asignada por el trabajador, no confirmada por el usuario.
+    /// Assigned by the worker, not confirmed by the user.
     pub auto_assigned: bool,
 }
 
-/// Datos para recortar una cara (protocolo `acervo://face/<id>`).
+/// Data to crop a face (protocol `acervo://face/<id>`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceInfo {
     pub id: i64,
@@ -73,7 +73,7 @@ pub struct FaceInfo {
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    /// Instante del fotograma si la cara es de un video.
+    /// Instant of the frame if the face is from a video.
     pub frame_ms: Option<u64>,
 }
 
@@ -92,7 +92,7 @@ pub struct FaceRef {
     pub id: i64,
     pub item_id: i64,
     pub score: f64,
-    /// Instante del fotograma si la cara es de un video (la interfaz lo marca).
+    /// Instant of the frame if the face is from a video (the interface marks it).
     pub frame_ms: Option<u64>,
 }
 
@@ -104,27 +104,27 @@ pub struct Cluster {
     pub faces: Vec<FaceRef>,
 }
 
-/// A quién se asigna un grupo.
+/// Whom a group is assigned to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PersonTarget {
     Existing(i64),
-    /// Persona nueva con ese nombre; si ya existe una con el mismo nombre se usa esa.
+    /// New person with that name; if one with the same name already exists, that one is used.
     New(String),
 }
 
 /// Resultado de [`Db::replace_faces`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replaced {
-    /// Ids de las caras nuevas, en el orden dado.
+    /// Ids of the new faces, in the given order.
     pub ids: Vec<i64>,
-    /// Ids de las caras anteriores que se borraron (para limpiar recortes en caché).
+    /// Ids of the previous faces that were deleted (to clean up cached crops).
     pub removed: Vec<i64>,
 }
 
-/// Clave de `settings` con la versión del detector con que se analizó la biblioteca.
+/// `settings` key with the version of the detector the library was analyzed with.
 pub const DETECTOR_SETTING: &str = "faces_detector_version";
 
-/// Cara ya guardada, para emparejarla con las de una nueva búsqueda.
+/// Already-stored face, to match it with those of a new search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OldFace {
     pub id: i64,
@@ -136,9 +136,9 @@ pub struct OldFace {
     pub auto_assigned: bool,
 }
 
-/// Solape mínimo (IoU de cajas normalizadas) para considerar la misma cara de una foto.
+/// Minimum overlap (IoU of normalized boxes) to consider the same face in a photo.
 pub const REMATCH_IOU: f32 = 0.4;
-/// Similitud mínima para considerar la misma cara de un video (otro fotograma, otra caja).
+/// Minimum similarity to consider the same face in a video (another frame, another box).
 pub const REMATCH_COSINE: f32 = 0.5;
 
 fn box_iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
@@ -155,9 +155,9 @@ fn box_iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
     }
 }
 
-/// Empareja caras anteriores con nuevas, uno a uno y de mejor a peor: en fotos por solape de
-/// cajas (IoU ≥ [`REMATCH_IOU`]); en videos, donde la cara puede salir de otro fotograma,
-/// por similitud de vectores (≥ [`REMATCH_COSINE`]). Devuelve `(índice anterior, índice nuevo)`.
+/// Matches previous faces with new ones, one to one and from best to worst: in photos by box
+/// overlap (IoU ≥ [`REMATCH_IOU`]); in videos, where the face may come from another frame,
+/// by vector similarity (≥ [`REMATCH_COSINE`]). Returns `(previous index, new index)`.
 pub fn match_old_faces(old: &[OldFace], new: &[NewFace]) -> Vec<(usize, usize)> {
     let mut cands: Vec<(f32, usize, usize)> = Vec::new();
     for (i, o) in old.iter().enumerate() {
@@ -195,7 +195,7 @@ pub fn match_old_faces(old: &[OldFace], new: &[NewFace]) -> Vec<(usize, usize)> 
     out
 }
 
-/// Caras de muestra que se devuelven por grupo.
+/// Sample faces returned per group.
 const CLUSTER_SAMPLE: i64 = 12;
 
 pub fn embedding_to_blob(v: &[f32]) -> Vec<u8> {
@@ -248,17 +248,17 @@ fn find_or_create_person(tx: &Transaction<'_>, name: &str) -> Result<i64> {
 }
 
 impl Db {
-    /// Reemplaza las caras de un ítem y lo marca como procesado (`faces_state = 1`).
-    /// Devuelve los ids de las caras nuevas, en el orden dado. Ver [`Db::replace_faces`].
+    /// Replaces the faces of an item and marks it as processed (`faces_state = 1`).
+    /// Returns the ids of the new faces, in the given order. See [`Db::replace_faces`].
     pub fn insert_faces(&self, item_id: i64, faces: &[NewFace]) -> Result<Vec<i64>> {
         Ok(self.replace_faces(item_id, faces)?.ids)
     }
 
-    /// Reemplaza las caras de un ítem conservando lo que decidió el usuario (ADR-0020): cada
-    /// cara anterior se empareja con la nueva que mejor le corresponde (ver
-    /// [`match_old_faces`]) y la nueva hereda su persona, si estaba descartada y sus rechazos.
-    /// Una cara con nombre que ya no se encuentra se conserva tal cual: volver a buscar caras
-    /// nunca borra un nombre. Marca el ítem como procesado.
+    /// Replaces the faces of an item keeping what the user decided (ADR-0020): each
+    /// previous face is matched with the new one that best corresponds to it (see
+    /// [`match_old_faces`]) and the new one inherits its person, whether it was dismissed and its rejections.
+    /// A named face that is no longer found is kept as is: searching for faces again
+    /// never deletes a name. Marks the item as processed.
     pub fn replace_faces(&self, item_id: i64, faces: &[NewFace]) -> Result<Replaced> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -291,7 +291,7 @@ impl Db {
             inherited[nf] = Some(&old[o]);
             matched[o] = true;
         }
-        // Rechazos de las caras emparejadas, antes de borrarlas (se borran en cascada).
+        // Rejections of the matched faces, before deleting them (they are deleted in cascade).
         let mut rejections: Vec<Vec<i64>> = vec![Vec::new(); faces.len()];
         {
             let mut stmt = tx.prepare("SELECT person_id FROM face_rejections WHERE face_id = ?1")?;
@@ -345,9 +345,9 @@ impl Db {
         Ok(Replaced { ids, removed })
     }
 
-    /// Si la biblioteca se analizó con un detector anterior a `version`, vuelve a encolar
-    /// todos los ítems ya procesados y guarda la versión nueva. Una biblioteca sin la marca
-    /// se analizó con la versión 1. Devuelve cuántos ítems volvieron a la cola.
+    /// If the library was analyzed with a detector older than `version`, requeues
+    /// all the already-processed items and stores the new version. A library without the mark
+    /// was analyzed with version 1. Returns how many items went back to the queue.
     pub fn requeue_faces_for_detector(&self, version: i64) -> Result<u64> {
         let current: i64 = self.setting(DETECTOR_SETTING)?.and_then(|v| v.parse().ok()).unwrap_or(1);
         if current >= version {
@@ -365,9 +365,9 @@ impl Db {
         Ok(n as u64)
     }
 
-    /// Asigna automáticamente caras libres a personas (ADR-0020). Solo toca caras sin
-    /// persona, no descartadas y sin rechazo para esa persona; quedan marcadas como
-    /// automáticas. Devuelve los ítems afectados.
+    /// Automatically assigns free faces to people (ADR-0020). It only touches faces without a
+    /// person, not dismissed and with no rejection for that person; they are marked as
+    /// automatic. Returns the affected items.
     pub fn faces_auto_assign(&self, pairs: &[(i64, i64)]) -> Result<Vec<i64>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -389,7 +389,7 @@ impl Db {
         Ok(items)
     }
 
-    /// Todas las caras con su vector, para agrupar y sugerir.
+    /// All faces with their vector, to cluster and suggest.
     pub fn faces_for_clustering(&self) -> Result<Vec<FaceRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -409,7 +409,7 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Fija el grupo de cada cara indicada.
+    /// Sets the group of each given face.
     pub fn set_clusters(&self, assignments: &[(i64, Option<i64>)]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -423,8 +423,8 @@ impl Db {
         Ok(())
     }
 
-    /// Fija la persona sugerida de cada cara. Nunca sugiere una persona que el usuario
-    /// rechazó para esa cara ni toca caras que ya tienen persona.
+    /// Sets the suggested person of each face. Never suggests a person the user
+    /// rejected for that face nor touches faces that already have a person.
     pub fn set_suggestions(&self, suggestions: &[(i64, Option<i64>)]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -443,9 +443,9 @@ impl Db {
         Ok(())
     }
 
-    /// Grupos de caras sin persona, sin sugerencia y no descartadas, de mayor a menor. Las
-    /// caras con sugerencia se resuelven desde la persona sugerida (ADR-0020): no se vuelve
-    /// a preguntar "¿quién es?" por alguien que ya tiene nombre.
+    /// Groups of faces without a person, without a suggestion and not dismissed, from largest to smallest. Faces
+    /// with a suggestion are resolved from the suggested person (ADR-0020): "who is this?" is not
+    /// asked again for someone who already has a name.
     pub fn face_clusters(&self, offset: u32, limit: u32) -> Result<(u64, Vec<Cluster>)> {
         let conn = self.conn();
         let total: i64 = conn.query_row(
@@ -479,8 +479,8 @@ impl Db {
         Ok((total as u64, out))
     }
 
-    /// Asigna todas las caras libres de un grupo a una persona. Devuelve la persona y los
-    /// ítems afectados.
+    /// Assigns all the free faces of a group to a person. Returns the person and the
+    /// affected items.
     pub fn cluster_assign(&self, cluster_id: i64, target: &PersonTarget) -> Result<(i64, Vec<i64>)> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -512,7 +512,7 @@ impl Db {
         Ok((person, items))
     }
 
-    /// Oculta las caras libres de un grupo (no son caras de interés).
+    /// Hides the free faces of a group (they are not faces of interest).
     pub fn cluster_dismiss(&self, cluster_id: i64) -> Result<()> {
         self.conn().execute(
             "UPDATE faces SET dismissed = 1, suggested_person_id = NULL
@@ -522,7 +522,7 @@ impl Db {
         Ok(())
     }
 
-    /// Personas con su cantidad de caras y la cara de mejor puntaje como portada.
+    /// People with their face count and the best-scoring face as cover.
     pub fn people_list(&self) -> Result<Vec<Person>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -550,7 +550,7 @@ impl Db {
         Ok(conn.last_insert_rowid())
     }
 
-    /// Renombra. Devuelve los ítems afectados (su `.xmp` lleva el nombre).
+    /// Renames. Returns the affected items (their `.xmp` carries the name).
     pub fn person_rename(&self, id: i64, name: &str) -> Result<Vec<i64>> {
         let name = clean_name(name)?;
         let mut conn = self.conn();
@@ -563,7 +563,7 @@ impl Db {
         Ok(items)
     }
 
-    /// Pasa todas las caras y rechazos de `from` a `into` y elimina `from`.
+    /// Moves all faces and rejections from `from` to `into` and deletes `from`.
     pub fn person_merge(&self, from: i64, into: i64) -> Result<Vec<i64>> {
         if from == into {
             return Err(Error::Invalid("no se puede fusionar una persona consigo misma".into()));
@@ -588,7 +588,7 @@ impl Db {
         Ok(items)
     }
 
-    /// Elimina la persona; sus caras quedan sin persona.
+    /// Deletes the person; their faces are left without a person.
     pub fn person_delete(&self, id: i64) -> Result<Vec<i64>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -623,7 +623,7 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Asigna caras a una persona (o se las quita con `None`).
+    /// Assigns faces to a person (or removes them with `None`).
     pub fn faces_assign(&self, face_ids: &[i64], person: Option<i64>) -> Result<Vec<i64>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -639,7 +639,7 @@ impl Db {
                 stmt.execute(params![person, f])?;
             }
             if let Some(p) = person {
-                // Asignar a mano anula un rechazo previo de esa misma persona.
+                // Assigning by hand overrides a previous rejection of that same person.
                 let mut un = tx.prepare("DELETE FROM face_rejections WHERE face_id = ?1 AND person_id = ?2")?;
                 for f in face_ids {
                     un.execute(params![f, p])?;
@@ -651,8 +651,8 @@ impl Db {
         Ok(items)
     }
 
-    /// "No es esta persona": registra el rechazo, quita la sugerencia y, si la cara estaba
-    /// asignada a esa persona, la deja libre.
+    /// "No es esta persona": records the rejection, removes the suggestion and, if the face was
+    /// assigned to that person, leaves it free.
     pub fn faces_reject(&self, face_ids: &[i64], person: i64) -> Result<Vec<i64>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -677,8 +677,8 @@ impl Db {
         Ok(items)
     }
 
-    /// Todos los rechazos `(cara, persona)`, de una vez (reagrupar consulta uno por cara y
-    /// persona: con una consulta por par tardaba minutos en bibliotecas grandes).
+    /// All `(face, person)` rejections, at once (regrouping queries one per face and
+    /// person: with one query per pair it took minutes on large libraries).
     pub fn face_rejections(&self) -> Result<std::collections::HashSet<(i64, i64)>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT face_id, person_id FROM face_rejections")?;
@@ -686,7 +686,7 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// `true` si el usuario dijo que esa cara no es esa persona.
+    /// `true` if the user said that face is not that person.
     pub fn is_rejected(&self, face_id: i64, person_id: i64) -> Result<bool> {
         let found: Option<i64> = self
             .conn()
@@ -724,7 +724,7 @@ impl Db {
             .optional()?)
     }
 
-    /// Nombres de las personas que aparecen en un ítem, ordenados.
+    /// Names of the people appearing in an item, sorted.
     pub fn people_of_item(&self, item_id: i64) -> Result<Vec<String>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -859,8 +859,8 @@ mod tests {
         db.faces_assign(&[old[2]], Some(luis)).unwrap();
         db.conn().execute("UPDATE faces SET dismissed = 1 WHERE id = ?1", [old[3]]).unwrap();
 
-        // La nueva búsqueda encuentra las caras 0, 1 y 3 un poco corridas, no encuentra la 2
-        // (que tiene nombre) y encuentra una cara nueva.
+        // The new search finds faces 0, 1 and 3 slightly shifted, does not find 2
+        // (which has a name) and finds a new face.
         let r = db.replace_faces(item, &[at(0.11, 0), at(0.41, 1), at(0.86, 3), at(0.55, 4)]).unwrap();
         assert_eq!(person_of(&db, r.ids[0]), Some(ana), "hereda el nombre");
         assert!(db.is_rejected(r.ids[1], luis).unwrap(), "hereda el rechazo");
@@ -883,7 +883,7 @@ mod tests {
         let old = db.insert_faces(items[0], &[a]).unwrap();
         let ana = db.person_create("Ana").unwrap();
         db.faces_assign(&old, Some(ana)).unwrap();
-        // Otro fotograma, otra posición, misma persona.
+        // Another frame, another position, same person.
         let mut b = at(0.8, 0);
         b.frame_ms = Some(9_000);
         let r = db.replace_faces(items[0], &[b]).unwrap();
@@ -902,11 +902,11 @@ mod tests {
             dismissed: false,
             auto_assigned: false,
         };
-        // Dos caras nuevas sobre la misma anterior: gana la que más se solapa.
+        // Two new faces over the same previous one: the one that overlaps most wins.
         assert_eq!(match_old_faces(&[old(0.10)], &[at(0.13, 0), at(0.105, 0)]), vec![(0, 1)]);
-        // Corrida más de la mitad del ancho: no es la misma.
+        // Shifted more than half the width: it is not the same.
         assert!(match_old_faces(&[old(0.10)], &[at(0.16, 0)]).is_empty());
-        // Una cara de foto nunca hereda de una de video.
+        // A photo face never inherits from a video one.
         let mut v = old(0.10);
         v.video = true;
         assert!(match_old_faces(&[v], &[at(0.10, 0)]).is_empty());
@@ -939,7 +939,7 @@ mod tests {
         assert_eq!(clusters.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2], "el grupo de Ana se resuelve desde Ana");
         let sugg: Vec<i64> = db.person_suggestions(ana, 10).unwrap().iter().map(|r| r.id).collect();
         assert_eq!(sugg.len(), 2);
-        // Nombrar o descartar un grupo no arrastra caras que se sugieren para otra persona.
+        // Naming or dismissing a group does not drag along faces suggested for another person.
         assert!(db.cluster_assign(1, &PersonTarget::New("Otra".into())).is_err());
     }
 
@@ -961,7 +961,7 @@ mod tests {
         let rows = db.faces_for_clustering().unwrap();
         assert!(rows.iter().find(|r| r.id == f[0]).unwrap().auto_assigned);
         assert!(!rows.iter().find(|r| r.id == f[3]).unwrap().auto_assigned);
-        // Confirmarla a mano la deja como confirmada.
+        // Confirming it by hand leaves it confirmed.
         db.faces_assign(&[f[0]], Some(ana)).unwrap();
         assert!(!db.faces_for_clustering().unwrap().iter().find(|r| r.id == f[0]).unwrap().auto_assigned);
     }
@@ -991,7 +991,7 @@ mod tests {
         assert_eq!(people[0].name, "Ana");
         assert_eq!(people[0].face_count, 3);
         assert_eq!(people[0].cover_face_id, Some(a[0]));
-        // El grupo asignado ya no aparece como libre.
+        // The assigned group no longer appears as free.
         let (total, _) = db.face_clusters(0, 10).unwrap();
         assert_eq!(total, 1);
         // Asignar un grupo a un nombre existente reutiliza la persona.
@@ -1046,11 +1046,11 @@ mod tests {
         db.set_suggestions(&[(f[0], Some(p)), (f[1], Some(p)), (f[2], Some(p))]).unwrap();
         let s = db.person_suggestions(p, 10).unwrap();
         assert_eq!(s.iter().map(|r| r.id).collect::<Vec<_>>(), vec![f[0]]);
-        // La sugerencia rechazada ni siquiera se guarda (el visor la mostraría).
+        // The rejected suggestion is not even stored (the viewer would show it).
         let stored: Option<i64> =
             db.conn().query_row("SELECT suggested_person_id FROM faces WHERE id = ?1", [f[1]], |r| r.get(0)).unwrap();
         assert_eq!(stored, None);
-        // Rechazar una sugerencia la quita.
+        // Rejecting a suggestion removes it.
         db.faces_reject(&[f[0]], p).unwrap();
         assert!(db.person_suggestions(p, 10).unwrap().is_empty());
         assert_eq!(db.face_rejections().unwrap(), [(f[1], p), (f[0], p)].into_iter().collect());
@@ -1061,7 +1061,7 @@ mod tests {
         let (total, faces) = db.person_faces(p, 0, 10).unwrap();
         assert_eq!(total, 2);
         assert_eq!(faces[0].id, f[1], "por puntaje descendente");
-        // Rechazar una cara asignada la libera.
+        // Rejecting an assigned face frees it.
         db.faces_reject(&[f[2]], p).unwrap();
         assert_eq!(db.person_faces(p, 0, 10).unwrap().0, 1);
     }

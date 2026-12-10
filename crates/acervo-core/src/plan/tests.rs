@@ -1,4 +1,4 @@
-//! Pruebas del plan: una por regla de ADR-0003 a ADR-0006.
+//! Plan tests: one per rule from ADR-0003 to ADR-0006.
 
 use super::*;
 use crate::model::{Hash32, ResolvedDate, SourceFile};
@@ -14,7 +14,7 @@ fn dt(y: i32, mo: u8, d: u8, h: u8, mi: u8, s: u8) -> DateTime {
     DateTime::new(y, mo, d, h, mi, s).unwrap()
 }
 
-/// Archivo con contenido `content` (mismo contenido = mismo hash y content_id).
+/// File with content `content` (same content = same hash and content_id).
 fn file(path: &str, content: u32) -> Analyzed {
     let p = PathBuf::from(path);
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -153,7 +153,7 @@ fn subsecond_orders_before_camera() {
 
 #[test]
 fn same_day_names_without_time_get_suffixes_in_name_order() {
-    // Carpetas en orden inverso al nombre: manda el nombre, no la ruta completa.
+    // Folders in reverse order of name: the name rules, not the full path.
     let an = vec![
         file("C:/a/IMG-20201120-WA0017.jpg", 3),
         file("C:/b/IMG-20201120-WA0016.jpg", 2),
@@ -243,7 +243,7 @@ fn d0() -> DateTime {
     dt(D0.0, D0.1, D0.2, D0.3, D0.4, D0.5)
 }
 
-/// Clase de clon del JPG respecto del RAW (`None` si se importa como foto propia).
+/// Clone class of the JPG with respect to the RAW (`None` if it is imported as its own photo).
 fn clone_class(raw_a: Analyzed, jpg_a: Analyzed) -> Option<ExclusionReason> {
     let rp = raw_a.file.path.to_string_lossy().into_owned();
     let jp = jpg_a.file.path.to_string_lossy().into_owned();
@@ -267,7 +267,7 @@ fn is_twin(raw_a: Analyzed, jpg_a: Analyzed) -> bool {
 fn raw_twin_when_everything_matches_even_in_another_folder_and_rotated() {
     assert!(is_twin(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/a/DSC01234.JPG", 2, d0())));
     assert!(is_twin(raw("C:/raw/dsc01234.arw", 1, d0()), jpg("C:/jpg/DSC01234.JPG", 2, d0())));
-    // Proporción igual (no invertida) también vale; HEIC también es candidato.
+    // Equal aspect ratio (not inverted) also counts; HEIC is also a candidate.
     let j = visual(jpg("C:/a/DSC01234.HEIC", 2, d0()), H, 4000, 6000);
     assert!(is_twin(raw("C:/a/DSC01234.ARW", 1, d0()), j));
 }
@@ -275,9 +275,9 @@ fn raw_twin_when_everything_matches_even_in_another_folder_and_rotated() {
 #[test]
 fn raw_twin_requires_same_stem_and_a_renamed_camera_jpg_is_kept() {
     assert!(!is_twin(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/a/DSC01235.JPG", 2, d0())));
-    // Un JPG de la misma cámara con Software de cámara no puede ser exportación (revisión,
-    // hallazgo 4): sin la raíz del RAW no hay forma de distinguirlo de otra toma de una
-    // ráfaga, así que se importa como foto propia.
+    // A JPG from the same camera with camera Software cannot be an export (review,
+    // finding 4): without the RAW's stem there is no way to distinguish it from another shot of a
+    // burst, so it is imported as its own photo.
     assert_eq!(clone_class(raw("C:/a/DSC01234.ARW", 1, d0()), jpg("C:/b/vacaciones 3.JPG", 2, d0())), None);
 }
 
@@ -302,14 +302,14 @@ fn raw_twin_requires_same_subsecond_when_both_have_it() {
 
 #[test]
 fn raw_twin_requires_make_and_model_present_and_equal() {
-    // Al JPG le falta la cámara: no es gemelo, pero sí exportación (derivado).
+    // The JPG lacks the camera: it is not a twin, but it is an export (derived).
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().make = None;
     assert_eq!(clone_class(raw("C:/a/X.ARW", 1, d0()), j), Some(ExclusionReason::Export));
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().model = None;
     assert_eq!(clone_class(raw("C:/a/X.ARW", 1, d0()), j), Some(ExclusionReason::Export));
-    // Al RAW le falta la cámara o la cámara difiere: foto propia.
+    // The RAW lacks the camera or the camera differs: own photo.
     let mut r = raw("C:/a/X.ARW", 1, d0());
     r.meta.as_mut().unwrap().make = None;
     assert_eq!(clone_class(r, jpg("C:/a/X.JPG", 2, d0())), None);
@@ -319,7 +319,7 @@ fn raw_twin_requires_make_and_model_present_and_equal() {
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().make = Some("Canon".into());
     assert_eq!(clone_class(raw("C:/a/X.ARW", 1, d0()), j), None);
-    // Mayúsculas y espacios no importan.
+    // Case and spaces do not matter.
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.meta.as_mut().unwrap().make = Some(" sony ".into());
     assert!(is_twin(raw("C:/a/X.ARW", 1, d0()), j));
@@ -358,14 +358,14 @@ fn raw_twin_requires_visual_match() {
     let r = || raw("C:/a/X.ARW", 1, d0());
     assert!(is_twin(r(), visual(jpg("C:/a/X.JPG", 2, d0()), H ^ 0xFFF, 6000, 4000)));
     assert!(!is_twin(r(), visual(jpg("C:/a/X.JPG", 2, d0()), H ^ 0x1FFF, 6000, 4000)));
-    // Sin dHash en alguno: no son gemelos.
+    // Without a dHash on either one: they are not twins.
     let mut j = jpg("C:/a/X.JPG", 2, d0());
     j.dhash = None;
     assert!(!is_twin(r(), j));
     let mut rr = r();
     rr.dhash = None;
     assert!(!is_twin(rr, jpg("C:/a/X.JPG", 2, d0())));
-    // Proporción: 2 % vale (directa o invertida), más no.
+    // Aspect ratio: 2 % is fine (direct or inverted), more is not.
     assert!(is_twin(r(), visual(jpg("C:/a/X.JPG", 2, d0()), H, 6000, 4080)));
     assert!(!is_twin(r(), visual(jpg("C:/a/X.JPG", 2, d0()), H, 6000, 4500)));
     assert!(!is_twin(r(), visual(jpg("C:/a/X.JPG", 2, d0()), H, 4000, 4000)));
@@ -380,7 +380,7 @@ fn five_dsc0003_from_different_shoots_pair_only_with_their_own_raw() {
         an.push(raw(&format!("C:/s{n}/_DSC0003.ARW"), 10 + n as u32, when));
         an.push(jpg(&format!("C:/s{n}/_DSC0003.JPG"), 20 + n as u32, when));
     }
-    // Un sexto JPG con el mismo nombre pero de otro día: foto independiente.
+    // A sixth JPG with the same name but from another day: independent photo.
     an.push(jpg("C:/otro/_DSC0003.JPG", 99, dt(2021, 6, 6, 6, 6, 6)));
     let p = plan(&an);
     for (n, d) in days.iter().enumerate() {
@@ -398,7 +398,7 @@ fn jpg_matching_two_distinct_raws_pairs_with_none() {
     let an = vec![raw("C:/a/X.ARW", 1, d0()), raw("C:/b/X.ARW", 2, d0()), jpg("C:/a/X.JPG", 3, d0())];
     let p = plan(&an);
     assert!(matches!(entry(&p, "C:/a/X.JPG").action, PlanAction::Import { .. }));
-    // Copias idénticas del mismo RAW no cuentan como dos RAW.
+    // Identical copies of the same RAW do not count as two RAWs.
     let an = vec![raw("C:/a/X.ARW", 1, d0()), raw("C:/b/X.ARW", 1, d0()), jpg("C:/a/X.JPG", 3, d0())];
     let p = plan(&an);
     assert_eq!(excluded(&p, "C:/a/X.JPG").0, ExclusionReason::RawTwin);
@@ -429,7 +429,7 @@ fn twin_of_a_raw_in_excluded_folder_is_imported() {
     assert!(matches!(entry(&p, "C:/a/X.JPG").action, PlanAction::Import { .. }));
 }
 
-// ------------------------------------------------------------------ compañeros
+// ------------------------------------------------------------------ companions
 
 #[test]
 fn sony_xml_follows_its_video() {
@@ -459,14 +459,14 @@ fn companion_of_excluded_primary_stays_out_with_its_own_reason() {
     ];
     let p = plan(&an);
     assert_eq!(excluded(&p, "C:/b/C0001.MP4"), (ExclusionReason::Duplicate, Some("C:/a/C0001.MP4".into()), None));
-    // Revisión, hallazgo 3: el compañero no hereda la clase de clon (nunca se propone para
-    // eliminar); queda fuera con su propia razón y apunta a su principal.
+    // Review, finding 3: the companion does not inherit the clone class (never proposed for
+    // deletion); it is left out with its own reason and points to its primary.
     assert_eq!(
         excluded(&p, "C:/b/C0001M01.XML"),
         (ExclusionReason::CompanionOfExcluded, Some("C:/b/C0001.MP4".into()), None)
     );
     assert!(matches!(entry(&p, "C:/a/C0001M01.XML").action, PlanAction::Companion { .. }));
-    // Los compañeros excluidos no cuentan como duplicados de medios.
+    // Excluded companions do not count as media duplicates.
     assert_eq!(p.summary.duplicates, 1);
 }
 
@@ -528,7 +528,7 @@ fn live_video_copies_elsewhere_are_duplicates_of_it() {
     assert_eq!(excluded(&p, "C:/x.MOV"), (ExclusionReason::Duplicate, Some("C:/i/IMG_1.MOV".into()), None));
 }
 
-// ------------------------------------------------------------------ categorías
+// ------------------------------------------------------------------ categories
 
 #[test]
 fn screenshots_and_undated() {
@@ -573,7 +573,7 @@ fn near_discard_points_to_kept_member_and_never_drops_all() {
     assert!(matches!(entry(&p, "C:/b.jpg").action, PlanAction::Import { .. }));
     assert_eq!(p.summary.near_discarded, 1);
     assert_eq!(p.summary.near_groups, 1);
-    // Descartar a través de una copia descarta el contenido.
+    // Dismissing through one copy dismisses the content.
     let mut c2 = Ctx::new();
     c2.near = vec![NearGroup { id: 1, members: vec![0, 1] }];
     c2.decisions.discard_near.insert(2);
@@ -619,7 +619,7 @@ fn summary_counts_everything() {
     });
     let s = &p.summary;
     assert_eq!(s.scanned, 19);
-    assert_eq!(s.to_import, 4); // ARW, WA (solo día, a las 00:00), sin.jpg, MTS
+    assert_eq!(s.to_import, 4); // ARW, WA (day only, at 00:00), without.jpg, MTS
     assert_eq!(s.companions, 1);
     assert_eq!(s.raw_twins, 2);
     assert_eq!(s.already_in_library, 1);
@@ -647,7 +647,7 @@ fn plan_is_independent_of_input_order() {
     let strip = |p: &Plan| -> Vec<(PathBuf, PlanAction)> { p.entries.iter().map(|e| (e.source.clone(), e.action.clone())).collect() };
     assert_eq!(strip(&p1), strip(&p2));
     assert_eq!(p1.summary, p2.summary);
-    // Las entradas van en orden de ruta y cada source_index apunta a su analizado.
+    // The entries are in path order and each source_index points to its analyzed file.
     for e in &p2.entries {
         assert_eq!(rev[e.source_index].file.path, e.source);
     }

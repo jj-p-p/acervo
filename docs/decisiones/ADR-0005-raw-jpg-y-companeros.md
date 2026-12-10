@@ -1,37 +1,37 @@
-# ADR-0005: parejas RAW + JPG y archivos compañeros
+# ADR-0005: RAW + JPG pairs and companion files
 
-Estado: aceptada. Fecha: 2026-10-27.
+Status: accepted. Date: 2026-10-27.
 
-## Decisión
+## Decision
 
-**Pareja RAW + JPG** (endurecida el 2026-10-27, ver ADR-0014): un JPG (o HEIC/HIF) es gemelo
-de un RAW solo si se cumplen todas. Puede haber varias fotos distintas llamadas `_DSC0003`.
+**RAW + JPG pair** (hardened on 2026-10-27, see ADR-0014): a JPG (or HEIC/HIF) is the twin of
+a RAW only if all of the following hold. There can be several different photos named
+`_DSC0003`.
 
-1. Misma raíz de nombre sin distinguir mayúsculas, en cualquier carpeta.
-2. Misma fecha de captura EXIF al segundo, presente en ambos; mismo subsegundo si ambos lo
-   tienen.
-3. Misma marca y modelo, presentes en ambos.
-4. Mismo número de serie del cuerpo si ambos lo tienen.
-5. `Software` del JPG ausente o igual al del RAW (si difiere, es una edición).
-6. Misma imagen: distancia de dHash ≤ 12 entre ambas miniaturas y misma proporción de
-   aspecto (2 %, o la inversa).
+1. Same name stem, case-insensitive, in any folder.
+2. Same EXIF capture date to the second, present in both; same subsecond if both have it.
+3. Same make and model, present in both.
+4. Same body serial number if both have it.
+5. The JPG's `Software` is absent or equal to the RAW's (if it differs, it is an edit).
+6. Same image: dHash distance <= 12 between both thumbnails and same aspect ratio (2 %, or
+   the inverse).
 
-Si un JPG cumple con dos RAW distintos, no se empareja con ninguno. Ante la duda, el JPG se
-importa como foto independiente.
+If a JPG matches two different RAWs, it is not paired with either. When in doubt, the JPG is
+imported as an independent photo.
 
-Se conserva el RAW. El JPG gemelo no entra a la biblioteca (modo copiar) o va a cuarentena
-(modo mover), con motivo `gemelo_raw` en el informe. Si el mismo RAW tiene varios JPG
-gemelos (copias idénticas en varias carpetas), todos quedan fuera.
+The RAW is kept. The twin JPG does not enter the library (copy mode) or goes to quarantine
+(move mode), with reason `gemelo_raw` (twin RAW) in the report. If the same RAW has several
+twin JPGs (identical copies in several folders), all of them stay out.
 
-**Compañeros** (siguen el destino de su medio principal y toman su raíz de nombre):
+**Companions** (they follow the destination of their main media file and take its name stem):
 
-| Compañero | Regla |
+| Companion | Rule |
 |---|---|
-| `C0001M01.XML` (Sony XAVC S) | misma carpeta, raíz del video + `M01` |
-| `.THM` | misma carpeta y raíz |
-| `.AAE` (ediciones de Apple) | misma carpeta y raíz |
-| `.xmp` previo (Lightroom, darktable) | misma carpeta, `raiz.xmp` o `nombre.ext.xmp`; si hay RAW y JPG con la misma raíz, va con el RAW |
-| `.SRT` (telemetría DJI) | misma carpeta y raíz |
-| Video de Live Photo (`.MOV`/`.MP4`) | misma carpeta y raíz que una imagen no RAW, diferencia de fecha ≤ 3 s o sin fecha |
+| `C0001M01.XML` (Sony XAVC S) | same folder, video stem + `M01` |
+| `.THM` | same folder and stem |
+| `.AAE` (Apple edits) | same folder and stem |
+| Previous `.xmp` (Lightroom, darktable) | same folder, `stem.xmp` or `name.ext.xmp`; if there is a RAW and a JPG with the same stem, it goes with the RAW |
+| `.SRT` (DJI telemetry) | same folder and stem |
+| Live Photo video (`.MOV`/`.MP4`) | same folder and stem as a non-RAW image, date difference <= 3 s or no date |
 
-Un compañero huérfano (sin medio) no se importa ni se toca.
+An orphan companion (without media) is neither imported nor touched.

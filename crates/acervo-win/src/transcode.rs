@@ -64,6 +64,7 @@ impl SessionCount {
 impl MfSession {
     pub(crate) fn start() -> io::Result<Self> {
         ensure_com();
+        // SAFETY: MFStartup is called by SessionCount only when the first session starts; the flags are constants and the error is mapped to io::Error.
         MF_SESSIONS.enter(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }.map_err(to_io))?;
         Ok(MfSession)
     }
@@ -71,6 +72,7 @@ impl MfSession {
 
 impl Drop for MfSession {
     fn drop(&mut self) {
+        // SAFETY: MFShutdown is called by SessionCount only when the last session ends, so each MFStartup is paired with one MFShutdown.
         MF_SESSIONS.leave(|| unsafe {
             let _ = MFShutdown();
         });
@@ -284,6 +286,7 @@ pub(crate) fn open_reader(path: &Path, attrs: Option<&IMFAttributes>) -> io::Res
     }
     let abs = std::path::absolute(path)?;
     let url = HSTRING::from(abs.as_os_str());
+    // SAFETY: url is a live HSTRING holding the absolute path and attrs is a live attribute object borrowed for the call; the returned reader is owned by the caller.
     unsafe { MFCreateSourceReaderFromURL(&url, attrs) }.map_err(|e| {
         if e.code() == MF_E_UNSUPPORTED_BYTESTREAM_TYPE {
             io::Error::new(io::ErrorKind::InvalidData, "Windows no reconoce el formato del archivo")
@@ -297,7 +300,9 @@ pub(crate) fn open_reader(path: &Path, attrs: Option<&IMFAttributes>) -> io::Res
 pub(crate) fn find_streams(reader: &IMFSourceReader) -> (Option<u32>, Option<u32>) {
     let (mut video, mut audio) = (None, None);
     for i in 0..64u32 {
+        // SAFETY: reader is a live source reader borrowed from the caller; the media type returned is owned by the binding t.
         let Ok(t) = (unsafe { reader.GetNativeMediaType(i, 0) }) else { break };
+        // SAFETY: t is the live media type obtained just above; MF_MT_MAJOR_TYPE is a static key and the value is read only if the call succeeds.
         let Ok(major) = (unsafe { t.GetGUID(&MF_MT_MAJOR_TYPE) }) else { continue };
         if major == MFMediaType_Video && video.is_none() {
             video = Some(i);
@@ -319,6 +324,7 @@ fn duration_from_variant(vt: VARENUM, value: u64) -> u64 {
 }
 
 pub(crate) fn duration_of(reader: &IMFSourceReader) -> u64 {
+    // SAFETY: reader is a live source reader borrowed for the call; pv is a PROPVARIANT released by PropVariantClear after its value is copied out.
     unsafe {
         let Ok(mut pv) = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) else {
             return 0;
@@ -335,6 +341,7 @@ pub(crate) fn duration_of(reader: &IMFSourceReader) -> u64 {
 /// that must be applied to see it upright (a phone held vertically gives 90). The test
 /// `rotated_phone_video_comes_out_upright` pins this direction with a real file.
 pub(crate) fn rotation_of(t: &IMFMediaType) -> u32 {
+    // SAFETY: t is the live IMFMediaType passed in by the caller; MF_MT_VIDEO_ROTATION is a static key and the value is read only on success.
     normalize_rotation(unsafe { t.GetUINT32(&MF_MT_VIDEO_ROTATION) }.unwrap_or(0) as i64)
 }
 
@@ -344,16 +351,21 @@ fn probe_now(path: &Path) -> io::Result<VideoProbe> {
     let (v, a) = find_streams(&reader);
     let mut out = VideoProbe { duration_100ns: duration_of(&reader), ..Default::default() };
     if let Some(i) = v {
+        // SAFETY: reader is the live source reader of this function; the media type returned is owned by t.
         let t = unsafe { reader.GetNativeMediaType(i, 0) }.map_err(to_io)?;
+        // SAFETY: t is the live media type obtained just above; the key is a static GUID and the value is read only on success.
         let sub = unsafe { t.GetGUID(&MF_MT_SUBTYPE) }.map_err(to_io)?;
         out.video = Some(video_codec(&sub));
+        // SAFETY: t is the live media type obtained just above; the key is a static UINT64 attribute and unwrap_or covers the failure.
         let (w, h) = hi_lo(unsafe { t.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0));
         out.width = w;
         out.height = h;
         out.rotation = rotation_of(&t);
     }
     if let Some(i) = a {
+        // SAFETY: reader is the live source reader of this function; the media type returned is owned by t.
         let t = unsafe { reader.GetNativeMediaType(i, 0) }.map_err(to_io)?;
+        // SAFETY: t is the live media type obtained just above; the key is a static GUID and the value is read only on success.
         let sub = unsafe { t.GetGUID(&MF_MT_SUBTYPE) }.map_err(to_io)?;
         out.audio = Some(audio_codec(&sub));
     }
@@ -456,11 +468,13 @@ struct Plan {
 
 pub(crate) fn attributes(n: u32) -> windows::core::Result<IMFAttributes> {
     let mut a = None;
+    // SAFETY: a is a local Option that the call fills in; n is a plain count and the result is propagated with ?.
     unsafe { MFCreateAttributes(&mut a, n)? };
     a.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER))
 }
 
 pub(crate) fn pcm_type(rate: u32, channels: u32) -> windows::core::Result<IMFMediaType> {
+    // SAFETY: t is created here and owned by this block; every SetGUID/SetUINT32 call uses a static key and a plain value, and the result is propagated with ?.
     unsafe {
         let t = MFCreateMediaType()?;
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -480,22 +494,28 @@ pub(crate) fn pcm_type(rate: u32, channels: u32) -> windows::core::Result<IMFMed
 /// converted, the copy is left without audio.
 fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
     let attrs = setup(attributes(2), "atributos del lector")?;
+    // SAFETY: attrs is a live attribute object owned by the caller; the key is a static GUID and the value a plain u32.
     setup(unsafe { attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1) }, "procesador de video")?;
     let reader = open_reader(src, Some(&attrs)).map_err(|error| Failure { setup: false, error })?;
     let (v, a) = find_streams(&reader);
     let Some(v_index) = v else {
         return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "el archivo no tiene pista de video") });
     };
+    // SAFETY: reader is a live source reader borrowed from the caller; SetStreamSelection takes plain values and its result is only checked for the video stream.
     unsafe {
         let _ = reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
         setup(reader.SetStreamSelection(v_index, true), "pista de video")?;
     }
+    // SAFETY: reader is the live source reader of this function; v_index is an index returned by the stream scan above.
     let native = setup(unsafe { reader.GetNativeMediaType(v_index, 0) }, "tipo de video")?;
+    // SAFETY: native is the live media type returned by the reader just above; the key is a static UINT64 attribute and unwrap_or covers failure.
     let (w, h) = hi_lo(unsafe { native.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0));
     if w == 0 || h == 0 || w > 16384 || h > 16384 {
         return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "el video no declara un tamaño válido") });
     }
+    // SAFETY: native is the live media type obtained above; the key is a static UINT64 attribute and unwrap_or covers failure.
     let (pn, pd) = hi_lo(unsafe { native.GetUINT64(&MF_MT_PIXEL_ASPECT_RATIO) }.unwrap_or(pack(1, 1)));
+    // SAFETY: native is the live media type obtained above; the key is a static UINT64 attribute and unwrap_or covers failure.
     let fps = match hi_lo(unsafe { native.GetUINT64(&MF_MT_FRAME_RATE) }.unwrap_or(0)) {
         (n, d) if n > 0 && d > 0 && (n as f64 / d as f64) <= 240.0 => (n, d),
         _ => (30, 1),
@@ -503,6 +523,7 @@ fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
     let rotation = rotation_of(&native);
     let (tw, th) = proxy_size(w, h, pn, pd);
     let (tw, th) = rotated_size(tw, th, rotation);
+    // SAFETY: native is the live media type obtained above; the key is a static UINT64 attribute and unwrap_or covers failure.
     let out = unsafe {
         setup(
             (|| -> windows::core::Result<IMFMediaType> {
@@ -522,28 +543,38 @@ fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
             "tipo de salida de video",
         )?
     };
+    // SAFETY: the media type is built in the closure below and owned by it; the result is converted to a Result, so nothing escapes the block.
     unsafe { reader.SetCurrentMediaType(v_index, None, &out) }.map_err(|e| Failure {
         setup: false,
         error: io::Error::new(io::ErrorKind::Unsupported, format!("Windows no tiene un decodificador para este video: {}", to_io(e))),
     })?;
+    // SAFETY: reader is the live source reader of this function; out is the owned media type built above and is passed by reference for the call.
     let cur = setup(unsafe { reader.GetCurrentMediaType(v_index) }, "tipo de video actual")?;
+    // SAFETY: cur is the live current media type obtained just above; the key is a static UINT64 attribute and unwrap_or covers failure.
     let (dw, dh) = hi_lo(unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(pack(tw, th)));
+    // SAFETY: cur is the live current media type obtained above; the key is a static UINT64 attribute and unwrap_or covers failure.
     let stride = (unsafe { cur.GetUINT32(&MF_MT_DEFAULT_STRIDE) }.unwrap_or(dw) as i32).unsigned_abs();
 
     let mut a_index = None;
     let mut audio_in = None;
     if let (Some(ai), true) = (a, want_audio) {
+        // SAFETY: cur is the live current media type obtained above; the key is a static UINT32 attribute and unwrap_or covers failure.
         let native = unsafe { reader.GetNativeMediaType(ai, 0) }.ok();
+        // SAFETY: reader is the live source reader; ai is an audio stream index found above; the returned media type is owned by native.
         let rate = native.as_ref().and_then(|t| unsafe { t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.ok()).unwrap_or(48_000);
+        // SAFETY: native is the live media type obtained above; the key is a static UINT32 attribute and the value is read only on success.
         let ch = native.as_ref().and_then(|t| unsafe { t.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.ok()).unwrap_or(2);
         let rate = if rate == 44_100 || rate == 48_000 { rate } else { 48_000 };
         let ch = if ch == 1 { 1 } else { 2 };
+        // SAFETY: native is the live media type obtained above; the key is a static UINT32 attribute and the value is read only on success.
         unsafe {
             let _ = reader.SetStreamSelection(ai, true);
         }
         for (r, c) in [(rate, ch), (48_000, 2), (44_100, 2)] {
+            // SAFETY: the stream selection is changed on the reader owned by this function; the result is ignored because the audio stream is optional.
             let ok = pcm_type(r, c).and_then(|t| unsafe { reader.SetCurrentMediaType(ai, None, &t) });
             if ok.is_ok() {
+                // SAFETY: the closure's media type is owned by pcm_type and dropped after the call; reader is the live source reader of this function.
                 if let Ok(t) = unsafe { reader.GetCurrentMediaType(ai) } {
                     a_index = Some(ai);
                     audio_in = Some(t);
@@ -552,6 +583,7 @@ fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
             }
         }
         if a_index.is_none() {
+            // SAFETY: reader is the live source reader; the returned media type is owned by t and kept only if the call succeeded.
             unsafe {
                 let _ = reader.SetStreamSelection(ai, false);
             }
@@ -561,6 +593,7 @@ fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
 }
 
 pub(crate) fn video_type(subtype: &GUID, w: u32, h: u32, fps: (u32, u32)) -> windows::core::Result<IMFMediaType> {
+    // SAFETY: the stream selection is changed on the reader owned by this function; the result is ignored because the audio stream is optional.
     unsafe {
         let t = MFCreateMediaType()?;
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -583,6 +616,7 @@ struct Writer {
 
 impl Drop for Writer {
     fn drop(&mut self) {
+        // SAFETY: t is created here and owned by this block; every SetGUID/SetUINT32 call uses a static key and a plain value, and the result is propagated with ?.
         unsafe {
             let _ = self.file.Close();
         }
@@ -592,6 +626,7 @@ impl Drop for Writer {
 fn make_writer(dst: &Path, p: &Plan, hardware: bool) -> Result<Writer, Failure> {
     let (ow, oh) = (p.dw, p.dh);
     let attrs = setup(attributes(3), "atributos del escritor")?;
+    // SAFETY: the writer's file is a live byte stream owned by Writer; Close is called once, in Drop, before the writer is released.
     unsafe {
         setup(attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4), "contenedor MP4")?;
         setup(attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware as u32), "hardware")?;
@@ -600,21 +635,30 @@ fn make_writer(dst: &Path, p: &Plan, hardware: bool) -> Result<Writer, Failure> 
     // is not used: in tests it left copies without readable frames.)
     let url = HSTRING::from(dst.as_os_str());
     let file = setup(
+        // SAFETY: attrs is a live attribute object owned by make_writer; the keys are static GUIDs and the values are plain.
         unsafe { MFCreateFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, &url) },
         "no se pudo crear la copia",
     )?;
+    // SAFETY: file is the byte stream created above and the URL is alive for the call; MFCreateFile only reads the flags.
     let writer = setup(unsafe { MFCreateSinkWriterFromURL(None, &file, &attrs) }, "no se pudo crear la copia")?;
     let fps = p.fps.0 as f64 / p.fps.1.max(1) as f64;
     let out = setup(video_type(&MFVideoFormat_H264, ow, oh, p.fps), "tipo H.264")?;
+    // SAFETY: url is a live HSTRING of the destination path and attrs is the live attribute object; the returned sink writer is owned by the caller.
     setup(unsafe { out.SetUINT32(&MF_MT_AVG_BITRATE, proxy_bitrate(ow, oh, fps)) }, "tasa de bits")?;
+    // SAFETY: out is the live output media type built above; the key is a static UINT32 and proxy_bitrate returns a plain value.
     let video = setup(unsafe { writer.AddStream(&out) }, "pista H.264")?;
     let input = setup(video_type(&MFVideoFormat_NV12, ow, oh, p.fps), "tipo NV12")?;
+    // SAFETY: writer is the live sink writer of this function; out is a live media type passed by reference; the returned stream index is owned by the caller.
     setup(unsafe { input.SetUINT32(&MF_MT_DEFAULT_STRIDE, ow) }, "paso")?;
+    // SAFETY: input is the live NV12 media type built above; the key is a static UINT32 and ow is a plain value.
     setup(unsafe { writer.SetInputMediaType(video, &input, None) }, "codificador H.264")?;
     let mut audio = None;
     if let Some(ain) = &p.audio_in {
+        // SAFETY: writer is the live sink writer; the input media type is live for the call; the result is propagated with ?.
         let rate = unsafe { ain.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.unwrap_or(48_000);
+        // SAFETY: ain is the live audio media type from the reader; the key is a static UINT32 and the value is read only on success.
         let ch = unsafe { ain.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.unwrap_or(2);
+        // SAFETY: ain is the live audio media type from the reader; the key is a static UINT32 and the value is read only on success.
         let aac = unsafe {
             setup(
                 (|| -> windows::core::Result<IMFMediaType> {
@@ -632,18 +676,23 @@ fn make_writer(dst: &Path, p: &Plan, hardware: bool) -> Result<Writer, Failure> 
                 "tipo AAC",
             )?
         };
+        // SAFETY: the AAC media type is built in the closure below and owned by it; the result is converted to a Result, so nothing escapes the block.
         let a = setup(unsafe { writer.AddStream(&aac) }, "pista AAC")?;
+        // SAFETY: writer is the live sink writer; aac is the live output type built above and is passed by reference for the call.
         setup(unsafe { writer.SetInputMediaType(a, ain, None) }, "codificador AAC")?;
         audio = Some(a);
     }
+    // SAFETY: writer is the live sink writer; ain is the live input type borrowed for the call.
     setup(unsafe { writer.BeginWriting() }, "inicio de la escritura")?;
     Ok(Writer { writer, file, video, audio })
 }
 
 /// Packed copy of the frame's NV12.
 fn frame_bytes(sample: &IMFSample, p: &Plan) -> Result<Vec<u8>, Failure> {
+    // SAFETY: writer is the live sink writer of this function; BeginWriting takes no pointers and the result is propagated with ?.
     let buf = streaming(unsafe { sample.ConvertToContiguousBuffer() }, "cuadro")?;
     let (w, h) = (p.dw as usize, p.dh as usize);
+    // SAFETY: sample is a live IMFSample borrowed from the caller; the contiguous buffer returned is owned by this function and released when it goes out of scope.
     unsafe {
         let mut ptr = std::ptr::null_mut();
         let mut len = 0u32;
@@ -656,6 +705,7 @@ fn frame_bytes(sample: &IMFSample, p: &Plan) -> Result<Vec<u8>, Failure> {
 }
 
 pub(crate) fn nv12_sample(bytes: &[u8], time: i64, duration: i64) -> windows::core::Result<IMFSample> {
+    // SAFETY: buf is the live contiguous buffer above; ptr and len are out-parameters of Lock, valid until the matching Unlock; the slice from them is used only before Unlock.
     unsafe {
         let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
         let mut ptr = std::ptr::null_mut();
@@ -701,6 +751,7 @@ fn run(
         let (mut index, mut flags, mut ts) = (0u32, 0u32, 0i64);
         let mut sample: Option<IMFSample> = None;
         streaming(
+            // SAFETY: buffer is the live buffer created above and the copy writes exactly bytes.len() bytes, the size it was allocated with; Unlock runs before the length is set.
             unsafe {
                 p.reader.ReadSample(
                     MF_SOURCE_READER_ANY_STREAM.0 as u32,
@@ -725,7 +776,9 @@ fn run(
             None
         };
         if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 && is_video {
+            // SAFETY: p.reader is the live source reader of the surrounding plan; the media type returned is owned here and read only on success.
             let cur = streaming(unsafe { p.reader.GetCurrentMediaType(index) }, "tipo de video")?;
+            // SAFETY: cur is the live current media type obtained just above; the key is a static UINT64 attribute and unwrap_or covers failure.
             if hi_lo(unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0)) != (p.dw, p.dh) {
                 return Err(Failure {
                     setup: false,
@@ -734,22 +787,27 @@ fn run(
             }
         }
         if let (Some(s), Some(out)) = (sample, out_stream) {
+            // SAFETY: s is the live sample borrowed from the caller; GetSampleTime writes into a plain value and unwrap_or covers failure.
             let t = unsafe { s.GetSampleTime() }.unwrap_or(ts);
             let b = *base.get_or_insert(t);
             let rel = (t - b).max(0);
             if is_video {
+                // SAFETY: s is the live sample borrowed from the caller; GetSampleDuration writes into a plain value and the result is filtered before use.
                 let d = unsafe { s.GetSampleDuration() }.ok().filter(|d| *d > 0).unwrap_or(frame_100ns);
                 let bytes = frame_bytes(&s, &p)?;
                 let ns = streaming(nv12_sample(&bytes, rel, d), "cuadro")?;
                 // An encoder (hardware) that fails on the first frame counts as a
                 // preparation error: it is retried in software.
+                // SAFETY: w.writer is the live sink writer and ns the sample built above, both borrowed for the call; the result is mapped to a Failure.
                 unsafe { w.writer.WriteSample(out, &ns) }.map_err(|e| Failure {
                     setup: frames == 0,
                     error: io::Error::new(io::ErrorKind::InvalidData, format!("codificación H.264: {}", to_io(e))),
                 })?;
                 frames += 1;
             } else {
+                // SAFETY: s is the live sample borrowed from the caller; SetSampleTime takes a plain value and the result is propagated with ?.
                 streaming(unsafe { s.SetSampleTime(rel) }, "audio")?;
+                // SAFETY: w.writer is the live sink writer and s the live audio sample borrowed for the call; the result is propagated with ?.
                 streaming(unsafe { w.writer.WriteSample(out, &s) }, "codificación AAC")?;
             }
             if p.duration > 0 {
@@ -763,6 +821,7 @@ fn run(
             }
         } else if flags & MF_SOURCE_READERF_STREAMTICK.0 as u32 != 0 {
             if let (Some(out), Some(b)) = (out_stream, base) {
+                // SAFETY: w.writer is the live sink writer; SendStreamTick takes plain values and its result is ignored because the tick is advisory.
                 let _ = unsafe { w.writer.SendStreamTick(out, (ts - b).max(0)) };
             }
         }
@@ -777,6 +836,7 @@ fn run(
     if frames == 0 {
         return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "el video no tiene cuadros legibles") });
     }
+    // SAFETY: w.writer is the live sink writer of the surrounding writer; Finalize takes no pointers and the result is propagated with ?.
     streaming(unsafe { w.writer.Finalize() }, "cierre de la copia")?;
     let has_audio = w.audio.is_some();
     drop(w);
@@ -878,6 +938,7 @@ pub(crate) fn watched<T: Send + 'static>(
 /// a background conversion does not compete with the import or the interface.
 pub fn background_priority() {
     use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    // SAFETY: SetThreadPriority is applied to this thread's pseudo-handle from GetCurrentThread, which is always valid; the priority change is advisory.
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
     }

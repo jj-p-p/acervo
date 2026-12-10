@@ -1,111 +1,112 @@
-# ADR-0023: menos pasadas y menos esperas al disco en la importación y la comparación
+# ADR-0023: fewer passes and fewer disk waits in import and comparison
 
-Estado: aceptada. Fecha: 2026-10-29. Complementa ADR-0004, ADR-0007, ADR-0018 y ADR-0019.
+Status: accepted. Date: 2026-10-29. Complements ADR-0004, ADR-0007, ADR-0018 and ADR-0019.
 
-## Contexto
+## Context
 
-La corrida completa del usuario (141 517 archivos, 2 TB en cuatro discos mecánicos, biblioteca
-en F) tardó 3 h 58 min de análisis y 13 h 15 min de importación. El detalle, con números de
-los registros, está en [rendimiento-2026-10.md](../rendimiento-2026-10.md). Descontado lo que
-ya corrigieron ADR-0018 y ADR-0019, quedan tres costos que no protegen nada:
+The user's complete run (141,517 files, 2 TB on four mechanical drives, library on F) took
+3 h 58 min of analysis and 13 h 15 min of import. The detail, with numbers from the logs, is
+in [rendimiento-2026-10.md](../rendimiento-2026-10.md). Discounting what ADR-0018 and ADR-0019
+already fixed, three costs remain that protect nothing:
 
-1. **Una relectura de más de cada copia al mover entre volúmenes.** La copia se releía "con
-   caché" para comparar su BLAKE3 y, antes de quitar el origen, se releía otra vez sin caché y
-   se comparaba byte a byte con el origen. La primera relectura solo lee lo que está en la RAM
-   (no comprueba el disco); en un archivo más grande que la caché (los videos de 1 GB o más,
-   442 de los 764 GB copiados) lee el disco entero otra vez.
-2. **Lecturas por turnos en las comparaciones.** La verificación sin caché leía un bloque de
-   la copia (disco F) y después uno del original (disco E): cada disco esperaba al otro. La
-   comparación de duplicados del análisis hacía lo mismo con bloques de 1 MiB, que en un mismo
-   disco mecánico obligan al cabezal a saltar cada mega.
-3. **Esperas al disco que no hacen falta para la recuperación.** Con `synchronous=FULL`, cada
-   transacción del diario espera a que el disco F confirme la escritura (unos 33 ms medidos).
-   Marcar como hecha una operación que la recuperación vuelve a comprobar en el disco no
-   necesita esa espera. Además, el trabajador de lugares, miniaturas y caras leía la biblioteca
-   y escribía en su base durante la importación, compitiendo por el mismo cabezal.
+1. **One extra re-read of each copy when moving between volumes.** The copy was re-read "with
+   cache" to compare its BLAKE3 and, before removing the source, it was re-read again without
+   cache and compared byte by byte with the source. The first re-read only reads what is in
+   RAM (it does not check the disk); on a file larger than the cache (videos of 1 GB or more,
+   442 of the 764 GB copied) it reads the whole disk again.
+2. **Turn-based reads in the comparisons.** The uncached verification read a block of the copy
+   (disk F) and then one of the original (disk E): each disk waited for the other. The
+   analysis's duplicate comparison did the same with 1 MiB blocks, which on a single
+   mechanical disk force the head to jump every megabyte.
+3. **Disk waits that are not needed for recovery.** With `synchronous=FULL`, each journal
+   transaction waits for disk F to confirm the write (about 33 ms measured). Marking as done an
+   operation that recovery checks again on disk does not need that wait. In addition, the
+   worker for places, thumbnails and faces read the library and wrote to its database during
+   import, competing for the same head.
 
-## Decisión
+## Decision
 
-### Copia con hash al copiar (mover entre volúmenes)
+### Copy with hash while copying (move between volumes)
 
-- `FsOps::copy_no_replace_unflushed_hashed` copia como antes y devuelve el BLAKE3 de los bytes
-  que leyó del origen y escribió en la copia (`hash::copy_new_file_hashed`). Por defecto (los
-  dobles de prueba) copia y relee con `hash_file`, como antes.
-- Al mover entre volúmenes, ese hash reemplaza a la relectura con caché: si no es el del
-  análisis (el origen cambió), la copia se rechaza igual que antes y el parcial se elimina.
-- La verificación que protege al original **no cambia**: la salvaguarda
-  `remove_source_after_copy` lleva la copia y su carpeta al disco, la relee sin caché, exige el
-  hash del diario y la compara byte a byte con el origen antes de eliminarlo.
-- Al copiar (modo copiar) se mantiene la relectura del destino.
-- Consecuencia aceptada: si el disco escribiera mal una copia, ahora se detecta en la
-  verificación sin caché (el origen se conserva con el aviso de siempre y la copia queda en la
-  biblioteca para que "Verificar biblioteca" la señale) en lugar de en la relectura con caché,
-  que de todos modos solo veía la RAM y no habría detectado ese caso.
+- `FsOps::copy_no_replace_unflushed_hashed` copies as before and returns the BLAKE3 of the
+  bytes it read from the source and wrote to the copy (`hash::copy_new_file_hashed`). By
+  default (the test doubles) it copies and re-reads with `hash_file`, as before.
+- When moving between volumes, that hash replaces the cached re-read: if it is not the
+  analysis one (the source changed), the copy is rejected just as before and the partial is
+  deleted.
+- The verification that protects the original **does not change**: the
+  `remove_source_after_copy` safeguard flushes the copy and its folder to disk, re-reads it
+  without cache, requires the journal's hash and compares it byte by byte with the source
+  before deleting it.
+- When copying (copy mode) the re-read of the destination is kept.
+- Accepted consequence: if the disk wrote a copy badly, it is now detected in the uncached
+  verification (the source is kept with the usual notice and the copy stays in the library so
+  that "Verificar biblioteca" flags it) instead of in the cached re-read, which anyway only
+  saw RAM and would not have detected that case.
 
-### Lectura por adelantado en las comparaciones y la copia
+### Read-ahead in the comparisons and the copy
 
-- `files_equal`, `check_copy_uncached` y la copia leen el segundo archivo (o el origen, en la
-  copia) en un hilo propio, en bloques de 8 MiB, mientras el hilo principal lee, compara,
-  hashea o escribe el otro. Con los archivos en discos distintos, los dos discos trabajan a la
-  vez; en el mismo disco, los bloques de 8 MiB reducen los saltos del cabezal.
-- Tres bloques como máximo por comparación, que se reutilizan (sin reservar memoria en cada
-  vuelta). Solo para archivos de más de un bloque; los chicos se comparan como antes.
-- La comparación es exactamente la misma: mismos bytes, mismo largo, error si una lectura
-  falla (nunca "iguales" sin haber leído).
+- `files_equal`, `check_copy_uncached` and the copy read the second file (or the source, in the
+  copy) on its own thread, in 8 MiB blocks, while the main thread reads, compares, hashes or
+  writes the other. With the files on different disks, both disks work at the same time; on
+  the same disk, 8 MiB blocks reduce head jumps.
+- At most three blocks per comparison, which are reused (without allocating memory on each
+  round). Only for files larger than one block; small ones are compared as before.
+- The comparison is exactly the same: same bytes, same length, error if a read fails (never
+  "equal" without having read).
 
-### Cierres del diario sin esperar al disco
+### Journal closings without waiting for the disk
 
-- `Db::relaxed_tx` ejecuta una transacción con `synchronous=NORMAL` y vuelve a `FULL` siempre,
-  también si falla. En WAL la base nunca queda inconsistente; un corte puede deshacer esa
-  transacción, y la siguiente transacción normal la lleva al disco con ella.
-- Se usa solo para marcar `done` una operación que salió bien y que la recuperación sabe
-  completar mirando el disco: el renombre en el mismo volumen (`move`), la copia en modo copiar
-  (`copy`) y la eliminación del origen (`remove_source`). Si el cierre se pierde, la operación
-  queda `pending` y la recuperación la da por hecha al encontrarla completa (la eliminación,
-  solo si la copia releída sin caché tiene el hash del diario).
-- Siguen esperando al disco: el registro `pending` antes de tocar nada, el cierre de la copia
-  al mover entre volúmenes (registra en la misma transacción la eliminación pendiente, que debe
-  estar en el disco antes de eliminar) y todos los cierres de fallas.
-- Ahorra una espera por archivo: un renombre pasa de dos transacciones con espera a una, y
-  una copia entre volúmenes de tres a dos.
+- `Db::relaxed_tx` runs a transaction with `synchronous=NORMAL` and always goes back to `FULL`,
+  also if it fails. In WAL the database is never left inconsistent; a power cut can undo that
+  transaction, and the next normal transaction takes it to disk along with itself.
+- It is used only to mark as `done` an operation that went well and that recovery knows how
+  to complete by looking at the disk: the rename within the same volume (`move`), the copy in
+  copy mode (`copy`) and the deletion of the source (`remove_source`). If the closing is lost,
+  the operation stays `pending` and recovery considers it done when it finds it complete (the
+  deletion, only if the copy re-read without cache has the journal's hash).
+- These still wait for the disk: the `pending` record before touching anything, the closing of
+  the copy when moving between volumes (it records in the same transaction the pending
+  deletion, which must be on disk before deleting) and all failure closings.
+- It saves one wait per file: a rename goes from two transactions with a wait to one, and a
+  copy between volumes from three to two.
 
-### Nada en segundo plano durante un trabajo
+### Nothing in the background during a job
 
-- Mientras corre un trabajo (análisis, importación, deshacer, liberar espacio, verificar), el
-  trabajador no busca lugares, miniaturas ni caras, y corta un lote de caras en curso. Las
-  copias compatibles de videos ya se detenían (ADR-0021). Todo se retoma solo al terminar.
+- While a job runs (analysis, import, undo, free up space, verify), the worker does not search
+  for places, thumbnails or faces, and it cuts a face batch in progress. Compatible video
+  copies already stopped (ADR-0021). Everything resumes on its own when it finishes.
 
-### Medición
+### Measurement
 
-- `crates/acervo-core/tests/bench_io.rs`: mediciones `#[ignore]` en carpetas temporales
+- `crates/acervo-core/tests/bench_io.rs`: `#[ignore]` measurements in temporary folders
   (`cargo test --release -p acervo-core --test bench_io -- --ignored --nocapture
-  --test-threads 1`): importación entre volúmenes con archivos grandes y chicos, renombres en
-  el mismo volumen y comparación byte a byte. Los resultados y el modelo para discos mecánicos
-  están en `docs/rendimiento-2026-10.md`.
+  --test-threads 1`): import between volumes with large and small files, renames within the
+  same volume and byte-by-byte comparison. The results and the model for mechanical drives are
+  in `docs/rendimiento-2026-10.md`.
 
-## Alternativas descartadas
+## Discarded alternatives
 
-- **Verificar sin caché antes del renombre y no volver a verificar al eliminar el origen.**
-  Ahorraría lo mismo, pero obliga a cambiar la salvaguarda que protege los originales y a
-  confiar en que nada tocó la copia entre las dos cosas. La salvaguarda queda intacta.
-- **No comparar el origen byte a byte (bastaría el BLAKE3 de la copia).** Es la garantía de
-  ADR-0007 y se mantiene; en los archivos chicos el origen sale de la caché y en los grandes
-  ahora se lee en paralelo con la copia.
-- **`synchronous=NORMAL` para todo el diario.** Un corte podría perder el registro de una
-  eliminación ya hecha. Se descarta.
-- **Escrituras sin caché (`FILE_FLAG_NO_BUFFERING`) en la copia.** Evitarían ensuciar la caché
-  con videos grandes, pero obligan a alinear el final del archivo y a un camino distinto para
-  la última parte; la ganancia esperada es menor que la de las decisiones de arriba.
+- **Verify without cache before the rename and not verify again when deleting the source.** It
+  would save the same, but it forces changing the safeguard that protects the originals and
+  trusting that nothing touched the copy between the two things. The safeguard stays intact.
+- **Not comparing the source byte by byte (the copy's BLAKE3 would suffice).** It is the
+  ADR-0007 guarantee and it is kept; on small files the source comes from the cache and on
+  large ones it is now read in parallel with the copy.
+- **`synchronous=NORMAL` for the whole journal.** A power cut could lose the record of a
+  deletion already done. Discarded.
+- **Unbuffered writes (`FILE_FLAG_NO_BUFFERING`) in the copy.** They would avoid polluting the
+  cache with large videos, but they require aligning the end of the file and a different path
+  for the last part; the expected gain is smaller than that of the decisions above.
 
-## Pendiente (propuestas, no implementadas)
+## Pending (proposals, not implemented)
 
-- **Diario por lotes** para archivos chicos: registrar como pendientes varias entradas en una
-  transacción y cerrarlas juntas reduciría las 6 a 7 esperas por archivo a unas pocas por
-  lote. Cambia la forma del diario y su recuperación; necesita su propio diseño y pruebas de
-  corte.
-- **Comparación de duplicados en el análisis**: confirma 39 752 copias leyendo 846 GB (casi
-  una hora en el disco más cargado). Los clones no se tocan al importar y "Eliminar clones"
-  vuelve a comparar byte a byte antes de borrar, así que podría posponerse a ese momento. Es un
-  cambio de ADR-0004 y lo decide el usuario.
-- **Turnos por disco en la comparación de duplicados** (como en la importación), para que dos
-  comparaciones no lean a la vez del mismo disco mecánico.
+- **Batched journal** for small files: recording several entries as pending in one transaction
+  and closing them together would reduce the 6 to 7 waits per file to a few per batch. It
+  changes the shape of the journal and its recovery; it needs its own design and cut tests.
+- **Duplicate comparison in the analysis**: it confirms 39,752 copies by reading 846 GB (almost
+  an hour on the busiest disk). Clones are not touched on import and "Eliminar clones" compares
+  byte by byte again before deleting, so it could be postponed to that moment. It is a change
+  to ADR-0004 and the user decides.
+- **Per-disk turns in the duplicate comparison** (as in import), so that two comparisons do
+  not read from the same mechanical disk at the same time.

@@ -1,6 +1,6 @@
-//! Conversión de UTC a hora local con las reglas de zona horaria de Windows vigentes en la
-//! fecha convertida (ADR-0006). `SystemTimeToTzSpecificLocalTimeEx` con la zona dinámica
-//! aplica las reglas de horario de verano del año correspondiente, no las de hoy.
+//! Conversion from UTC to local time with the Windows time zone rules in force on the
+//! converted date (ADR-0006). `SystemTimeToTzSpecificLocalTimeEx` with the dynamic zone
+//! applies the daylight saving rules of the corresponding year, not today's.
 
 use acervo_meta::DateTime;
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -10,7 +10,7 @@ use windows::Win32::System::Time::{
     DYNAMIC_TIME_ZONE_INFORMATION,
 };
 
-/// Segundos entre 1601-01-01 (época de FILETIME) y 1970-01-01.
+/// Seconds between 1601-01-01 (FILETIME epoch) and 1970-01-01.
 const EPOCH_DIFF: i64 = 11_644_473_600;
 
 fn unix_to_systemtime(unix: i64) -> Option<SYSTEMTIME> {
@@ -51,8 +51,8 @@ fn current_zone() -> DYNAMIC_TIME_ZONE_INFORMATION {
     tz
 }
 
-/// Hora de pared local del instante UTC `unix`. Si Windows no puede convertir (fechas
-/// anteriores a 1601), devuelve la hora UTC tal cual.
+/// Local wall-clock time of the UTC instant `unix`. If Windows cannot convert (dates
+/// before 1601), it returns the UTC time as is.
 pub fn utc_to_local(unix: i64) -> DateTime {
     let Some(utc) = unix_to_systemtime(unix) else {
         return DateTime::from_unix(unix);
@@ -66,7 +66,7 @@ pub fn utc_to_local(unix: i64) -> DateTime {
     }
 }
 
-/// Inversa de [`utc_to_local`] (para pruebas y para el ajuste de fechas).
+/// Inverse of [`utc_to_local`] (for tests and for date adjustment).
 pub fn local_to_utc(dt: &DateTime) -> Option<i64> {
     let local = SYSTEMTIME {
         wYear: dt.year as u16,

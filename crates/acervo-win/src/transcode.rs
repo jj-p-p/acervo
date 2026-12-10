@@ -1,9 +1,9 @@
-//! Videos con Media Foundation (ADR-0021): sondeo de códecs y copia compatible para el
-//! visor (H.264 + AAC en MP4, hasta 1080p, derecha aunque el original traiga rotación).
+//! Videos with Media Foundation (ADR-0021): codec probing and compatible copy for the
+//! viewer (H.264 + AAC in MP4, up to 1080p, upright even if the original carries a rotation).
 //!
-//! Todo lo que habla con Media Foundation corre en un hilo propio con límite de tiempo: un
-//! archivo dañado puede dejar `ReadSample` bloqueado, y la app nunca debe colgarse por eso.
-//! Si el hilo se pasa del plazo se abandona (termina solo cuando Media Foundation devuelva).
+//! Everything that talks to Media Foundation runs in its own thread with a time limit: a
+//! damaged file can leave `ReadSample` blocked, and the app must never hang because of that.
+//! If the thread exceeds the deadline it is abandoned (it ends on its own when Media Foundation returns).
 
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -19,13 +19,13 @@ use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 
 use crate::util::{ensure_com, to_io};
 
-/// Plazo para abrir y sondear un video.
+/// Deadline to open and probe a video.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
-/// Si la conversión no avanza en este tiempo, se da por colgada.
+/// If the conversion does not advance in this time, it is considered hung.
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Media Foundation iniciado en este hilo; se apaga al salir del alcance. Debe declararse
-/// antes que cualquier objeto de Media Foundation para soltarse después de ellos.
+/// Media Foundation started in this thread; it is shut down when leaving scope. It must be declared
+/// before any Media Foundation object so that it is dropped after them.
 pub(crate) struct MfSession;
 
 impl MfSession {
@@ -44,8 +44,8 @@ impl Drop for MfSession {
     }
 }
 
-/// Corre `f` en un hilo propio y espera como mucho `timeout`. Un pánico dentro se convierte
-/// en error.
+/// Runs `f` in its own thread and waits at most `timeout`. A panic inside becomes
+/// an error.
 pub(crate) fn with_timeout<T: Send + 'static>(
     timeout: Duration,
     what: &'static str,
@@ -65,8 +65,8 @@ pub(crate) fn with_timeout<T: Send + 'static>(
     }
 }
 
-/// Código de cuatro letras de un GUID de formato de Media Foundation (los que derivan de un
-/// FourCC o de una etiqueta WAVE: `XXXXXXXX-0000-0010-8000-00AA00389B71`).
+/// Four-letter code of a Media Foundation format GUID (those derived from a
+/// FourCC or a WAVE tag: `XXXXXXXX-0000-0010-8000-00AA00389B71`).
 fn fourcc_of(g: &GUID) -> Option<u32> {
     (g.data2 == 0 && g.data3 == 0x0010 && g.data4 == [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]).then_some(g.data1)
 }
@@ -86,7 +86,7 @@ fn guid_label(g: &GUID) -> String {
     }
 }
 
-/// Códec de video a partir del subtipo de Media Foundation.
+/// Video codec from the Media Foundation subtype.
 pub fn video_codec(subtype: &GUID) -> VideoCodec {
     let s = *subtype;
     if s == MFVideoFormat_H264 || s == MFVideoFormat_H264_ES {
@@ -127,7 +127,7 @@ pub fn video_codec(subtype: &GUID) -> VideoCodec {
     if [MFVideoFormat_MP4V, MFVideoFormat_M4S2, MFVideoFormat_MP4S, MFVideoFormat_MP43].contains(&s) {
         return VideoCodec::Mpeg4Part2;
     }
-    // DivX y Xvid llegan con su propio FourCC.
+    // DivX and Xvid arrive with their own FourCC.
     if let Some(cc) = fourcc_of(&s) {
         let up = cc.to_le_bytes().map(|c| c.to_ascii_uppercase());
         if [b"XVID", b"DIVX", b"DX50", b"FMP4"].iter().any(|k| up == **k) {
@@ -143,7 +143,7 @@ pub fn video_codec(subtype: &GUID) -> VideoCodec {
     VideoCodec::Other(guid_label(&s))
 }
 
-/// Códec de audio a partir del subtipo de Media Foundation.
+/// Audio codec from the Media Foundation subtype.
 pub fn audio_codec(subtype: &GUID) -> AudioCodec {
     let s = *subtype;
     if s == MFAudioFormat_AAC || s == MFAudioFormat_ADTS {
@@ -202,7 +202,7 @@ pub(crate) fn open_reader(path: &Path, attrs: Option<&IMFAttributes>) -> io::Res
     })
 }
 
-/// Índices de la primera pista de video y de audio.
+/// Indexes of the first video and audio tracks.
 pub(crate) fn find_streams(reader: &IMFSourceReader) -> (Option<u32>, Option<u32>) {
     let (mut video, mut audio) = (None, None);
     for i in 0..64u32 {
@@ -228,11 +228,11 @@ pub(crate) fn duration_of(reader: &IMFSourceReader) -> u64 {
     }
 }
 
-/// Rotación para mostrar derecho, en grados horarios. Media Foundation la expone como
-/// `MF_MT_VIDEO_ROTATION` a partir de la matriz `tkhd` del MP4/MOV; la documentación la
-/// describe como la rotación antihoraria que tiene el contenido, que es el giro horario que
-/// hay que aplicarle para verlo derecho (un teléfono en vertical da 90). La prueba
-/// `rotated_phone_video_comes_out_upright` fija este sentido con un archivo real.
+/// Rotation to display upright, in clockwise degrees. Media Foundation exposes it as
+/// `MF_MT_VIDEO_ROTATION` from the MP4/MOV `tkhd` matrix; the documentation
+/// describes it as the counterclockwise rotation the content has, which is the clockwise turn
+/// that must be applied to see it upright (a phone held vertically gives 90). The test
+/// `rotated_phone_video_comes_out_upright` pins this direction with a real file.
 pub(crate) fn rotation_of(t: &IMFMediaType) -> u32 {
     normalize_rotation(unsafe { t.GetUINT32(&MF_MT_VIDEO_ROTATION) }.unwrap_or(0) as i64)
 }
@@ -259,15 +259,15 @@ fn probe_now(path: &Path) -> io::Result<VideoProbe> {
     Ok(out)
 }
 
-/// Abre el video con Media Foundation y dice qué códecs, tamaño, rotación y duración tiene.
-/// Nunca tarda más de `timeout`.
+/// Opens the video with Media Foundation and says which codecs, size, rotation and duration it has.
+/// It never takes more than `timeout`.
 pub fn probe(path: &Path, timeout: Duration) -> io::Result<VideoProbe> {
     let p = path.to_path_buf();
     with_timeout(timeout, "sondeo-video", move || probe_now(&p))
 }
 
-/// Copia compacta (paso = ancho) de un cuadro NV12 de `w`x`h` con paso `stride` y el plano
-/// UV en `uv`.
+/// Packed copy (stride = width) of an NV12 frame of `w`x`h` with stride `stride` and the UV
+/// plane in `uv`.
 pub fn compact_nv12(data: &[u8], w: usize, h: usize, stride: usize, uv: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(w * h * 3 / 2);
     for y in 0..h {
@@ -279,15 +279,15 @@ pub fn compact_nv12(data: &[u8], w: usize, h: usize, stride: usize, uv: usize) -
     out
 }
 
-/// Ubica los planos de un cuadro NV12 de `w`x`h` en un búfer de `len` bytes. Devuelve
-/// `(paso, desplazamiento del plano UV)`. El búfer puede traer filas con relleno (paso
-/// mayor que el ancho) o filas extra de alineación al final del plano Y.
+/// Locates the planes of an NV12 frame of `w`x`h` in a buffer of `len` bytes. Returns
+/// `(stride, offset of the UV plane)`. The buffer may carry padded rows (stride
+/// greater than the width) or extra alignment rows at the end of the Y plane.
 pub fn nv12_layout(len: usize, w: usize, h: usize, stride_hint: usize) -> Option<(usize, usize)> {
     if w == 0 || h == 0 {
         return None;
     }
     let stride = if len == w * h * 3 / 2 { w } else { stride_hint.max(w) };
-    // Alto real del plano Y (con filas de alineación): len = stride * alto * 3 / 2.
+    // Real height of the Y plane (with alignment rows): len = stride * height * 3 / 2.
     let rows = len * 2 / (3 * stride);
     if rows < h || stride * rows + stride * (h / 2) > len {
         return None;
@@ -295,14 +295,14 @@ pub fn nv12_layout(len: usize, w: usize, h: usize, stride_hint: usize) -> Option
     Some((stride, stride * rows))
 }
 
-/// Opciones de la copia compatible.
+/// Options of the compatible copy.
 #[derive(Clone, Copy, Debug)]
 pub struct TranscodeOptions {
-    /// Pedir codificadores por hardware (si fallan, se reintenta por software).
+    /// Ask for hardware encoders (if they fail, it is retried in software).
     pub hardware: bool,
-    /// Sin avance durante este tiempo, se da por colgada.
+    /// With no progress during this time, it is considered hung.
     pub stall_timeout: Duration,
-    /// Correr con prioridad de segundo plano (CPU y disco), para no competir con el resto.
+    /// Run with background priority (CPU and disk), so as not to compete with the rest.
     pub low_priority: bool,
 }
 
@@ -312,10 +312,10 @@ impl Default for TranscodeOptions {
     }
 }
 
-/// Resultado de la conversión.
+/// Result of the conversion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscodeReport {
-    /// Tamaño de la copia (ya rotada).
+    /// Size of the copy (already rotated).
     pub width: u32,
     pub height: u32,
     pub rotation: u32,
@@ -324,8 +324,8 @@ pub struct TranscodeReport {
     pub hardware: bool,
 }
 
-/// Error con la etapa en que ocurrió: solo los de preparación se reintentan con otra
-/// configuración (reintentar a mitad de un video largo duplicaría el tiempo).
+/// Error with the stage where it happened: only the preparation ones are retried with another
+/// configuration (retrying midway through a long video would double the time).
 struct Failure {
     setup: bool,
     error: io::Error,
@@ -343,7 +343,7 @@ struct Plan {
     reader: IMFSourceReader,
     v_index: u32,
     a_index: Option<u32>,
-    /// Tamaño decodificado (antes de rotar) y paso sugerido.
+    /// Decoded size (before rotating) and suggested stride.
     dw: u32,
     dh: u32,
     stride: u32,
@@ -373,10 +373,10 @@ pub(crate) fn pcm_type(rate: u32, channels: u32) -> windows::core::Result<IMFMed
     }
 }
 
-/// Configura el lector: video NV12 al tamaño de la copia (el procesador de video de Media
-/// Foundation escala, desentrelaza y corrige la relación de aspecto) y audio PCM de 16 bits
-/// que acepte el codificador AAC (44,1 o 48 kHz, mono o estéreo). Si el audio no se puede
-/// convertir, la copia queda sin audio.
+/// Configures the reader: NV12 video at the copy's size (Media Foundation's video processor
+/// scales, deinterlaces and corrects the aspect ratio) and 16-bit PCM audio
+/// accepted by the AAC encoder (44.1 or 48 kHz, mono or stereo). If the audio cannot be
+/// converted, the copy is left without audio.
 fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
     let attrs = setup(attributes(2), "atributos del lector")?;
     setup(unsafe { attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1) }, "procesador de video")?;
@@ -412,9 +412,9 @@ fn plan(src: &Path, want_audio: bool) -> Result<Plan, Failure> {
                 t.SetUINT64(&MF_MT_FRAME_RATE, pack(fps.0, fps.1))?;
                 t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
                 t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
-                // El procesador de video del lector gira el cuadro según la rotación de la
-                // entrada: se le pide el tamaño ya rotado y sin rotación pendiente. (Probado:
-                // aunque la salida declare la misma rotación que la entrada, gira igual.)
+                // The reader's video processor rotates the frame according to the input's
+                // rotation: it is asked for the already-rotated size and no pending rotation. (Tested:
+                // even if the output declares the same rotation as the input, it rotates anyway.)
                 t.SetUINT32(&MF_MT_VIDEO_ROTATION, 0)?;
                 Ok(t)
             })(),
@@ -474,7 +474,7 @@ pub(crate) fn video_type(subtype: &GUID, w: u32, h: u32, fps: (u32, u32)) -> win
 
 struct Writer {
     writer: IMFSinkWriter,
-    /// Archivo de salida: se cierra explícitamente para soltarlo antes de renombrarlo.
+    /// Output file: closed explicitly to release it before renaming.
     file: IMFByteStream,
     video: u32,
     audio: Option<u32>,
@@ -495,8 +495,8 @@ fn make_writer(dst: &Path, p: &Plan, hardware: bool) -> Result<Writer, Failure> 
         setup(attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4), "contenedor MP4")?;
         setup(attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware as u32), "hardware")?;
     }
-    // El archivo se abre aparte para poder cerrarlo antes de renombrarlo. (No se usa
-    // MF_MPEG4SINK_MOOV_BEFORE_MDAT: en las pruebas dejó copias sin cuadros legibles.)
+    // The file is opened separately so it can be closed before renaming. (MF_MPEG4SINK_MOOV_BEFORE_MDAT
+    // is not used: in tests it left copies without readable frames.)
     let url = HSTRING::from(dst.as_os_str());
     let file = setup(
         unsafe { MFCreateFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, &url) },
@@ -523,7 +523,7 @@ fn make_writer(dst: &Path, p: &Plan, hardware: bool) -> Result<Writer, Failure> 
                     t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
                     t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
                     t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, ch)?;
-                    // 128 kb/s en estéreo, 96 kb/s en mono (valores que acepta el codificador).
+                    // 128 kb/s in stereo, 96 kb/s in mono (values the encoder accepts).
                     t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, if ch == 1 { 12_000 } else { 16_000 })?;
                     t.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
                     Ok(t)
@@ -624,8 +624,8 @@ fn run(
                 let d = unsafe { s.GetSampleDuration() }.ok().filter(|d| *d > 0).unwrap_or(frame_100ns);
                 let bytes = frame_bytes(&s, &p)?;
                 let ns = streaming(nv12_sample(&bytes, rel, d), "cuadro")?;
-                // Un codificador (por hardware) que falla con el primer cuadro cuenta como
-                // error de preparación: se reintenta por software.
+                // An encoder (hardware) that fails on the first frame counts as a
+                // preparation error: it is retried in software.
                 unsafe { w.writer.WriteSample(out, &ns) }.map_err(|e| Failure {
                     setup: frames == 0,
                     error: io::Error::new(io::ErrorKind::InvalidData, format!("codificación H.264: {}", to_io(e))),
@@ -686,10 +686,10 @@ fn transcode_now(src: &Path, dst: &Path, opts: TranscodeOptions, cancel: &Atomic
     Err(last)
 }
 
-/// Convierte `src` en una copia H.264 + AAC en MP4 escrita en `dst` (que se sobrescribe; el
-/// llamador la escribe en un temporal y la renombra). `progress` recibe la fracción hecha
-/// (0..1, o negativo si no se conoce la duración). Se detiene con `cancel` y falla si pasa
-/// `opts.stall_timeout` sin avanzar. Nunca modifica `src`.
+/// Converts `src` into an H.264 + AAC copy in MP4 written to `dst` (which is overwritten; the
+/// caller writes it to a temporary and renames it). `progress` receives the fraction done
+/// (0..1, or negative if the duration is unknown). It stops with `cancel` and fails if
+/// `opts.stall_timeout` passes without advancing. It never modifies `src`.
 pub fn transcode(
     src: &Path,
     dst: &Path,
@@ -704,10 +704,10 @@ pub fn transcode(
     })
 }
 
-/// Corre `work` en un hilo propio y vigila que avance: `work` recibe la función de avance, y
-/// cada llamada cuenta como latido. Si pasa `stall` sin latidos, cancela y devuelve error sin
-/// esperar al hilo (Media Foundation puede quedar bloqueado con un archivo dañado); si se
-/// canceló y el hilo no devuelve en 5 s, tampoco se lo espera. Un pánico se vuelve error.
+/// Runs `work` in its own thread and watches that it advances: `work` receives the progress function, and
+/// each call counts as a heartbeat. If `stall` passes without heartbeats, it cancels and returns an error without
+/// waiting for the thread (Media Foundation may stay blocked with a damaged file); if
+/// cancelled and the thread does not return in 5 s, it is not awaited either. A panic becomes an error.
 pub(crate) fn watched<T: Send + 'static>(
     name: &str,
     stall: Duration,
@@ -748,7 +748,7 @@ pub(crate) fn watched<T: Send + 'static>(
                     ));
                 }
                 if cancel.load(Ordering::Relaxed) && idle > Duration::from_secs(5) {
-                    // Cancelada y Media Foundation no devuelve: no se espera más.
+                    // Cancelled and Media Foundation does not return: it is not awaited any longer.
                     return Err(io::Error::new(io::ErrorKind::Interrupted, "conversión cancelada"));
                 }
             }
@@ -756,8 +756,8 @@ pub(crate) fn watched<T: Send + 'static>(
     }
 }
 
-/// Baja la prioridad de E/S y de CPU del hilo actual (modo de segundo plano de Windows) para
-/// que una conversión en segundo plano no compita con la importación ni con la interfaz.
+/// Lowers the I/O and CPU priority of the current thread (Windows background mode) so
+/// a background conversion does not compete with the import or the interface.
 pub fn background_priority() {
     use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
     unsafe {
@@ -778,7 +778,7 @@ mod tests {
         assert_eq!(video_codec(&MFVideoFormat_WVC1), VideoCodec::Wmv);
         assert_eq!(video_codec(&MFVideoFormat_MP4V), VideoCodec::Mpeg4Part2);
         assert_eq!(video_codec(&MFVideoFormat_DVSD), VideoCodec::Dv);
-        // Xvid por FourCC, sin constante propia.
+        // Xvid by FourCC, without its own constant.
         let xvid = GUID::from_u128(0x44495658_0000_0010_8000_00aa00389b71);
         assert_eq!(video_codec(&xvid), VideoCodec::Mpeg4Part2);
         let raro = GUID::from_u128(0x5a595858_0000_0010_8000_00aa00389b71);
@@ -793,10 +793,10 @@ mod tests {
 
     #[test]
     fn nv12_frames_are_compacted() {
-        // 4x2 con paso 6: Y en dos filas y UV en una, con dos bytes de relleno por fila.
+        // 4x2 with stride 6: Y in two rows and UV in one, with two padding bytes per row.
         let data = b"abcd__efgh__UVuv__";
         assert_eq!(compact_nv12(data, 4, 2, 6, 12), b"abcdefghUVuv");
-        // Con filas de alineación entre los planos.
+        // With alignment rows between the planes.
         let data = b"abcdefgh????UVuv";
         assert_eq!(compact_nv12(data, 4, 2, 4, 12), b"abcdefghUVuv");
     }
@@ -807,7 +807,7 @@ mod tests {
         assert_eq!(nv12_layout(4 * 2 * 3 / 2, 4, 2, 4), Some((4, 8)));
         // Paso con relleno.
         assert_eq!(nv12_layout(8 * 2 * 3 / 2, 4, 2, 8), Some((8, 16)));
-        // Filas de alineación: 1088 en vez de 1080.
+        // Alignment rows: 1088 instead of 1080.
         assert_eq!(nv12_layout(1920 * 1088 * 3 / 2, 1920, 1080, 1920), Some((1920, 1920 * 1088)));
         // Corto.
         assert_eq!(nv12_layout(10, 4, 4, 4), None);

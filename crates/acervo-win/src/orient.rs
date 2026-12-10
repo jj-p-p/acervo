@@ -1,11 +1,11 @@
-//! Orientación EXIF 1-8 aplicada en Rust sobre `RgbImage`. Se hace aquí y no con
-//! `IWICBitmapFlipRotator` porque el orden en que WIC combina giro y espejo no está bien
-//! documentado; esta versión es explícita y está probada caso por caso.
+//! EXIF orientation 1-8 applied in Rust on `RgbImage`. It is done here and not with
+//! `IWICBitmapFlipRotator` because the order in which WIC combines rotation and mirroring is not well
+//! documented; this version is explicit and tested case by case.
 
 use acervo_core::model::RgbImage;
 
-/// Devuelve la imagen tal como debe verse según la orientación EXIF. Valores fuera de 2-8
-/// (incluido 1) la dejan igual.
+/// Returns the image as it should look according to the EXIF orientation. Values outside 2-8
+/// (including 1) leave it unchanged.
 pub fn apply_orientation(img: RgbImage, orientation: u16) -> RgbImage {
     if !(2..=8).contains(&orientation) {
         return img;
@@ -16,7 +16,7 @@ pub fn apply_orientation(img: RgbImage, orientation: u16) -> RgbImage {
     let mut out = vec![0u8; img.data.len()];
     for y in 0..h {
         for x in 0..w {
-            // Posición de destino del píxel de origen (x, y) según la tabla EXIF.
+            // Destination position of the source pixel (x, y) according to the EXIF table.
             let (dx, dy) = match orientation {
                 2 => (w - 1 - x, y),         // espejo horizontal
                 3 => (w - 1 - x, h - 1 - y), // giro 180
@@ -38,9 +38,9 @@ pub fn apply_orientation(img: RgbImage, orientation: u16) -> RgbImage {
     }
 }
 
-/// Algunos códecs (RAW de Microsoft, HEIF con `irot`) entregan la imagen ya girada. Si la
-/// orientación implica girar 90° y las proporciones decodificadas ya están invertidas
-/// respecto de las dimensiones sin orientar que declara el archivo, no se vuelve a girar.
+/// Some codecs (Microsoft RAW, HEIF with `irot`) deliver the image already rotated. If the
+/// orientation implies a 90° rotation and the decoded proportions are already inverted
+/// with respect to the unoriented dimensions the file declares, it is not rotated again.
 pub fn already_rotated(
     orientation: u16,
     declared: Option<(u32, u32)>,
@@ -59,7 +59,7 @@ pub fn already_rotated(
 mod tests {
     use super::*;
 
-    /// Imagen 3x2 con píxeles numerados 1..6 en el canal rojo:
+    /// 3x2 image with pixels numbered 1..6 in the red channel:
     ///   1 2 3
     ///   4 5 6
     fn sample() -> RgbImage {
@@ -98,13 +98,13 @@ mod tests {
 
     #[test]
     fn detects_codec_that_already_rotated() {
-        // Sensor 6000x4000, orientación 6, el códec entregó 4000x6000: ya girada.
+        // 6000x4000 sensor, orientation 6, the codec delivered 4000x6000: already rotated.
         assert!(already_rotated(6, Some((6000, 4000)), (4000, 6000)));
-        // Entregó 6000x4000 (o escalada 600x400): hay que girar.
+        // It delivered 6000x4000 (or scaled 600x400): it must be rotated.
         assert!(!already_rotated(6, Some((6000, 4000)), (600, 400)));
-        // Sin giro de 90° no aplica.
+        // Without a 90° rotation it does not apply.
         assert!(!already_rotated(3, Some((6000, 4000)), (4000, 6000)));
-        // Sin dimensiones declaradas se asume sin girar.
+        // Without declared dimensions it is assumed not rotated.
         assert!(!already_rotated(8, None, (4000, 6000)));
     }
 }

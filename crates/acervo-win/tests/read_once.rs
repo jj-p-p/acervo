@@ -1,5 +1,5 @@
-//! Miniaturas desde el contenido ya leído (`thumbnail_from_bytes`), lectura secuencial e
-//! identidad del disco físico.
+//! Thumbnails from already-read content (`thumbnail_from_bytes`), sequential read and
+//! physical disk identity.
 
 use acervo_core::model::{MediaKind, MediaMeta, RgbImage};
 use acervo_core::platform::{FsOps, Platform};
@@ -17,8 +17,8 @@ fn jpeg(img: &RgbImage) -> Vec<u8> {
     std::fs::read(p).unwrap()
 }
 
-/// "RAW" de prueba: una imagen principal decodificable (azul) seguida de una vista previa
-/// incrustada (roja), con los metadatos que entregaría `acervo-meta`.
+/// Test "RAW": a decodable main image (blue) followed by an embedded preview
+/// (red), with the metadata `acervo-meta` would deliver.
 fn raw_with_preview(main: (u32, u32), preview: (u32, u32), orientation: Option<u16>) -> (Vec<u8>, MediaMeta) {
     let mut bytes = jpeg(&solid(main.0, main.1, [20, 40, 220]));
     let prev = jpeg(&solid(preview.0, preview.1, [230, 30, 30]));
@@ -48,7 +48,7 @@ fn raw_thumbnail_comes_from_the_embedded_preview_without_decoding_the_raw() {
     assert!(is_red(&img), "la miniatura de un RAW sale de su vista previa");
     assert_eq!((img.width, img.height), (320, 213));
     assert!(out.is_file());
-    // Una imagen común con los mismos bytes se decodifica entera (la principal, azul).
+    // A plain image with the same bytes is decoded whole (the main one, blue).
     let img = WinPlatform.thumbnail_from_bytes(&bytes, &path, MediaKind::Image, Some(&meta), &out, 320).unwrap();
     assert!(!is_red(&img));
 }
@@ -111,8 +111,8 @@ fn the_temp_folder_has_a_physical_disk_identity() {
     let tmp = std::env::temp_dir();
     let key = WinFs.device_key(&tmp).expect("el disco del sistema tiene identidad");
     assert!(key.starts_with("disk:") || key.starts_with("vol:"), "{key}");
-    // La misma clave para dos carpetas del mismo volumen.
+    // The same key for two folders of the same volume.
     assert_eq!(WinFs.device_key(&tmp.join("..")), Some(key));
-    // C: puede ser SSD o mecánico, pero en Windows 8+ la consulta responde.
+    // C: may be SSD or mechanical, but on Windows 8+ the query responds.
     assert!(WinFs.is_rotational(&tmp).is_some());
 }

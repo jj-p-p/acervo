@@ -1,5 +1,5 @@
-//! `FaceEngine` con Windows ML integrado en Windows (ADR-0010): YuNet y SFace en ONNX,
-//! sobre DirectML en la GPU de alto rendimiento y con caída a CPU.
+//! `FaceEngine` with Windows ML built into Windows (ADR-0010): YuNet and SFace in ONNX,
+//! on DirectML on the high-performance GPU and falling back to CPU.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,11 +19,11 @@ use windows::AI::MachineLearning::{
 
 use crate::util::{ensure_com, to_io};
 
-/// Nombre de archivo del detector (OpenCV Zoo, MIT).
+/// File name of the detector (OpenCV Zoo, MIT).
 pub const DETECTOR_FILE: &str = "face_detection_yunet_2023mar.onnx";
-/// Nombre de archivo del reconocedor (OpenCV Zoo, Apache-2.0).
+/// File name of the recognizer (OpenCV Zoo, Apache-2.0).
 pub const EMBEDDER_FILE: &str = "face_recognition_sface_2021dec.onnx";
-/// Orden de salidas de YuNet que exige el contrato de `FaceEngine::detect`.
+/// Order of YuNet outputs required by the `FaceEngine::detect` contract.
 pub const YUNET_OUTPUTS: [&str; 12] = [
     "cls_8", "cls_16", "cls_32", "obj_8", "obj_16", "obj_32", "bbox_8", "bbox_16", "bbox_32",
     "kps_8", "kps_16", "kps_32",
@@ -98,8 +98,8 @@ impl Model {
     }
 }
 
-/// Copia el contenido de un tensor de salida accediendo a su memoria de una vez (iterar el
-/// `IVectorView` haría una llamada COM por elemento).
+/// Copies the content of an output tensor accessing its memory at once (iterating the
+/// `IVectorView` would make one COM call per element).
 fn read_tensor(t: &TensorFloat) -> io::Result<Vec<f32>> {
     let reference: IMemoryBufferReference = t.CreateReference().map_err(to_io)?;
     let access: IMemoryBufferByteAccess = reference.cast().map_err(to_io)?;
@@ -111,7 +111,7 @@ fn read_tensor(t: &TensorFloat) -> io::Result<Vec<f32>> {
     }
     let n = cap as usize / 4;
     let mut out = vec![0f32; n];
-    // Copia byte a byte a un búfer propio: no se asume alineación del puntero de WinML.
+    // Copies byte by byte to an own buffer: pointer alignment from WinML is not assumed.
     unsafe { std::ptr::copy_nonoverlapping(ptr, out.as_mut_ptr() as *mut u8, n * 4) };
     drop(access);
     let _ = reference.Close();
@@ -123,8 +123,8 @@ struct Engines {
     embedder: Model,
 }
 
-/// Motor de caras sobre Windows ML. Las sesiones se usan bajo un `Mutex`: Windows ML ya
-/// paraleliza dentro de cada evaluación.
+/// Face engine over Windows ML. The sessions are used under a `Mutex`: Windows ML already
+/// parallelizes inside each evaluation.
 pub struct WinFaceEngine {
     engines: Mutex<Engines>,
     device: String,
@@ -152,7 +152,7 @@ fn load_on(kind: LearningModelDeviceKind, det: &Path, emb: &Path) -> io::Result<
         detector: Model::load(det, &device, &YUNET_OUTPUTS)?,
         embedder: Model::load(emb, &device, &["fc1"])?,
     };
-    // Primera evaluación de prueba: algunos controladores fallan recién aquí.
+    // First test evaluation: some drivers only fail here.
     engines
         .detector
         .run(&vec![0.0; engines.detector.input_len()])?;
@@ -163,8 +163,8 @@ fn load_on(kind: LearningModelDeviceKind, det: &Path, emb: &Path) -> io::Result<
 }
 
 impl WinFaceEngine {
-    /// Carga los modelos de `models_dir`. Con `prefer_gpu` intenta DirectML en la GPU de
-    /// alto rendimiento y, si la creación o la evaluación de prueba falla, usa la CPU.
+    /// Loads the models from `models_dir`. With `prefer_gpu` it tries DirectML on the
+    /// high-performance GPU and, if creation or the test evaluation fails, uses the CPU.
     pub fn new(models_dir: &Path, prefer_gpu: bool) -> io::Result<Self> {
         ensure_com();
         let det: PathBuf = models_dir.join(DETECTOR_FILE);

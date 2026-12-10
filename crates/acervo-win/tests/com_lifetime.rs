@@ -1,7 +1,7 @@
-//! Regresión: un motor de caras creado y destruido en un hilo que termina no debe dejar
-//! colgadas las fábricas de WinRT que `windows-rs` guarda en estáticos, para el siguiente
-//! motor creado en otro hilo. Va en su propio binario y con una sola prueba para que ningún
-//! otro hilo mantenga vivo el MTA por casualidad (con el error, el proceso termina con
+//! Regression: a face engine created and destroyed in a thread that ends must not leave
+//! dangling the WinRT factories `windows-rs` stores in statics, for the next
+//! engine created in another thread. It goes in its own binary and with a single test so that no
+//! other thread keeps the MTA alive by chance (with the bug, the process ends with
 //! STATUS_ACCESS_VIOLATION).
 
 use std::path::PathBuf;

@@ -1,9 +1,9 @@
-//! Mejora de videos con el procesador de video D3D11 (ADR-0022): se genera con Media
-//! Foundation un video chico con textura (bordes y ruido, para que la superresolución tenga
-//! con qué actuar), se mejora y se comprueba que la salida es un MP4 legible del tamaño, la
-//! duración y el códec pedidos, con audio, y que el original no cambió. Informa si la
-//! superresolución RTX actuó en este equipo. Sin GPU con procesador de video o sin
-//! codificadores, la prueba lo dice ("OMITIDA") y no falla.
+//! Video enhancement with the D3D11 video processor (ADR-0022): a small textured video is generated with Media
+//! Foundation (edges and noise, so that super resolution has
+//! something to act on), it is enhanced and it is checked that the output is a readable MP4 of the requested size,
+//! duration and codec, with audio, and that the original did not change. It reports whether
+//! RTX super resolution acted on this machine. Without a GPU with a video processor or without
+//! encoders, the test says so ("OMITIDA") and does not fail.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -69,8 +69,8 @@ fn audio_type(subtype: &GUID) -> windows::core::Result<IMFMediaType> {
     }
 }
 
-/// Píxel de prueba: círculos concéntricos (bordes curvos), texto de barras finas y ruido
-/// pseudoaleatorio, que se desplaza con el tiempo.
+/// Test pixel: concentric circles (curved edges), fine-bar text and pseudorandom
+/// noise, which shifts over time.
 fn pixel(x: u32, y: u32, t: i64) -> [u8; 4] {
     let (fx, fy) = (x as f64 - 160.0 + t as f64, y as f64 - 120.0);
     let ring = (((fx * fx + fy * fy).sqrt() / 6.0) as i64 % 2) as u8 * 150;
@@ -114,7 +114,7 @@ fn make_video(path: &Path, video_out: &GUID) -> windows::core::Result<()> {
             sample.SetSampleTime(i * 400_000)?;
             sample.SetSampleDuration(400_000)?;
             writer.WriteSample(vs, &sample)?;
-            // 1/25 s de tono: 1920 cuadros estéreo de 16 bits.
+            // 1/25 s of tone: 1920 16-bit stereo frames.
             let n = 1920u32;
             let buf = MFCreateMemoryBuffer(n * 4)?;
             let mut ptr = std::ptr::null_mut();
@@ -151,8 +151,8 @@ fn source(dir: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Turno de GPU: el controlador aplica la superresolución RTX a un solo video a la vez, así
-/// que las pruebas que la usan (y las que compiten con ellas) corren de a una.
+/// GPU turn: the driver applies RTX super resolution to a single video at a time, so
+/// the tests that use it (and those that compete with them) run one at a time.
 fn gpu_turn() -> std::sync::MutexGuard<'static, ()> {
     static GPU: Mutex<()> = Mutex::new(());
     GPU.lock().unwrap_or_else(|e| e.into_inner())
@@ -184,7 +184,7 @@ fn probe_reports_what_the_machine_can_do() {
     if c.video_processor {
         assert!(!c.gpu.is_empty());
         assert!(c.vendor.is_some());
-        // Nunca las dos superresoluciones a la vez: dependen del fabricante.
+        // Never both super resolutions at once: they depend on the vendor.
         assert!(!(c.rtx_vsr && c.intel_vsr));
     }
 }
@@ -289,7 +289,7 @@ fn garbage_fails_fast_without_output() {
     let src = dir.path().join("basura.mts");
     std::fs::write(&src, vec![0x5Au8; 50_000]).unwrap();
     assert!(probe_source(&src, PROBE_TIMEOUT).is_err());
-    // Aunque se fuerce un plan, la conversión falla rápido.
+    // Even if a plan is forced, the conversion fails fast.
     let fake = acervo_core::enhance::EnhanceSource { width: 320, height: 240, par_num: 1, par_den: 1, fps_num: 25, fps_den: 1, ..Default::default() };
     let p = plan(&fake, &c, &EnhanceOptions::default()).unwrap();
     let dst = dir.path().join("salida.mp4");
@@ -301,7 +301,7 @@ fn garbage_fails_fast_without_output() {
     assert!(!dst.exists());
 }
 
-/// Cuadro NV12 sintético (anillos y ruido) directamente en la GPU.
+/// Synthetic NV12 frame (rings and noise) directly on the GPU.
 fn gpu_frame(gpu: &acervo_win::enhance::Gpu, w: u32, h: u32) -> acervo_win::enhance::GpuFrame {
     use windows::Win32::Graphics::Direct3D11::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
@@ -335,9 +335,9 @@ fn gpu_frame(gpu: &acervo_win::enhance::Gpu, w: u32, h: u32) -> acervo_win::enha
     }
 }
 
-/// Fija lo medido sobre la superresolución RTX (ADR-0022): desde 480x360 actúa (el cuadro
-/// sale distinto del escalado común) y por debajo de `RTX_VSR_MIN_PIXELS` no. Si un
-/// controlador nuevo cambia el mínimo, esta prueba lo avisa.
+/// Pins what was measured about RTX super resolution (ADR-0022): from 480x360 it acts (the frame
+/// comes out different from common scaling) and below `RTX_VSR_MIN_PIXELS` it does not. If a new
+/// driver changes the minimum, this test warns about it.
 #[test]
 fn rtx_super_resolution_acts_from_the_measured_minimum_input() {
     let _gpu = gpu_turn();
@@ -383,9 +383,9 @@ fn rtx_super_resolution_acts_from_the_measured_minimum_input() {
     assert!(small <= acervo_core::enhance::ENGAGED_DIFF, "320x240 ahora actúa ({small}): revisar RTX_VSR_MIN_PIXELS");
 }
 
-/// Desentrelazado: un cuadro con peine extremo (líneas pares oscuras, impares claras, como
-/// dos campos muy distintos) sale sin peine si se marca entrelazado y se desentrelaza, y con
-/// peine si no.
+/// Deinterlacing: a frame with extreme combing (even lines dark, odd lines light, like
+/// two very different fields) comes out without combing if marked interlaced and deinterlaced, and with
+/// combing if not.
 #[test]
 fn deinterlacing_removes_combing() {
     let _gpu = gpu_turn();
@@ -438,7 +438,7 @@ fn deinterlacing_removes_combing() {
                 out = Some(stage.process(&frame).unwrap());
             }
             let bytes = read_texture(&gpu, &out.unwrap().texture).unwrap();
-            // Diferencia media entre filas vecinas en el centro del cuadro.
+            // Mean difference between neighboring rows at the center of the frame.
             let mut sum = 0f64;
             let mut n = 0f64;
             for y in h / 4..3 * h / 4 {
@@ -462,8 +462,8 @@ fn deinterlacing_removes_combing() {
     assert!(with < 20.0, "desentrelazado no debe quedar peine: {with}");
 }
 
-/// De punta a punta: un video de una biblioteca temporal se mejora de verdad, entra como
-/// versión "(mejorada)" de su original, y deshacer la quita dejando el original idéntico.
+/// End to end: a video from a temporary library is really enhanced, enters as a
+/// "(mejorada)" version of its original, and undoing removes it leaving the original identical.
 #[test]
 fn enhanced_video_is_stored_as_a_version_and_undo_removes_it() {
     let _gpu = gpu_turn();

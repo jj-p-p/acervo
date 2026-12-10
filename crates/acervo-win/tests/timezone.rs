@@ -1,4 +1,4 @@
-//! Conversión UTC → hora local con las reglas de la zona horaria de esta máquina.
+//! UTC → local time conversion with the time zone rules of this machine.
 
 use acervo_meta::DateTime;
 use acervo_win::tz::{local_to_utc, utc_to_local};
@@ -9,7 +9,7 @@ fn offset_minutes(unix: i64) -> i64 {
 
 #[test]
 fn offset_is_plausible_and_round_trips() {
-    // Cada día 15 de cada mes de 2010 a 2026 a las 12:00 UTC (lejos de cambios de hora).
+    // Every 15th of each month from 2010 to 2026 at 12:00 UTC (far from time changes).
     for year in 2010..=2026 {
         for month in 1..=12u8 {
             let utc = DateTime::new(year, month, 15, 12, 0, 0).unwrap().to_unix();
@@ -30,10 +30,10 @@ fn offset_is_plausible_and_round_trips() {
 
 #[test]
 fn applies_the_rules_of_each_date_not_of_today() {
-    // Comparar con las reglas de hoy aplicadas a mano no es posible sin conocer la zona,
-    // pero sí que la conversión respeta la zona: el desfase de una fecha concreta coincide
-    // con lo que Windows informa para su inversa, y el reloj local avanza igual que el UTC
-    // dentro de un mismo día sin cambio de hora.
+    // Comparing with today's rules applied by hand is not possible without knowing the zone,
+    // but it is possible to check that the conversion respects the zone: the offset of a specific date matches
+    // what Windows reports for its inverse, and the local clock advances the same as UTC
+    // within a single day without a time change.
     let base = DateTime::new(2019, 3, 12, 21, 42, 7).unwrap().to_unix();
     let a = utc_to_local(base).to_unix();
     let b = utc_to_local(base + 3600).to_unix();
@@ -44,16 +44,16 @@ fn applies_the_rules_of_each_date_not_of_today() {
 
 #[test]
 fn far_past_falls_back_to_utc() {
-    // Antes de 1601 Windows no convierte: se devuelve la fecha UTC tal cual.
+    // Before 1601 Windows does not convert: the UTC date is returned as is.
     let t = -12_000_000_000i64;
     assert_eq!(utc_to_local(t), DateTime::from_unix(t));
 }
 
 #[test]
 fn historical_rules_for_chile_when_that_is_the_zone() {
-    // La máquina del usuario está en "Pacific SA Standard Time" (Chile continental). Chile
-    // mantuvo el horario de verano todo 2015 (UTC−3 en julio), mientras que en 2019 el
-    // invierno fue UTC−4: con las reglas de hoy aplicadas a todo, julio de 2015 saldría −4.
+    // The user's machine is in "Pacific SA Standard Time" (mainland Chile). Chile
+    // kept daylight saving time all of 2015 (UTC−3 in July), whereas in 2019 the
+    // winter was UTC−4: with today's rules applied to everything, July 2015 would come out −4.
     let zone = std::process::Command::new("tzutil")
         .arg("/g")
         .output()
@@ -67,7 +67,7 @@ fn historical_rules_for_chile_when_that_is_the_zone() {
     assert_eq!(offset_minutes(at(2015, 7)), -180);
     assert_eq!(offset_minutes(at(2019, 7)), -240);
     assert_eq!(offset_minutes(at(2019, 1)), -180);
-    // Un video de la a6000 grabado el 12-03-2019 a las 21:42:07 UTC es 18:42:07 local.
+    // An a6000 video recorded on 12-03-2019 at 21:42:07 UTC is 18:42:07 local.
     assert_eq!(
         utc_to_local(DateTime::new(2019, 3, 12, 21, 42, 7).unwrap().to_unix()).to_string(),
         "2019-03-12 18:42:07"

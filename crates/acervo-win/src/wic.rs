@@ -1,6 +1,6 @@
-//! Decodificación y codificación de imágenes con WIC (ADR-0009). WIC usa los códecs del
-//! sistema: JPEG, PNG, GIF, BMP, TIFF, y con las extensiones de Microsoft también WebP, HEIF
-//! y RAW.
+//! Image decoding and encoding with WIC (ADR-0009). WIC uses the system codecs:
+//! JPEG, PNG, GIF, BMP, TIFF, and with the Microsoft extensions also WebP, HEIF
+//! and RAW.
 
 use std::io;
 use std::path::Path;
@@ -22,13 +22,13 @@ use windows::Win32::System::Variant::{VARIANT, VT_R4, VT_UI2};
 
 use crate::util::{ensure_com, long_path, to_io};
 
-/// Píxeles de origen máximos para decodificar sin un escalado del propio códec: una imagen
-/// más grande (o un archivo armado para agotar la memoria) se rechaza antes de reservar nada
-/// y quien llama cae a la vista previa incrustada o al Shell (ADR-0024).
+/// Maximum source pixels to decode without the codec's own scaling: a larger
+/// image (or a file built to exhaust memory) is rejected before reserving anything
+/// and the caller falls back to the embedded preview or the Shell (ADR-0024).
 pub const MAX_DECODE_PIXELS: u64 = 250_000_000;
 
-/// Imagen decodificada, todavía sin orientar, y la orientación EXIF que declara el archivo
-/// según WIC (1 si no declara).
+/// Decoded image, not yet oriented, and the EXIF orientation the file declares
+/// according to WIC (1 if it declares none).
 pub struct Decoded {
     pub image: RgbImage,
     pub orientation: u16,
@@ -38,7 +38,7 @@ thread_local! {
     static FACTORY: std::cell::RefCell<Option<IWICImagingFactory>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Fábrica de WIC del hilo actual (se crea una vez por hilo).
+/// WIC factory of the current thread (created once per thread).
 fn factory() -> io::Result<IWICImagingFactory> {
     ensure_com();
     FACTORY.with(|f| {
@@ -53,7 +53,7 @@ fn factory() -> io::Result<IWICImagingFactory> {
     })
 }
 
-/// Tamaño que respeta la proporción con el lado mayor limitado a `max_px` (nunca amplía).
+/// Size that respects the aspect ratio with the long side limited to `max_px` (never enlarges).
 pub fn fit(w: u32, h: u32, max_px: u32) -> (u32, u32) {
     let longest = w.max(h);
     if longest <= max_px || longest == 0 {
@@ -66,7 +66,7 @@ pub fn fit(w: u32, h: u32, max_px: u32) -> (u32, u32) {
     )
 }
 
-/// BGR con filas de `stride` bytes → RGB compacto.
+/// BGR with rows of `stride` bytes → packed RGB.
 fn bgr_to_rgb(buf: &[u8], w: u32, h: u32, stride: usize) -> RgbImage {
     let mut data = Vec::with_capacity((w * h * 3) as usize);
     for y in 0..h as usize {
@@ -113,7 +113,7 @@ fn read_orientation(frame: &IWICBitmapFrameDecode) -> u16 {
     }
 }
 
-/// Copia `source` completo como BGR 24 bits a través de un conversor de formato.
+/// Copies the whole `source` as 24-bit BGR through a format converter.
 fn copy_bgr(f: &IWICImagingFactory, source: &IWICBitmapSource) -> io::Result<RgbImage> {
     unsafe {
         let conv = f.CreateFormatConverter().map_err(to_io)?;
@@ -136,10 +136,10 @@ fn copy_bgr(f: &IWICImagingFactory, source: &IWICBitmapSource) -> io::Result<Rgb
     }
 }
 
-/// Decodifica el primer cuadro con el lado mayor limitado a `max_px`. Si el códec sabe
-/// escalar por sí mismo (`IWICBitmapSourceTransform`, p. ej. JPEG en el dominio DCT) se usa
-/// para no decodificar la resolución completa, y el resto se termina con un promedio de
-/// área. Si no, escalador Fant de WIC.
+/// Decodes the first frame with the long side limited to `max_px`. If the codec can
+/// scale by itself (`IWICBitmapSourceTransform`, e.g. JPEG in the DCT domain) it is used
+/// to avoid decoding the full resolution, and the rest is finished with an area
+/// average. Otherwise, WIC's Fant scaler.
 fn decode_frame(
     f: &IWICImagingFactory,
     decoder: &IWICBitmapDecoder,
@@ -220,7 +220,7 @@ fn check_budget(w: u32, h: u32, max_pixels: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Decodifica un archivo de imagen (cualquier formato con códec WIC instalado).
+/// Decodes an image file (any format with an installed WIC codec).
 pub fn decode_file(path: &Path, max_px: u32) -> io::Result<Decoded> {
     let f = factory()?;
     let p = long_path(path)?;
@@ -236,17 +236,17 @@ pub fn decode_file(path: &Path, max_px: u32) -> io::Result<Decoded> {
     decode_frame(&f, &decoder, max_px, MAX_DECODE_PIXELS)
 }
 
-/// Decodifica una imagen en memoria (p. ej. la vista previa JPEG incrustada en un RAW).
+/// Decodes an in-memory image (e.g. the JPEG preview embedded in a RAW).
 pub fn decode_memory(bytes: &[u8], max_px: u32) -> io::Result<Decoded> {
     decode_memory_limited(bytes, max_px, MAX_DECODE_PIXELS)
 }
 
-/// [`decode_memory`] con un tope de píxeles de origen propio.
+/// [`decode_memory`] with its own source-pixel cap.
 pub fn decode_memory_limited(bytes: &[u8], max_px: u32, max_pixels: u64) -> io::Result<Decoded> {
     let f = factory()?;
     unsafe {
         let stream = f.CreateStream().map_err(to_io)?;
-        // `bytes` vive más que el decodificador: este se libera al salir de la función.
+        // `bytes` outlives the decoder: it is released on leaving the function.
         stream.InitializeFromMemory(bytes).map_err(to_io)?;
         let decoder = f
             .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
@@ -255,9 +255,9 @@ pub fn decode_memory_limited(bytes: &[u8], max_px: u32, max_pixels: u64) -> io::
     }
 }
 
-/// Codifica como JPEG en `out`. Escribe en un temporal al lado y lo renombra al final, así
-/// un lector concurrente nunca ve un archivo a medias. `out` es siempre un archivo de la
-/// caché de Acervo, nunca un original del usuario.
+/// Encodes as JPEG at `out`. Writes to a temporary next to it and renames at the end, so
+/// a concurrent reader never sees a half-written file. `out` is always a file of
+/// Acervo's cache, never a user original.
 pub fn encode_jpeg(img: &RgbImage, out: &Path, quality: u8) -> io::Result<()> {
     if img.width == 0 || img.height == 0 || img.data.len() != (img.width * img.height * 3) as usize
     {
@@ -269,8 +269,8 @@ pub fn encode_jpeg(img: &RgbImage, out: &Path, quality: u8) -> io::Result<()> {
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // Nombre temporal único por proceso e hilo y llamada: dos archivos con el mismo contenido
-    // pueden generar la misma miniatura a la vez desde hilos distintos.
+    // Temporary name unique per process, thread and call: two files with the same content
+    // may generate the same thumbnail at once from different threads.
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = out.with_extension(format!("tmp{}-{n}", std::process::id()));
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn bgr_rows_with_padding_become_compact_rgb() {
-        // 1x2 con stride 4: [B G R pad] por fila.
+        // 1x2 with stride 4: [B G R pad] per row.
         let buf = [1, 2, 3, 0, 4, 5, 6, 0];
         let img = bgr_to_rgb(&buf, 1, 2, 4);
         assert_eq!(img.data, vec![3, 2, 1, 6, 5, 4]);

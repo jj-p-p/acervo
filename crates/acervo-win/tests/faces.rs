@@ -1,6 +1,6 @@
-//! Windows ML con los modelos reales (YuNet + SFace) sobre un retrato de dominio público.
-//! Los modelos se buscan en `ACERVO_MODELS` o en `resources/models/`; si faltan, la prueba
-//! FALLA indicando cómo descargarlos (no se salta en silencio).
+//! Windows ML with the real models (YuNet + SFace) on a public-domain portrait.
+//! The models are looked up in `ACERVO_MODELS` or in `resources/models/`; if missing, the test
+//! FAILS indicating how to download them (it is not silently skipped).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -54,7 +54,7 @@ fn finds_exactly_one_face_with_plausible_landmarks() {
     eprintln!("detección + vector: {:?}", t.elapsed());
     assert_eq!(faces.len(), 1, "{faces:?}");
     let f = &faces[0];
-    // La cara de Armstrong ocupa aproximadamente x 255-360, y 95-215 de 500x625.
+    // Armstrong's face occupies approximately x 255-360, y 95-215 of 500x625.
     let [x, y, w, h] = f.bbox;
     assert!(
         x > 0.45 && x + w < 0.78 && y > 0.1 && y + h < 0.4,
@@ -62,13 +62,13 @@ fn finds_exactly_one_face_with_plausible_landmarks() {
         f.bbox
     );
     let [re, le, nose, rm, lm] = f.landmarks;
-    // Ojos a la misma altura aproximada, el "derecho" de la persona a la izquierda de la imagen.
+    // Eyes at about the same height, the person's "right" one on the left of the image.
     assert!(
         re[0] < le[0] && (re[1] - le[1]).abs() < 0.03,
         "{re:?} {le:?}"
     );
     assert!(re[1] > 0.2 && re[1] < 0.3, "{re:?}");
-    // Nariz debajo de los ojos y boca debajo de la nariz.
+    // Nose below the eyes and mouth below the nose.
     assert!(nose[1] > re[1] && rm[1] > nose[1] && lm[1] > nose[1]);
     assert!(rm[0] < lm[0]);
     let norm: f32 = f.embedding.iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -82,7 +82,7 @@ fn same_person_is_similar_across_crops_and_devices() {
     assert_eq!(cpu.device(), "CPU");
     let img = portrait();
     let a = detect_faces(&img, &gpu, &FaceParams::default()).unwrap();
-    // Recorte desplazado y reducido al 80 %.
+    // Crop shifted and reduced to 80 %.
     let c = crop(&img, 120, 20, 380, 420);
     let c = resize(&c, 304, 336);
     let b = detect_faces(&c, &gpu, &FaceParams::default()).unwrap();
@@ -90,7 +90,7 @@ fn same_person_is_similar_across_crops_and_devices() {
     let s = cosine(&a[0].embedding, &b[0].embedding);
     eprintln!("coseno entre recortes: {s}");
     assert!(s > 0.6, "{s}");
-    // El mismo cálculo en CPU da prácticamente el mismo vector.
+    // The same computation on CPU gives practically the same vector.
     let a_cpu = detect_faces(&img, &cpu, &FaceParams::default()).unwrap();
     let s = cosine(&a[0].embedding, &a_cpu[0].embedding);
     assert!(s > 0.99, "GPU vs CPU {s}");
@@ -123,7 +123,7 @@ fn image_without_faces_gives_no_detections() {
     assert!(detect_faces(&img, &engine, &FaceParams::default())
         .unwrap()
         .is_empty());
-    // Y la luna del propio retrato tampoco es una cara.
+    // And the moon in the portrait itself is not a face either.
     let moon = crop(&portrait(), 0, 40, 240, 300);
     assert!(detect_faces(&moon, &engine, &FaceParams::default())
         .unwrap()

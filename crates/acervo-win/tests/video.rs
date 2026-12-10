@@ -1,6 +1,6 @@
-//! Videos reales: se genera un MP4 H.264 con Media Foundation en una carpeta temporal y se
-//! le piden la miniatura al Shell y fotogramas para buscar caras (ADR-0020) a través de
-//! `Platform`. También se comprueba que un archivo dañado falla rápido y sin colgarse.
+//! Real videos: an H.264 MP4 is generated with Media Foundation in a temporary folder and the
+//! Shell is asked for the thumbnail and frames to search for faces (ADR-0020) through
+//! `Platform`. It is also checked that a damaged file fails fast and without hanging.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -39,8 +39,8 @@ fn video_type(subtype: &windows::core::GUID) -> IMFMediaType {
     }
 }
 
-/// MP4 de `frames` cuadros a 30 fps pintados por `paint(cuadro, x, y) -> BGRX`. Con
-/// `rotation` se declara la rotación de la pista (`MF_MT_VIDEO_ROTATION`).
+/// MP4 of `frames` frames at 30 fps painted by `paint(frame, x, y) -> BGRX`. With
+/// `rotation` the track's rotation is declared (`MF_MT_VIDEO_ROTATION`).
 fn make_mp4_with(path: &Path, frames: i64, rotation: Option<u32>, paint: impl Fn(i64, u32, u32) -> [u8; 4]) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -92,7 +92,7 @@ fn halves(y: u32) -> [u8; 4] {
     }
 }
 
-/// MP4 de 2 s: mitad superior naranja y mitad inferior azul en todos los cuadros.
+/// 2 s MP4: top half orange and bottom half blue in all frames.
 fn make_mp4(path: &Path) {
     make_mp4_with(path, 60, None, |_, _, y| halves(y));
 }
@@ -114,8 +114,8 @@ fn shell_thumbnail_of_a_real_mp4_is_upright() {
         .unwrap();
     assert!(out.is_file());
     assert_eq!(img.width.max(img.height), 160);
-    // El Shell puede agregar bandas al encuadrar: se mira la columna central, a un cuarto y
-    // a tres cuartos del alto del contenido no negro.
+    // The Shell may add bands when framing: the central column is examined, at a quarter and
+    // three quarters of the height of the non-black content.
     let cx = img.width / 2;
     let rows: Vec<u32> = (0..img.height)
         .filter(|&y| px(&img, cx, y).iter().map(|&v| v as u32).sum::<u32>() > 60)
@@ -123,14 +123,14 @@ fn shell_thumbnail_of_a_real_mp4_is_upright() {
     let (top, bottom) = (rows[0], *rows.last().unwrap());
     let quarter = px(&img, cx, top + (bottom - top) / 4);
     let three = px(&img, cx, top + 3 * (bottom - top) / 4);
-    // Naranja arriba (rojo alto, azul bajo) y azul abajo: si las filas del DIB se leyeran
-    // invertidas, saldría al revés.
+    // Orange on top (high red, low blue) and blue at the bottom: if the DIB rows were read
+    // inverted, it would come out the other way around.
     assert!(quarter[0] > 180 && quarter[2] < 100, "arriba {quarter:?}");
     assert!(three[2] > 160 && three[0] < 100, "abajo {three:?}");
 }
 
-/// Cuadro `i`: mitades naranja/azul y, en el cuarto izquierdo, un gris que codifica el
-/// número de cuadro (2 niveles por cuadro) para comprobar el instante entregado.
+/// Frame `i`: orange/blue halves and, in the left quarter, a gray that encodes the
+/// frame number (2 levels per frame) to check the delivered instant.
 fn timed(i: i64, x: u32, y: u32) -> [u8; 4] {
     if x < W / 4 {
         let g = (i * 2).min(255) as u8;
@@ -163,7 +163,7 @@ fn frames_of_a_real_mp4_come_at_the_requested_times_upright() {
     for (f, want) in frames.iter().zip([500u64, 2_000, 3_500]) {
         assert_eq!((f.image.width, f.image.height), (160, 120), "reducido a max_px");
         assert!(f.ms + 1_000 >= want && f.ms <= want + 500, "pedido {want}, entregado {}", f.ms);
-        // El gris del cuadro coincide con el instante informado.
+        // The frame's gray matches the reported instant.
         let g = px(&f.image, 10, 60)[0];
         let ms = gray_to_ms(g);
         assert!((ms - f.ms as f64).abs() < 200.0, "gris {g} = {ms} ms, informado {}", f.ms);
@@ -182,11 +182,11 @@ fn a_frame_seen_once_can_be_fetched_again_exactly() {
     make_mp4_with(&video, 120, None, timed);
     let first = WinPlatform.video_frames(&video, 160, 1_000, &|_| vec![2_500]).unwrap();
     let ms = first[0].ms;
-    // Con tolerancia 0 se vuelve exactamente al mismo cuadro (así se regenera un recorte).
+    // With tolerance 0 it goes back exactly to the same frame (this is how a crop is regenerated).
     let again = WinPlatform.video_frames(&video, 160, 0, &|_| vec![ms]).unwrap();
     assert_eq!(again[0].ms, ms);
     assert_eq!(again[0].image, first[0].image);
-    // Y con tolerancia 0 nunca se entrega un cuadro anterior al pedido.
+    // And with tolerance 0 a frame earlier than the requested one is never delivered.
     let later = WinPlatform.video_frames(&video, 160, 0, &|_| vec![3_100]).unwrap();
     assert!(later[0].ms >= 3_100 && later[0].ms < 3_200, "{}", later[0].ms);
 }
@@ -206,23 +206,23 @@ fn the_same_keyframe_is_not_returned_twice() {
 fn rotated_video_frames_match_the_shell_thumbnail() {
     let dir = tempfile::tempdir().unwrap();
     let video = dir.path().join("vertical.mp4");
-    // Franja verde en el cuarto izquierdo del cuadro guardado.
+    // Green stripe in the left quarter of the stored frame.
     make_mp4_with(&video, 30, Some(90), |_, x, y| if x < W / 4 { [0, 200, 0, 0] } else { halves(y) });
     let shell = WinPlatform
         .thumbnail(&video, MediaKind::Video, &[], &dir.path().join("t.jpg"), 160)
         .unwrap();
     let frames = WinPlatform.video_frames(&video, 160, 1_000, &|_| vec![500]).unwrap();
     let f = &frames[0].image;
-    // Si el contenedor guardó la rotación, el Shell entrega el video vertical; los
-    // fotogramas deben verse igual que su miniatura (misma forma y la franja verde del mismo
-    // lado). Si no la guardó, ambos quedan horizontales.
+    // If the container stored the rotation, the Shell delivers the video vertical; the
+    // frames must look the same as its thumbnail (same shape and the green stripe on the same
+    // side). If it did not store it, both stay horizontal.
     assert_eq!(f.width > f.height, shell.width > shell.height, "misma forma que el Shell");
     if f.height > f.width {
         let gray = |img: &RgbImage, x: u32, y: u32| {
             let p = px(img, x, y);
             p[1] > 150 && p[0] < 80 && p[2] < 80
         };
-        // La franja verde queda arriba o abajo.
+        // The green stripe ends up on top or at the bottom.
         let top = gray(f, f.width / 2, 4);
         let bottom = gray(f, f.width / 2, f.height - 5);
         assert!(top != bottom, "la franja debe estar en un extremo");
@@ -242,8 +242,8 @@ fn garbage_and_truncated_videos_fail_fast() {
     let garbage = dir.path().join("basura.mp4");
     let noise: Vec<u8> = (0..200_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
     std::fs::write(&garbage, noise).unwrap();
-    // El MP4 de Media Foundation lleva el `moov` al final: cortado a la mitad queda sin él,
-    // como los videos dañados de la biblioteca del usuario.
+    // Media Foundation's MP4 puts the `moov` at the end: cut in half it is left without it,
+    // like the damaged videos in the user's library.
     let full = dir.path().join("entero.mp4");
     make_mp4_with(&full, 60, None, timed);
     let bytes = std::fs::read(&full).unwrap();

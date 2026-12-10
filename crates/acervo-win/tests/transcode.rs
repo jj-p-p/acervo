@@ -1,8 +1,8 @@
-//! Copia compatible de videos con Media Foundation (ADR-0021): se generan videos reales en
-//! una carpeta temporal (H.264 + AAC en MP4, con y sin rotación, y WMV), se convierten y se
-//! comprueba que la copia es un MP4 H.264 legible con la duración, el tamaño y la orientación
-//! esperados. Los archivos dañados deben fallar rápido. Si el equipo no tiene los
-//! codificadores para generar los videos de prueba, la prueba lo dice y no falla.
+//! Compatible video copy with Media Foundation (ADR-0021): real videos are generated in
+//! a temporary folder (H.264 + AAC in MP4, with and without rotation, and WMV), converted, and it is
+//! checked that the copy is a readable H.264 MP4 with the expected duration, size and orientation.
+//! Damaged files must fail fast. If the machine does not have the
+//! encoders to generate the test videos, the test says so and does not fail.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -20,7 +20,7 @@ const H: u32 = 240;
 const FRAMES: i64 = 60; // 2 s a 30 cuadros/s
 const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Corre `f` con límite de tiempo: una prueba colgada falla en vez de bloquear la suite.
+/// Runs `f` with a time limit: a hung test fails instead of blocking the suite.
 fn within<T: Send + 'static>(limit: Duration, f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -67,8 +67,8 @@ fn audio_type(subtype: &GUID) -> windows::core::Result<IMFMediaType> {
     }
 }
 
-/// Escribe un video de 2 s: mitad superior naranja (clara) y mitad inferior azul (oscura),
-/// con audio estéreo si se pide. `Err` si este equipo no tiene el codificador.
+/// Writes a 2 s video: top half orange (light) and bottom half blue (dark),
+/// with stereo audio if requested. `Err` if this machine does not have the encoder.
 fn make_video(path: &Path, video_out: &GUID, audio_out: Option<&GUID>) -> windows::core::Result<()> {
     mf_start();
     unsafe {
@@ -107,7 +107,7 @@ fn make_video(path: &Path, video_out: &GUID, audio_out: Option<&GUID>) -> window
             sample.SetSampleDuration(333_333)?;
             writer.WriteSample(vs, &sample)?;
             if let Some(a) = audio {
-                // 1/30 s de un tono de 440 Hz: 1600 cuadros estéreo de 16 bits.
+                // 1/30 s of a 440 Hz tone: 1600 16-bit stereo frames.
                 let n = 1600u32;
                 let buf = MFCreateMemoryBuffer(n * 4)?;
                 let mut ptr = std::ptr::null_mut();
@@ -133,7 +133,7 @@ fn make_video(path: &Path, video_out: &GUID, audio_out: Option<&GUID>) -> window
     Ok(())
 }
 
-/// Genera el video o explica por qué se omite la prueba.
+/// Generates the video or explains why the test is skipped.
 fn source(dir: &Path, name: &str, video_out: GUID, audio_out: Option<GUID>) -> Option<PathBuf> {
     let p = dir.join(name);
     let p2 = p.clone();
@@ -146,9 +146,9 @@ fn source(dir: &Path, name: &str, video_out: GUID, audio_out: Option<GUID>) -> O
     }
 }
 
-/// Pone en la matriz de `tkhd` la rotación de `deg` grados horarios con que los
-/// reproductores deben mostrar el video, como la que graba un teléfono (en vertical, 90:
-/// matriz [0 1; -1 0]).
+/// Sets in the `tkhd` matrix the rotation of `deg` clockwise degrees with which
+/// players must display the video, like the one a phone records (vertical, 90:
+/// matrix [0 1; -1 0]).
 fn set_rotation(path: &Path, deg: u32) {
     const ONE: u32 = 0x0001_0000;
     const MINUS_ONE: u32 = 0xFFFF_0000;
@@ -174,8 +174,8 @@ fn run_transcode(src: &Path, dst: &Path) -> std::io::Result<TranscodeReport> {
     })
 }
 
-/// Luma media del primer cuadro de la copia en cuatro zonas: (arriba, abajo, izquierda,
-/// derecha).
+/// Mean luma of the copy's first frame in four zones: (top, bottom, left,
+/// right).
 fn first_frame_luma(path: &Path) -> (u32, u32, f64, f64, f64, f64) {
     mf_start();
     unsafe {
@@ -212,7 +212,7 @@ fn first_frame_luma(path: &Path) -> (u32, u32, f64, f64, f64, f64) {
                 }
                 sum / ((x1 - x0) * (y1 - y0)) as f64
             };
-            // Se dejan márgenes para no medir el borde entre colores.
+            // Margins are left so as not to measure the edge between colors.
             let r = (
                 w,
                 h,
@@ -279,8 +279,8 @@ fn rotated_phone_videos_come_out_upright() {
         assert_eq!((out.width, out.height, out.rotation), (ew, eh, 0), "{deg}: la copia ya está girada");
         let (w, h, top, bottom, left, right) = first_frame_luma(&dst);
         assert_eq!((w, h), (ew, eh));
-        // Lo que estaba arriba (naranja, claro) queda a la derecha al girar 90 grados
-        // horarios, abajo con 180 y a la izquierda con 270.
+        // What was on top (orange, light) ends up on the right when rotating 90 degrees
+        // clockwise, at the bottom with 180 and on the left with 270.
         match deg {
             90 => assert!(right > left + 40.0, "90: derecha {right} / izquierda {left}"),
             180 => assert!(bottom > top + 40.0, "180: abajo {bottom} / arriba {top}"),
@@ -314,7 +314,7 @@ fn garbage_and_truncated_files_fail_quickly() {
     std::fs::write(&empty, b"").unwrap();
     let mut files = vec![garbage, empty];
     if let Some(src) = source(dir.path(), "entero.mp4", MFVideoFormat_H264, None) {
-        // Sin el final (donde va la caja moov): una copia cortada.
+        // Without the end (where the moov box goes): a cut-off copy.
         let full = std::fs::read(&src).unwrap();
         let cut = dir.path().join("cortado.mp4");
         std::fs::write(&cut, &full[..full.len() / 2]).unwrap();

@@ -1,5 +1,5 @@
-//! WIC de punta a punta: codificar, decodificar, escalar, orientar, miniaturas y la caída a
-//! la vista previa incrustada de un RAW. Todo en carpetas temporales.
+//! WIC end to end: encode, decode, scale, orient, thumbnails and the fallback to
+//! the embedded preview of a RAW. All in temporary folders.
 
 use std::path::Path;
 
@@ -40,7 +40,7 @@ fn is_blue(p: [u8; 3]) -> bool {
     p[2] > 150 && p[0] < 90
 }
 
-/// Segmento APP1 con un EXIF mínimo (TIFF little endian, IFD0 con solo Orientation).
+/// APP1 segment with a minimal EXIF (little endian TIFF, IFD0 with only Orientation).
 fn exif_app1(orientation: u16) -> Vec<u8> {
     let mut tiff = vec![b'I', b'I', 0x2A, 0, 8, 0, 0, 0];
     tiff.extend_from_slice(&1u16.to_le_bytes());
@@ -58,7 +58,7 @@ fn exif_app1(orientation: u16) -> Vec<u8> {
     seg
 }
 
-/// JPEG codificado por WIC con un APP1 EXIF insertado justo después del SOI.
+/// JPEG encoded by WIC with an APP1 EXIF inserted right after the SOI.
 fn jpeg_with_orientation(dir: &Path, img: &RgbImage, orientation: u16) -> std::path::PathBuf {
     let plain = dir.join("plano.jpg");
     wic::encode_jpeg(img, &plain, 95).unwrap();
@@ -112,7 +112,7 @@ fn decode_scales_to_the_longest_side() {
                 && is_blue(px(&d.image, d.image.width - 3, d.image.height - 3))
         );
     }
-    // Nunca amplía.
+    // It never enlarges.
     let d = wic::decode_file(&p, 5000).unwrap();
     assert_eq!((d.image.width, d.image.height), (1600, 1000));
 }
@@ -120,8 +120,8 @@ fn decode_scales_to_the_longest_side() {
 #[test]
 fn exif_orientation_is_applied() {
     let dir = tempfile::tempdir().unwrap();
-    // Guardada en horizontal (40x20, rojo a la izquierda) con orientación 6 (girar 90°
-    // horario para verla): debe verse 20x40 con el rojo arriba.
+    // Saved in landscape (40x20, red on the left) with orientation 6 (rotate 90°
+    // clockwise to view it): it must look 20x40 with the red on top.
     let p = jpeg_with_orientation(dir.path(), &halves(40, 20), 6);
     assert_eq!(wic::decode_file(&p, 1000).unwrap().orientation, 6);
     let img = WinPlatform.decode(&p, MediaKind::Image, &[], 1000).unwrap();
@@ -129,13 +129,13 @@ fn exif_orientation_is_applied() {
     assert!(is_red(px(&img, 10, 3)), "{:?}", px(&img, 10, 3));
     assert!(is_blue(px(&img, 10, 36)), "{:?}", px(&img, 10, 36));
 
-    // Orientación 8 (90° antihorario): el rojo queda abajo.
+    // Orientation 8 (90° counterclockwise): the red ends up at the bottom.
     let p = jpeg_with_orientation(dir.path(), &halves(40, 20), 8);
     let img = WinPlatform.decode(&p, MediaKind::Image, &[], 1000).unwrap();
     assert_eq!((img.width, img.height), (20, 40));
     assert!(is_red(px(&img, 10, 36)) && is_blue(px(&img, 10, 3)));
 
-    // Orientación 3: girada 180°, el rojo a la derecha.
+    // Orientation 3: rotated 180°, the red on the right.
     let p = jpeg_with_orientation(dir.path(), &halves(40, 20), 3);
     let img = WinPlatform.decode(&p, MediaKind::Image, &[], 1000).unwrap();
     assert_eq!((img.width, img.height), (40, 20));
@@ -153,7 +153,7 @@ fn thumbnail_writes_a_jpeg_and_returns_the_small_image() {
     assert_eq!((img.width, img.height), (160, 320));
     let back = wic::decode_file(&out, 1000).unwrap();
     assert_eq!((back.image.width, back.image.height), (160, 320));
-    // La miniatura ya está orientada y no declara orientación.
+    // The thumbnail is already oriented and declares no orientation.
     assert_eq!(back.orientation, 1);
     assert!(is_red(px(&back.image, 80, 10)));
 }
@@ -164,7 +164,7 @@ fn raw_without_codec_falls_back_to_embedded_preview() {
     let jpeg_path = dir.path().join("vista.jpg");
     wic::encode_jpeg(&halves(300, 200), &jpeg_path, 90).unwrap();
     let jpeg = std::fs::read(&jpeg_path).unwrap();
-    // "RAW" que ningún códec reconoce, con la vista previa a partir del byte 4096.
+    // "RAW" that no codec recognizes, with the preview starting at byte 4096.
     let mut raw = b"NOTARAW!".repeat(512);
     let offset = raw.len() as u64;
     raw.extend_from_slice(&jpeg);
@@ -196,7 +196,7 @@ fn raw_without_codec_falls_back_to_embedded_preview() {
     assert_eq!((img.width, img.height), (150, 100));
     assert!(is_red(px(&img, 5, 50)) && is_blue(px(&img, 145, 50)));
 
-    // Sin vistas previas válidas, falla: no inventa una imagen ni usa el ícono del tipo.
+    // Without valid previews, it fails: it does not invent an image or use the file type's icon.
     assert!(wic::decode_file(&raw_path, 150).is_err());
     assert!(WinPlatform
         .decode(&raw_path, MediaKind::Raw, &[bad, beyond], 150)
@@ -246,11 +246,11 @@ fn images_over_the_pixel_budget_are_refused_before_a_full_decode() {
     let out = dir.path().join("a.jpg");
     wic::encode_jpeg(&halves(400, 300), &out, 90).unwrap();
     let bytes = std::fs::read(&out).unwrap();
-    // Entera: 120 000 píxeles. Con un tope menor se rechaza sin decodificar.
+    // Whole: 120,000 pixels. With a lower cap it is rejected without decoding.
     let e = wic::decode_memory_limited(&bytes, 4000, 100_000).err().expect("supera el tope");
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
     assert!(wic::decode_memory_limited(&bytes, 4000, 120_000).is_ok(), "justo en el tope");
-    // Reducida por el propio códec (JPEG): no hace falta la imagen entera.
+    // Reduced by the codec itself (JPEG): the whole image is not needed.
     let d = wic::decode_memory_limited(&bytes, 100, 100_000).unwrap();
     assert_eq!((d.image.width, d.image.height), (100, 75));
 }

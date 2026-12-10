@@ -1,9 +1,9 @@
-//! Pista G2: flujo completo con las piezas reales de Windows (`WinPlatform` con WIC y
-//! `WinFs` con CopyFileExW/MoveFileExW). Los JPEG se codifican de verdad con WIC y se les
-//! inyecta un EXIF construido a mano; el RAW es un TIFF con EXIF cuya vista previa es un
-//! JPEG real, así que su miniatura sale por la caída a la vista previa incrustada. Así los
-//! gemelos, las exportaciones y las reescaladas se detectan con decodificación y dHash
-//! reales. Todo en carpetas temporales.
+//! Track G2: full flow with the real Windows pieces (`WinPlatform` with WIC and
+//! `WinFs` with CopyFileExW/MoveFileExW). The JPEGs are truly encoded with WIC and a
+//! hand-built EXIF is injected into them; the RAW is a TIFF with EXIF whose preview is a
+//! real JPEG, so its thumbnail comes out through the fallback to the embedded preview. This way
+//! twins, exports and rescaled versions are detected with real decoding and dHash.
+//! Everything in temporary folders.
 
 #[path = "../../acervo-core/tests/e2e_support/mod.rs"]
 mod e2e_support;
@@ -16,22 +16,22 @@ use acervo_core::platform::Platform;
 use acervo_win::{WinFs, WinPlatform};
 use e2e_support::*;
 
-/// JPEG real (WIC) de la imagen de `seed` a `w`x`h`, con un píxel alterado según `variant`
-/// para que dos fotos idénticas a la vista tengan bytes distintos.
+/// Real JPEG (WIC) of the image of `seed` at `w`x`h`, with one pixel altered according to `variant`
+/// so that two photos identical to the eye have different bytes.
 fn real_jpeg(seed: u64, w: u32, h: u32, variant: u8) -> Vec<u8> {
     edited_jpeg(seed, w, h, variant, 0, 0, 92)
 }
 
-/// Como `real_jpeg`, con una rampa de brillo, ruido determinista de amplitud `noise` y la
-/// calidad indicada: así se parecen a una edición o a una recompresión de WhatsApp reales.
+/// Like `real_jpeg`, with a brightness ramp, deterministic noise of amplitude `noise` and the
+/// given quality: that way they resemble a real edit or a real WhatsApp recompression.
 fn edited_jpeg(seed: u64, w: u32, h: u32, variant: u8, ramp: i16, noise: u8, quality: u8) -> Vec<u8> {
     let mut img = render(seed, w, h);
     img.data[0] = img.data[0].wrapping_add(variant.wrapping_mul(40));
     let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let width = w as usize;
     for (i, v) in img.data.iter_mut().enumerate() {
-        // Rampa de brillo de izquierda a derecha (`ramp` en el borde derecho), como un ajuste
-        // de exposición graduado o una viñeta.
+        // Brightness ramp from left to right (`ramp` at the right edge), like a graduated exposure
+        // adjustment or a vignette.
         let col = (i / 3) % width;
         let brightness = (ramp as i32 * col as i32 / width as i32) as i16;
         x ^= x << 13;
@@ -53,8 +53,8 @@ fn shot(capture: DateTime, seed: u64, w: u32, h: u32) -> Shot {
     s
 }
 
-/// Mundo con piezas reales: A dos veces, B en RAW + JPG + exportación + reescalada, y una
-/// ráfaga de tres fotos idénticas a la vista.
+/// World with real pieces: A twice, B in RAW + JPG + export + rescaled, and a
+/// burst of three photos identical to the eye.
 fn build_real_world(w: &World) -> Vec<std::path::PathBuf> {
     let a = with_exif(&real_jpeg(101, 1500, 1000, 0), &shot(d_a(), 101, 1500, 1000));
     w.put("D1/DCIM/IMG_0001.JPG", &a);
@@ -97,8 +97,8 @@ fn real_windows_pipeline_detects_clones_moves_and_undoes() {
         flow.analysis.analyzed.iter().find(|a| rel_of(&w, &a.file.path) == rel).unwrap().dhash.unwrap()
     };
     let master = dh("D1/DCIM/_DSC0003.ARW");
-    // Las versiones no son píxel a píxel iguales al maestro: el dHash real difiere un poco
-    // (vista previa del RAW frente al JPG, recompresión de WhatsApp) y aun así se detectan.
+    // The versions are not pixel-for-pixel equal to the master: the real dHash differs a little
+    // (RAW preview versus JPG, WhatsApp recompression) and they are still detected.
     let dist = |rel: &str| (master ^ dh(rel)).count_ones();
     assert!((1..=acervo_core::plan::TWIN_MAX_DISTANCE).contains(&dist("D1/DCIM/_DSC0003.JPG")));
     assert!((1..=3).contains(&dist("D2/WhatsApp/IMG-20200501-WA0007.jpg")));
@@ -115,7 +115,7 @@ fn real_windows_pipeline_detects_clones_moves_and_undoes() {
     .collect();
     assert_eq!(ex, expect, "{:#?}", flow.plan.entries);
 
-    // Mover en el mismo volumen con las operaciones reales de Windows.
+    // Move on the same volume with the real Windows operations.
     let report = run(&w.lib, &flow, ImportMode::Move, &WinFs);
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     let lib: Vec<String> = library_files(&w).into_keys().collect();
@@ -130,7 +130,7 @@ fn real_windows_pipeline_detects_clones_moves_and_undoes() {
         ]
     );
     assert_no_content_lost(&w, &before);
-    // Las miniaturas reales quedaron en la caché, direccionadas por hash.
+    // The real thumbnails ended up in the cache, addressed by hash.
     for a in &flow.analysis.analyzed {
         assert!(acervo_core::pipeline::thumb_path(&w.thumbs, &a.hash).is_file());
     }

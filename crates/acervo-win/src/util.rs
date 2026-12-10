@@ -1,4 +1,4 @@
-//! Utilidades comunes: cadenas anchas, rutas largas, errores y COM por hilo.
+//! Common utilities: wide strings, long paths, errors and per-thread COM.
 
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -12,13 +12,13 @@ pub(crate) fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-/// Ruta absoluta en forma "verbatim" (`\\?\C:\…` o `\\?\UNC\servidor\recurso\…`), para que
-/// las APIs Win32 acepten rutas de más de 260 caracteres. `std::path::absolute` normaliza
-/// separadores y `..` antes, porque la forma verbatim no los interpreta.
+/// Absolute path in "verbatim" form (`\\?\C:\…` or `\\?\UNC\server\share\…`), so that
+/// Win32 APIs accept paths longer than 260 characters. `std::path::absolute` normalizes
+/// separators and `..` first, because the verbatim form does not interpret them.
 ///
-/// Se trabaja sobre las unidades UTF-16 de la ruta, sin pasar por `String`: un nombre que no
-/// es Unicode válido (un surrogate suelto, posible en NTFS) se conserva tal cual y la llamada
-/// apunta exactamente al mismo archivo que se comprobó (revisión independiente, hallazgo 9).
+/// It works on the path's UTF-16 units, without going through `String`: a name that is not
+/// valid Unicode (a lone surrogate, possible on NTFS) is kept as is and the call
+/// points to exactly the same file that was checked (independent review, finding 9).
 pub(crate) fn long_path(path: &Path) -> io::Result<Vec<u16>> {
     let abs = std::path::absolute(path)?;
     let w: Vec<u16> = abs.as_os_str().encode_wide().collect();
@@ -38,8 +38,8 @@ pub(crate) fn long_path(path: &Path) -> io::Result<Vec<u16>> {
     Ok(out)
 }
 
-/// Convierte un error de `windows` en `io::Error` conservando el código Win32 cuando lo hay
-/// (así `ERROR_FILE_EXISTS` se ve como `ErrorKind::AlreadyExists`).
+/// Converts a `windows` error into `io::Error` keeping the Win32 code when there is one
+/// (so `ERROR_FILE_EXISTS` is seen as `ErrorKind::AlreadyExists`).
 pub(crate) fn to_io(e: windows::core::Error) -> io::Error {
     let hr = e.code().0 as u32;
     if hr & 0xFFFF_0000 == 0x8007_0000 {
@@ -55,22 +55,22 @@ thread_local! {
 
 static MTA_KEEPALIVE: std::sync::Once = std::sync::Once::new();
 
-/// Inicializa COM en modo MTA en el hilo actual una sola vez. Si el hilo ya estaba en otro
-/// modo (STA de la interfaz), se usa tal cual: WIC y Windows ML funcionan en ambos.
+/// Initializes COM in MTA mode on the current thread just once. If the thread was already in another
+/// mode (the interface's STA), it is used as is: WIC and Windows ML work in both.
 ///
-/// Además mantiene vivo el MTA del proceso con `CoIncrementMTAUsage`: `windows-rs` guarda
-/// en estáticos las fábricas de activación de WinRT, y si el último hilo del MTA termina, el
-/// apartamento se destruye y esas fábricas quedan colgando (acceso inválido al crear un
-/// motor de caras desde otro hilo después).
+/// It also keeps the process's MTA alive with `CoIncrementMTAUsage`: `windows-rs` stores
+/// the WinRT activation factories in statics, and if the last MTA thread ends, the
+/// apartment is destroyed and those factories are left dangling (invalid access when creating a
+/// face engine from another thread afterwards).
 pub(crate) fn ensure_com() {
     MTA_KEEPALIVE.call_once(|| {
-        // La cookie no se libera nunca: el MTA vive lo que vive el proceso.
+        // The cookie is never released: the MTA lives as long as the process.
         let _ = unsafe { CoIncrementMTAUsage() };
     });
     COM_READY.with(|ready| {
         if !ready.get() {
             let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            // S_OK y S_FALSE quedan inicializados; RPC_E_CHANGED_MODE significa que ya hay COM.
+            // S_OK and S_FALSE are left initialized; RPC_E_CHANGED_MODE means COM is already there.
             if hr.is_ok() || hr == RPC_E_CHANGED_MODE {
                 ready.set(true);
             }
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn long_path_keeps_names_that_are_not_valid_unicode() {
         use std::os::windows::ffi::OsStringExt;
-        // "C:\x<surrogate suelto>y.jpg": la versión con pérdida cambiaría el surrogate por U+FFFD.
+        // "C:\x<lone surrogate>y.jpg": the lossy version would replace the surrogate with U+FFFD.
         let mut units: Vec<u16> = r"C:\x".encode_utf16().collect();
         units.push(0xD800);
         units.extend("y.jpg".encode_utf16());

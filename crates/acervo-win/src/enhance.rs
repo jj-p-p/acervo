@@ -1,18 +1,18 @@
-//! Mejora de calidad de videos con el procesador de video D3D11 del controlador (ADR-0022):
-//! desentrelazado, reducción de ruido y escalado, con la superresolución RTX de NVIDIA (o la
-//! de Intel) cuando el controlador la ofrece.
+//! Video quality enhancement with the driver's D3D11 video processor (ADR-0022):
+//! deinterlacing, noise reduction and scaling, with NVIDIA RTX super resolution (or
+//! Intel's) when the driver offers it.
 //!
-//! Cadena: Media Foundation decodifica a NV12 en memoria (el procesador de video del lector
-//! solo convierte formato y gira; no escala ni desentrelaza) → el cuadro se sube a la GPU →
-//! etapas de mejora ([`EnhanceStage`], textura a textura) → se baja a memoria → codificador
-//! H.264 o HEVC de Media Foundation (por hardware si lo hay) en MP4, con el audio en AAC.
+//! Chain: Media Foundation decodes to NV12 in memory (the reader's video processor
+//! only converts format and rotates; it does not scale or deinterlace) → the frame is uploaded to the GPU →
+//! enhancement stages ([`EnhanceStage`], texture to texture) → it is downloaded to memory → Media Foundation
+//! H.264 or HEVC encoder (hardware if available) into MP4, with AAC audio.
 //!
-//! Las etapas comparten un contrato mínimo (textura de entrada, textura de salida) para que
-//! un modelo ONNX de superresolución con Windows ML (Real-ESRGAN, ADR-0022) se sume como una
-//! etapa más sin tocar la lectura, la escritura ni el resto de la cadena.
+//! The stages share a minimal contract (input texture, output texture) so that
+//! an ONNX super-resolution model with Windows ML (Real-ESRGAN, ADR-0022) joins as one more
+//! stage without touching reading, writing or the rest of the chain.
 //!
-//! Todo corre en un hilo propio vigilado ([`crate::transcode::watched`]): si en 60 s no
-//! avanza se da por colgado. El original nunca se abre para escritura.
+//! Everything runs in its own watched thread ([`crate::transcode::watched`]): if it does not
+//! advance in 60 s it is considered hung. The original is never opened for writing.
 
 use std::io;
 use std::path::Path;
@@ -41,14 +41,14 @@ use crate::transcode::{
 };
 use crate::util::to_io;
 
-/// Extensión de superresolución de NVIDIA (RTX Video Super Resolution) para
-/// `VideoProcessorSetStreamExtension`. La misma que usan Chromium, mpv y VLC.
+/// NVIDIA super-resolution extension (RTX Video Super Resolution) for
+/// `VideoProcessorSetStreamExtension`. The same one Chromium, mpv and VLC use.
 pub const NVIDIA_PPE_GUID: GUID = GUID::from_u128(0xd43ce1b3_1f4b_48ac_baee_c3c25375e6f7);
 const NVIDIA_VSR_VERSION: u32 = 0x1;
 const NVIDIA_VSR_METHOD: u32 = 0x2;
 
-/// Extensión VPE de Intel (superresolución en GPUs Intel recientes). Sin probar en hardware
-/// Intel (ADR-0022): si el controlador la rechaza, se usa el escalado común.
+/// Intel VPE extension (super resolution on recent Intel GPUs). Untested on Intel
+/// hardware (ADR-0022): if the driver rejects it, common scaling is used.
 pub const INTEL_VPE_GUID: GUID = GUID::from_u128(0xedd1d4b9_8659_4cbc_a4d6_9831a2163ac3);
 const INTEL_FN_VERSION: u32 = 0x01;
 const INTEL_FN_MODE: u32 = 0x20;
@@ -76,7 +76,7 @@ fn d3d<T>(r: windows::core::Result<T>, what: &str) -> io::Result<T> {
 
 // ------------------------------------------------------------------ GPU
 
-/// Dispositivo D3D11 con soporte de video, en la GPU de alto rendimiento.
+/// D3D11 device with video support, on the high-performance GPU.
 #[derive(Clone)]
 pub struct Gpu {
     pub device: ID3D11Device,
@@ -88,7 +88,7 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    /// Crea el dispositivo en la GPU de alto rendimiento (la dedicada en un portátil híbrido).
+    /// Creates the device on the high-performance GPU (the dedicated one on a hybrid laptop).
     pub fn new() -> io::Result<Self> {
         unsafe {
             let adapter = high_performance_adapter()?;
@@ -137,7 +137,7 @@ impl Gpu {
         tex.ok_or_else(|| io::Error::other("sin textura"))
     }
 
-    /// Textura en la GPU que el procesador de video puede leer y escribir.
+    /// GPU texture the video processor can read and write.
     fn gpu_texture(&self, w: u32, h: u32, format: DXGI_FORMAT) -> io::Result<ID3D11Texture2D> {
         self.texture(w, h, format, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET.0 as u32, 0)
     }
@@ -167,7 +167,7 @@ unsafe fn high_performance_adapter() -> io::Result<IDXGIAdapter1> {
 
 // ------------------------------------------------------------------ cuadros y etapas
 
-/// Cómo vienen los campos de un cuadro.
+/// How the fields of a frame come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldOrder {
     Progressive,
@@ -185,8 +185,8 @@ impl FieldOrder {
     }
 }
 
-/// Un cuadro en la GPU. La textura es de la etapa que lo produjo y vale hasta su próximo
-/// cuadro.
+/// A frame on the GPU. The texture belongs to the stage that produced it and is valid until its next
+/// frame.
 #[derive(Clone)]
 pub struct GpuFrame {
     pub texture: ID3D11Texture2D,
@@ -196,25 +196,25 @@ pub struct GpuFrame {
     pub fields: FieldOrder,
 }
 
-/// Una etapa de mejora: textura de entrada → textura de salida, en la misma GPU. Hoy la
-/// implementa [`VideoProcessorStage`]; un modelo ONNX de superresolución (Windows ML) se suma
-/// como otra implementación (ADR-0022).
+/// An enhancement stage: input texture → output texture, on the same GPU. Today it is
+/// implemented by [`VideoProcessorStage`]; an ONNX super-resolution model (Windows ML) joins
+/// as another implementation (ADR-0022).
 pub trait EnhanceStage {
-    /// Nombre legible, para el registro.
+    /// Readable name, for the log.
     fn name(&self) -> String;
     fn process(&mut self, input: &GpuFrame) -> io::Result<GpuFrame>;
-    /// `Some(aceptada)` si la etapa usa la superresolución de un fabricante.
+    /// `Some(accepted)` if the stage uses a vendor's super resolution.
     fn super_resolution_accepted(&self) -> Option<bool> {
         None
     }
-    /// Efecto de la superresolución en el último cuadro, frente al escalado común
-    /// ([`acervo_core::enhance::mean_abs_diff`]); `None` si la etapa no la usa.
+    /// Effect of super resolution on the last frame, against common scaling
+    /// ([`acervo_core::enhance::mean_abs_diff`]); `None` if the stage does not use it.
     fn super_resolution_effect(&mut self) -> Option<io::Result<f64>> {
         None
     }
 }
 
-/// Configuración de una etapa del procesador de video.
+/// Configuration of a video processor stage.
 #[derive(Clone, Copy, Debug)]
 pub struct VpConfig {
     pub in_width: u32,
@@ -228,11 +228,11 @@ pub struct VpConfig {
     pub fps: (u32, u32),
     pub deinterlace: bool,
     pub denoise: Denoise,
-    /// `RtxVsr` o `IntelVsr` activan la extensión del fabricante; el resto, escalado común.
+    /// `RtxVsr` or `IntelVsr` enable the vendor's extension; the rest, common scaling.
     pub super_resolution: Option<GpuVendor>,
 }
 
-/// Lo que el procesador de video de este controlador ofrece para una configuración.
+/// What this driver's video processor offers for a configuration.
 #[derive(Clone, Copy, Debug, Default)]
 struct VpCaps {
     rate_index: u32,
@@ -266,7 +266,7 @@ fn enumerator(gpu: &Gpu, c: &VpConfig) -> io::Result<(ID3D11VideoProcessorEnumer
             return Err(io::Error::new(io::ErrorKind::Unsupported, format!("el procesador de video no acepta el formato de {what} {fmt:?}")));
         }
     }
-    // El índice de conversión con el mejor desentrelazado.
+    // The conversion index with the best deinterlacing.
     let mut out = VpCaps::default();
     let mut best = -1i32;
     for i in 0..caps.RateConversionCapsCount {
@@ -318,8 +318,8 @@ fn output_view(gpu: &Gpu, en: &ID3D11VideoProcessorEnumerator, tex: &ID3D11Textu
     view.ok_or_else(|| io::Error::other("sin vista de salida"))
 }
 
-/// Activa o desactiva la superresolución del fabricante en el procesador. Devuelve si el
-/// controlador aceptó la extensión.
+/// Enables or disables the vendor's super resolution on the processor. Returns whether the
+/// driver accepted the extension.
 fn set_super_resolution(gpu: &Gpu, vp: &ID3D11VideoProcessor, vendor: GpuVendor, enable: bool) -> bool {
     unsafe {
         match vendor {
@@ -356,25 +356,25 @@ fn set_super_resolution(gpu: &Gpu, vp: &ID3D11VideoProcessor, vendor: GpuVendor,
     }
 }
 
-/// Etapa del procesador de video D3D11: desentrelaza (con los cuadros anteriores si el
-/// controlador los usa), reduce ruido, convierte color y escala, con la superresolución del
-/// fabricante si se pidió y el controlador la acepta.
+/// D3D11 video processor stage: deinterlaces (with the previous frames if the
+/// driver uses them), reduces noise, converts color and scales, with the vendor's
+/// super resolution if requested and the driver accepts it.
 pub struct VideoProcessorStage {
     gpu: Gpu,
     config: VpConfig,
     enumerator: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
     caps: VpCaps,
-    /// Copias propias de los últimos cuadros de entrada (el actual y los anteriores que pide
-    /// el desentrelazado), con sus vistas.
+    /// Own copies of the last input frames (the current one and the previous ones the
+    /// deinterlacing asks for), with their views.
     ring: Vec<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
     frames: u64,
     last_fields: FieldOrder,
     output: ID3D11Texture2D,
     output_view: ID3D11VideoProcessorOutputView,
-    /// El controlador aceptó la extensión de superresolución.
+    /// The driver accepted the super-resolution extension.
     pub super_resolution_accepted: bool,
-    /// Procesador gemelo sin superresolución, para medir si actuó (se crea al medir).
+    /// Twin processor without super resolution, to measure whether it acted (created when measuring).
     reference: Option<(ID3D11VideoProcessor, ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
 }
 
@@ -412,7 +412,7 @@ impl VideoProcessorStage {
         Ok(stage)
     }
 
-    /// Rectángulos, color, filtros y procesamiento automático (apagado: solo lo pedido).
+    /// Rectangles, color, filters and automatic processing (off: only what was requested).
     fn configure(&self, vp: &ID3D11VideoProcessor, filters: bool) {
         let c = &self.config;
         let vc = &self.gpu.video_context;
@@ -442,7 +442,7 @@ impl VideoProcessorStage {
     fn blt(&self, vp: &ID3D11VideoProcessor, view: &ID3D11VideoProcessorOutputView, fields: FieldOrder) -> io::Result<()> {
         let n = self.ring.len();
         let cur = (self.frames as usize + n - 1) % n;
-        // Cuadros anteriores disponibles, del más reciente al más antiguo.
+        // Previous frames available, from newest to oldest.
         let available = (self.frames as usize).saturating_sub(1).min(n - 1);
         let mut past: Vec<Option<ID3D11VideoProcessorInputView>> =
             (1..=available).map(|k| Some(self.ring[(cur + n - k) % n].1.clone())).collect();
@@ -467,8 +467,8 @@ impl VideoProcessorStage {
         d3d(r, "procesador de video")
     }
 
-    /// Diferencia media entre la salida del último cuadro y la de un procesador igual pero sin
-    /// superresolución. Por encima de [`ENGAGED_DIFF`], la superresolución actuó.
+    /// Mean difference between the output of the last frame and that of an identical processor but without
+    /// super resolution. Above [`ENGAGED_DIFF`], super resolution acted.
     fn measure(&mut self) -> io::Result<f64> {
         let fields = self.last_fields;
         if self.reference.is_none() {
@@ -519,7 +519,7 @@ impl EnhanceStage for VideoProcessorStage {
 
 // ------------------------------------------------------------------ subir y bajar cuadros
 
-/// Sube cuadros NV12 compactos a una textura de la GPU.
+/// Uploads packed NV12 frames to a GPU texture.
 struct Uploader {
     staging: ID3D11Texture2D,
     texture: ID3D11Texture2D,
@@ -561,7 +561,7 @@ impl Uploader {
     }
 }
 
-/// Baja una textura (NV12 o de 4 bytes por píxel) a memoria, compacta (paso = ancho).
+/// Downloads a texture (NV12 or 4 bytes per pixel) to memory, packed (stride = width).
 pub fn read_texture(gpu: &Gpu, tex: &ID3D11Texture2D) -> io::Result<Vec<u8>> {
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     unsafe { tex.GetDesc(&mut desc) };
@@ -589,7 +589,7 @@ fn read_through(gpu: &Gpu, tex: &ID3D11Texture2D, staging: &ID3D11Texture2D, des
     Ok(out)
 }
 
-/// Baja cuadros NV12 del tamaño de salida con una textura intermedia reutilizada.
+/// Downloads NV12 frames of the output size with a reused intermediate texture.
 struct Readback {
     staging: ID3D11Texture2D,
     desc: D3D11_TEXTURE2D_DESC,
@@ -638,7 +638,7 @@ fn caps_now() -> io::Result<EnhanceCaps> {
     };
     out.gpu = gpu.name.clone();
     out.vendor = Some(gpu.vendor);
-    // Un caso típico: SD entrelazado agrandado a 1080p.
+    // A typical case: interlaced SD enlarged to 1080p.
     let config = VpConfig {
         in_width: 720,
         in_height: 576,
@@ -663,7 +663,7 @@ fn caps_now() -> io::Result<EnhanceCaps> {
     Ok(out)
 }
 
-/// Qué puede hacer este equipo para mejorar videos. Nunca tarda más de 20 s.
+/// What this machine can do to enhance videos. It never takes more than 20 s.
 pub fn capabilities() -> io::Result<EnhanceCaps> {
     with_timeout(Duration::from_secs(20), "capacidades-video", caps_now)
 }
@@ -711,21 +711,21 @@ fn probe_now(path: &Path) -> io::Result<EnhanceSource> {
     })
 }
 
-/// Lo que hace falta saber del original para planear la mejora. Nunca tarda más de `timeout`.
+/// What needs to be known about the original to plan the enhancement. It never takes more than `timeout`.
 pub fn probe_source(path: &Path, timeout: Duration) -> io::Result<EnhanceSource> {
     let p = path.to_path_buf();
     with_timeout(timeout, "sondeo-mejora", move || probe_now(&p))
 }
 
-// ------------------------------------------------------------------ conversión
+// ------------------------------------------------------------------ conversion
 
-/// Formato y espacio de color de la salida de la etapa principal. NV12 directo: el
-/// codificador lo toma tal cual y la superresolución RTX actúa también con salida NV12
-/// (medido en la prueba de integración).
+/// Format and color space of the main stage's output. Direct NV12: the
+/// encoder takes it as is and RTX super resolution also acts with NV12 output
+/// (measured in the integration test).
 const STAGE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_NV12;
 const STAGE_COLOR: DXGI_COLOR_SPACE_TYPE = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
 
-/// Opciones de la conversión (además del plan).
+/// Conversion options (in addition to the plan).
 #[derive(Clone, Copy, Debug)]
 pub struct EnhanceRunOptions {
     pub hardware_encoder: bool,
@@ -749,17 +749,17 @@ pub struct EnhanceReport {
     pub has_audio: bool,
     pub codec: OutputCodec,
     pub hardware_encoder: bool,
-    /// Escalador realmente usado (si el controlador rechazó la extensión, `Standard`).
+    /// Scaler actually used (if the driver rejected the extension, `Standard`).
     pub upscaler: Upscaler,
-    /// Diferencia media frente al escalado común, medida en un cuadro (`None` si no se usó
-    /// superresolución). Por encima de [`ENGAGED_DIFF`] se considera que actuó.
+    /// Mean difference against common scaling, measured on one frame (`None` if super
+    /// resolution was not used). Above [`ENGAGED_DIFF`] it is considered to have acted.
     pub super_resolution_effect: Option<f64>,
     pub deinterlaced: bool,
     pub gpu: String,
 }
 
 impl EnhanceReport {
-    /// La superresolución del fabricante actuó de verdad (se midió el efecto en un cuadro).
+    /// The vendor's super resolution really acted (the effect was measured on one frame).
     pub fn super_resolution_engaged(&self) -> bool {
         self.super_resolution_effect.is_some_and(|d| d > ENGAGED_DIFF)
     }
@@ -786,7 +786,7 @@ struct Source {
     reader: IMFSourceReader,
     v_index: u32,
     a_index: Option<u32>,
-    /// Tamaño decodificado (ya derecho) y paso sugerido.
+    /// Decoded size (already upright) and suggested stride.
     width: u32,
     height: u32,
     stride: u32,
@@ -796,8 +796,8 @@ struct Source {
     audio_in: Option<IMFMediaType>,
 }
 
-/// Lector: NV12 al tamaño codificado (ya girado; lados pares), sin escalar ni desentrelazar
-/// (eso lo hace la etapa de mejora). Audio PCM como la copia compatible.
+/// Reader: NV12 at the encoded size (already rotated; even sides), without scaling or deinterlacing
+/// (the enhancement stage does that). PCM audio like the compatible copy.
 fn open_source(src: &Path, want_audio: bool) -> Result<Source, Failure> {
     let attrs = setup(attributes(2), "atributos del lector")?;
     setup(unsafe { attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1) }, "procesador de video")?;
@@ -831,10 +831,10 @@ fn open_source(src: &Path, want_audio: bool) -> Result<Source, Failure> {
                 t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
                 t.SetUINT64(&MF_MT_FRAME_SIZE, pack(tw, th))?;
                 t.SetUINT64(&MF_MT_FRAME_RATE, pack(fps.0, fps.1))?;
-                // Misma relación de aspecto del píxel que el original: el lector no corrige
-                // la proporción (lo hace la etapa al escalar).
+                // Same pixel aspect ratio as the original: the reader does not correct
+                // the aspect (the stage does when scaling).
                 t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(rpn.max(1), rpd.max(1)))?;
-                // Mismo entrelazado: los campos llegan intactos a la etapa de mejora.
+                // Same interlacing: the fields arrive intact at the enhancement stage.
                 t.SetUINT32(&MF_MT_INTERLACE_MODE, mode)?;
                 t.SetUINT32(&MF_MT_VIDEO_ROTATION, 0)?;
                 Ok(t)
@@ -972,7 +972,7 @@ fn sample_nv12(sample: &IMFSample, w: u32, h: u32, stride: u32) -> Result<Vec<u8
     }
 }
 
-/// Orden de campos de un cuadro: lo que dice la muestra o, si no lo dice, el tipo.
+/// Field order of a frame: what the sample says or, if it does not say, the type.
 fn fields_of(sample: &IMFSample, default: Interlace) -> FieldOrder {
     let interlaced = unsafe { sample.GetUINT32(&MFSampleExtension_Interlaced) }.ok();
     let bottom = unsafe { sample.GetUINT32(&MFSampleExtension_BottomFieldFirst) }.ok();
@@ -991,8 +991,8 @@ fn fields_of(sample: &IMFSample, default: Interlace) -> FieldOrder {
     }
 }
 
-/// Arma la cadena de etapas del plan. La primera recibe los cuadros del lector (BT.601 si
-/// es SD, BT.709 si no); las siguientes, la salida NV12 BT.709 de la anterior.
+/// Builds the plan's chain of stages. The first receives the reader's frames (BT.601 if
+/// SD, BT.709 otherwise); the following ones, the previous one's NV12 BT.709 output.
 fn build_chain(gpu: &Gpu, plan: &EnhancePlan, s: &Source) -> io::Result<Vec<Box<dyn EnhanceStage>>> {
     let sd = s.height.min(s.width) <= 576;
     let mut input = (s.width, s.height, if sd { DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601 } else { DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709 });
@@ -1023,7 +1023,7 @@ fn build_chain(gpu: &Gpu, plan: &EnhancePlan, s: &Source) -> io::Result<Vec<Box<
                 input = (*width, *height, STAGE_COLOR);
             }
             Stage::Model { name, .. } => {
-                // Lugar del modelo ONNX (ADR-0022): todavía no hay implementación.
+                // Place of the ONNX model (ADR-0022): there is no implementation yet.
                 return Err(io::Error::new(io::ErrorKind::Unsupported, format!("el modelo {name} todavía no está disponible")));
             }
         }
@@ -1038,10 +1038,10 @@ fn interrupted() -> Failure {
     fatal(io::Error::new(io::ErrorKind::Interrupted, "mejora cancelada"))
 }
 
-/// Cuadros en los que se mide el efecto de la superresolución: el tercero (deja asentarse al
-/// controlador) y luego uno de cada `MEASURE_EVERY`. Se informa el mayor: un cuadro negro o liso
-/// da 0 aunque actúe, y el controlador la aplica a un solo video a la vez (si otra app o el
-/// visor la usan, puede faltar un rato).
+/// Frames on which the effect of super resolution is measured: the third (lets the
+/// driver settle) and then one every `MEASURE_EVERY`. The largest is reported: a black or flat frame
+/// gives 0 even if it acts, and the driver applies it to a single video at a time (if another app or the
+/// viewer uses it, it may be missing for a while).
 const MEASURE_FIRST: u64 = 3;
 const MEASURE_EVERY: u64 = 300;
 
@@ -1057,7 +1057,7 @@ fn run(src: &Path, dst: &Path, plan: &EnhancePlan, hardware: bool, codec: Output
     }
     let gpu = Gpu::new().map_err(|e| Failure { setup: false, error: e })?;
     let mut stages = build_chain(&gpu, plan, &s).map_err(fatal)?;
-    // Escalador realmente usado: si el controlador rechazó la extensión, el común.
+    // Scaler actually used: if the driver rejected the extension, the common one.
     let accepted = stages.iter().filter_map(|st| st.super_resolution_accepted()).any(|a| a);
     let upscaler = match &plan.upscaler {
         Upscaler::RtxVsr | Upscaler::IntelVsr if !accepted => Upscaler::Standard,
@@ -1127,7 +1127,7 @@ fn run(src: &Path, dst: &Path, plan: &EnhancePlan, hardware: bool, codec: Output
                 streaming(unsafe { w.writer.WriteSample(out, &smp) }, "codificación AAC")?;
             }
             if s.duration > 0 {
-                // El audio y el video se intercalan: el avance es el del más adelantado.
+                // Audio and video are interleaved: progress is that of the most advanced one.
                 done_frac = done_frac.max((rel as f64 / s.duration as f64).clamp(0.0, 0.99));
                 tick(done_frac);
             } else {
@@ -1169,7 +1169,7 @@ fn run(src: &Path, dst: &Path, plan: &EnhancePlan, hardware: bool, codec: Output
 
 fn enhance_now(src: &Path, dst: &Path, plan: &EnhancePlan, opts: EnhanceRunOptions, cancel: &AtomicBool, tick: &dyn Fn(f64)) -> io::Result<EnhanceReport> {
     let _mf = MfSession::start()?;
-    // Intentos: códec pedido por hardware, por software, H.264 si era HEVC, y sin audio.
+    // Attempts: codec requested by hardware, by software, H.264 if it was HEVC, and without audio.
     let mut attempts: Vec<(bool, OutputCodec, bool)> = Vec::new();
     let codecs: &[OutputCodec] = if plan.codec == OutputCodec::Hevc { &[OutputCodec::Hevc, OutputCodec::H264] } else { &[OutputCodec::H264] };
     for &c in codecs {
@@ -1196,10 +1196,10 @@ fn enhance_now(src: &Path, dst: &Path, plan: &EnhancePlan, opts: EnhanceRunOptio
     Err(last)
 }
 
-/// Mejora `src` según `plan` y escribe un MP4 en `dst` (que se sobrescribe; el llamador lo
-/// escribe como parcial y lo renombra). `progress` recibe la fracción hecha (0..1, o
-/// negativa si no se conoce la duración). Se detiene con `cancel` y falla si pasa
-/// `opts.stall_timeout` sin avanzar. Nunca modifica `src`.
+/// Enhances `src` according to `plan` and writes an MP4 to `dst` (which is overwritten; the caller
+/// writes it as a partial and renames it). `progress` receives the fraction done (0..1, or
+/// negative if the duration is unknown). It stops with `cancel` and fails if
+/// `opts.stall_timeout` passes without advancing. It never modifies `src`.
 pub fn enhance(
     src: &Path,
     dst: &Path,

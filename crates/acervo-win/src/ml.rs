@@ -98,6 +98,7 @@ fn read_tensor(t: &TensorFloat) -> io::Result<Vec<f32>> {
     let access: IMemoryBufferByteAccess = reference.cast().map_err(to_io)?;
     let mut ptr: *mut u8 = std::ptr::null_mut();
     let mut cap = 0u32;
+    // SAFETY: access is a live IMemoryBufferByteAccess on the reference; GetBuffer returns a pointer valid while the reference is open, and ptr/cap are the out-parameters we read after the call.
     unsafe { access.GetBuffer(&mut ptr, &mut cap) }.map_err(to_io)?;
     if ptr.is_null() || !cap.is_multiple_of(4) {
         return Err(io::Error::other("tensor de salida sin memoria accesible"));
@@ -105,6 +106,7 @@ fn read_tensor(t: &TensorFloat) -> io::Result<Vec<f32>> {
     let n = cap as usize / 4;
     let mut out = vec![0f32; n];
     // Copies byte by byte to an own buffer: pointer alignment from WinML is not assumed.
+    // SAFETY: ptr points to cap bytes (cap checked to be a multiple of 4 and non-null above) valid until access is dropped on the next line; out holds exactly n*4 bytes, so the copy stays in both buffers.
     unsafe { std::ptr::copy_nonoverlapping(ptr, out.as_mut_ptr() as *mut u8, n * 4) };
     drop(access);
     let _ = reference.Close();
@@ -124,6 +126,7 @@ pub struct WinFaceEngine {
 }
 
 fn gpu_name() -> Option<String> {
+    // SAFETY: CreateDXGIFactory1 and the adapter enumeration take no pointers from us; the COM objects are owned by the locals and released when they go out of scope.
     unsafe {
         let factory: IDXGIFactory6 = CreateDXGIFactory1().ok()?;
         let adapter: IDXGIAdapter1 = factory.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE).ok()?;

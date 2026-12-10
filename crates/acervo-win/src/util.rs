@@ -65,10 +65,12 @@ static MTA_KEEPALIVE: std::sync::Once = std::sync::Once::new();
 pub(crate) fn ensure_com() {
     MTA_KEEPALIVE.call_once(|| {
         // The cookie is never released: the MTA lives as long as the process.
+        // SAFETY: COM_READY is per thread and CoIncrementMTAUsage has no preconditions; the cookie it returns is intentionally never released, which keeps the MTA alive for the process.
         let _ = unsafe { CoIncrementMTAUsage() };
     });
     COM_READY.with(|ready| {
         if !ready.get() {
+            // SAFETY: the thread-local flag guards this call, so it runs once per thread; the result is only checked against the initialized and changed-mode codes.
             let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             // S_OK and S_FALSE are left initialized; RPC_E_CHANGED_MODE means COM is already there.
             if hr.is_ok() || hr == RPC_E_CHANGED_MODE {

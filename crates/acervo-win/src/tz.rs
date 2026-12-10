@@ -19,12 +19,14 @@ fn unix_to_systemtime(unix: i64) -> Option<SYSTEMTIME> {
     }
     let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let mut st = SYSTEMTIME::default();
+    // SAFETY: both pointers refer to live locals of the FILETIME and SYSTEMTIME types the API expects; the call only reads ft and writes st.
     unsafe { FileTimeToSystemTime(&ft, &mut st) }.ok()?;
     Some(st)
 }
 
 fn systemtime_to_unix(st: &SYSTEMTIME) -> Option<i64> {
     let mut ft = FILETIME::default();
+    // SAFETY: st is a live SYSTEMTIME borrowed for the call and ft a live local that the API writes; only the result is read.
     unsafe { SystemTimeToFileTime(st, &mut ft) }.ok()?;
     let ticks = ((ft.dwHighDateTime as i64) << 32) | ft.dwLowDateTime as i64;
     Some(ticks / 10_000_000 - EPOCH_DIFF)
@@ -43,6 +45,7 @@ fn to_dt(st: &SYSTEMTIME) -> DateTime {
 
 fn current_zone() -> DYNAMIC_TIME_ZONE_INFORMATION {
     let mut tz = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    // SAFETY: tz is a live, default-initialized struct of the size the API writes; the return code (the zone id) is not needed.
     unsafe { GetDynamicTimeZoneInformation(&mut tz) };
     tz
 }
@@ -55,6 +58,7 @@ pub fn utc_to_local(unix: i64) -> DateTime {
     };
     let tz = current_zone();
     let mut local = SYSTEMTIME::default();
+    // SAFETY: tz was filled by GetDynamicTimeZoneInformation and is passed as a shared reference; utc and local are live for the call.
     if unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(&tz), &utc, &mut local) }.is_ok() {
         to_dt(&local)
     } else {
@@ -76,6 +80,7 @@ pub fn local_to_utc(dt: &DateTime) -> Option<i64> {
     };
     let tz = current_zone();
     let mut utc = SYSTEMTIME::default();
+    // SAFETY: tz was filled by GetDynamicTimeZoneInformation and is passed as a shared reference; local and utc are live for the call.
     unsafe { TzSpecificLocalTimeToSystemTimeEx(Some(&tz), &local, &mut utc) }.ok()?;
     systemtime_to_unix(&utc)
 }

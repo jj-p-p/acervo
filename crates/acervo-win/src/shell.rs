@@ -20,6 +20,7 @@ struct OwnedBitmap(HBITMAP);
 
 impl Drop for OwnedBitmap {
     fn drop(&mut self) {
+        // SAFETY: self.0 is a GDI bitmap handle owned by this wrapper (the only place that deletes it, and only once in Drop); DeleteObject on a live handle is the documented release.
         unsafe {
             let _ = DeleteObject(HGDIOBJ(self.0 .0));
         }
@@ -37,6 +38,7 @@ pub fn bgra_top_down_to_rgb(buf: &[u8], w: u32, h: u32) -> RgbImage {
 }
 
 fn bitmap_to_rgb(bmp: &OwnedBitmap) -> io::Result<RgbImage> {
+    // SAFETY: bmp owns a live HBITMAP; GetObjectW writes into the BITMAP local whose size is passed; the result is checked before the buffer is used.
     unsafe {
         let mut info = BITMAP::default();
         if GetObjectW(HGDIOBJ(bmp.0 .0), std::mem::size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut _)) == 0 {
@@ -77,9 +79,11 @@ pub fn thumbnail(path: &Path, size: u32) -> io::Result<RgbImage> {
     ensure_com();
     let abs = std::path::absolute(path)?;
     let p = wide(abs.as_os_str());
+    // SAFETY: p is a NUL-terminated wide path that lives across the call; the returned factory is an owned COM interface released by its wrapper.
     let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(p.as_ptr()), None) }.map_err(to_io)?;
     let sz = SIZE { cx: size as i32, cy: size as i32 };
     let flags: SIIGBF = SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK;
+    // SAFETY: factory is a live COM interface held by this function; sz and flags are plain values and the returned HBITMAP is owned by OwnedBitmap.
     let h = unsafe { factory.GetImage(sz, flags) }.map_err(to_io)?;
     bitmap_to_rgb(&OwnedBitmap(h))
 }

@@ -17,8 +17,10 @@ let failures = 0;
 // Text that comes from the app (console errors, exception messages) is kept on one line, so it
 // cannot forge extra lines in the report.
 const oneLine = (s) => String(s).replace(/[\r\n\u2028\u2029]+/g, " | ");
+// Every report line goes through here, so nothing that came from the app can add lines.
+const record = (line) => log.push(oneLine(line));
 const ok = (cond, msg) => {
-  log.push(`${cond ? "OK   " : "FALLA"} ${oneLine(msg)}`);
+  record(`${cond ? "OK   " : "FALLA"} ${msg}`);
   if (!cond) failures++;
 };
 
@@ -170,7 +172,7 @@ try {
 
   const view = await invoke("import_analyze", { sources: srcA, mode: "copy" });
   const s = view.summary;
-  log.push(`resumen: ${JSON.stringify(s)}`);
+  record(`resumen: ${JSON.stringify(s)}`);
   ok(s.toImport === 6, `6 medios a importar (hay ${s.toImport})`);
   ok(s.duplicates === 1, "1 duplicado exacto con otro nombre");
   ok(s.resized === 1, "la copia reducida sin EXIF es un clon reescalado");
@@ -186,7 +188,7 @@ try {
   ok((await fetchStatus("http://acervo.localhost/thumb/../../x")).startsWith("404"), "el protocolo rechaza rutas");
 
   const report = await invoke("import_execute");
-  log.push(`informe: ${JSON.stringify(report)}`);
+  record(`informe: ${JSON.stringify(report)}`);
   ok(report.imported === 6 && report.failed.length === 0, "6 importados sin fallas");
   const after = { ...tree(`${R}run1\\origen-a`), ...tree(`${R}run1\\origen-b`) };
   ok(JSON.stringify(before) === JSON.stringify(after), "modo copiar: los originales quedan bit a bit iguales");
@@ -228,7 +230,7 @@ try {
     if (fs.pending === 0 && fs.done >= 6) break;
     await sleep(1000);
   }
-  log.push(`caras: ${JSON.stringify(fs)}`);
+  record(`caras: ${JSON.stringify(fs)}`);
   ok(fs.pending === 0 && fs.faces >= 1 && !fs.error, `se detectaron caras (${fs.faces}) en ${fs.device}`);
   const clusters = await invoke("face_clusters", { offset: 0, limit: 10 });
   ok(clusters.total >= 1, "hay un grupo de caras sin nombre");
@@ -275,7 +277,7 @@ try {
   const batches = await invoke("batches_list");
   const imp = batches.find((b) => b.kind === "import");
   const ov = await invoke("release_overview", { importBatchId: imp.id });
-  log.push(`clones: ${JSON.stringify(ov)}`);
+  record(`clones: ${JSON.stringify(ov)}`);
   ok(ov.classes.some((c) => c.class === "duplicates" && c.count === 1), "1 duplicado para eliminar");
   ok(ov.classes.some((c) => c.class === "resized" && c.count === 1), "1 reescalada para eliminar");
   ok(ov.perVolume.every((v) => v.class && v.volume.toUpperCase().startsWith(drive.toUpperCase())), "reparto por clase y disco");
@@ -285,7 +287,7 @@ try {
   // On a `subst` drive, GetVolumePathNameW returns the existing parent folder
   // (X:\run1\), not X:\; on a real disk it is the root. What matters: it stays on the same drive.
   const staged = Object.keys(tree(R)).filter((k) => k.includes("Acervo - clones por eliminar"));
-  log.push(`preparados: ${JSON.stringify(staged)}`);
+  record(`preparados: ${JSON.stringify(staged)}`);
   ok(staged.length === 2, "los 2 clones están en una carpeta de preparación de la misma unidad");
   const und = await invoke("batch_undo", { id: st1.releaseBatchId });
   ok(und.restored === 2 && existsSync(dupPath), "deshacer la preparación devuelve los clones");

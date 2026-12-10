@@ -409,7 +409,7 @@ fn a_clone_that_is_the_library_file_under_another_name_is_never_staged() {
     assert_eq!(c.len(), 1);
     let report = release_stage(&f.env.lib, f.import, &c, &f.volume_root(), &AliasFs, &no_progress, &not_cancelled()).unwrap();
     assert_eq!(report.staged, 0, "el archivo del original es el de la biblioteca");
-    assert!(c[0].original.len() > 0 && Path::new(&c[0].original).exists(), "el original sigue en su sitio");
+    assert!(Path::new(&c[0].original).exists(), "el original sigue en su sitio");
 }
 
 #[test]

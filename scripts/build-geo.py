@@ -82,20 +82,20 @@ def main():
     today = datetime.date.today().isoformat()
     with open(os.path.join(OUT, "ATTRIBUTION.md"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(
-            "# Atribución de los datos geográficos\n\n"
-            f"Generados con `scripts/build-geo.py` el {today}.\n\n"
+            "# Geographic data attribution\n\n"
+            f"Generated with `scripts/build-geo.py` on {today}.\n\n"
             "## GeoNames\n\n"
-            "`cities.tsv` deriva de `cities15000.zip` y `admin1CodesASCII.txt` de GeoNames\n"
-            "(https://www.geonames.org/), publicados bajo la licencia Creative Commons\n"
-            "Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Cambios: se\n"
-            "conservan solo nombre, región, país y coordenadas redondeadas a 4 decimales.\n\n"
+            "`cities.tsv` derives from `cities15000.zip` and `admin1CodesASCII.txt` from GeoNames\n"
+            "(https://www.geonames.org/), published under the Creative Commons\n"
+            "Attribution 4.0 license (https://creativecommons.org/licenses/by/4.0/). Changes: only\n"
+            "name, region, country and coordinates rounded to 4 decimals are kept.\n\n"
             "## Unicode CLDR\n\n"
-            f"`countries-es.tsv` deriva de `cldr-localenames-full` {CLDR_TAG} (nombres de\n"
-            "territorios en español), Copyright Unicode, Inc., distribuido bajo la Unicode\n"
+            f"`countries-es.tsv` derives from `cldr-localenames-full` {CLDR_TAG} (territory names in\n"
+            "Spanish), Copyright Unicode, Inc., distributed under the Unicode\n"
             "License v3 (https://www.unicode.org/license.txt).\n"
         )
 
-    print(f"{len(rows)} ciudades, {len(countries)} países en {OUT}")
+    print(f"{len(rows)} cities, {len(countries)} countries in {OUT}")
 
 
 if __name__ == "__main__":

@@ -120,12 +120,16 @@ mod native {
     static PREVIOUS: OnceLock<Option<Filter>> = OnceLock::new();
 
     /// Module (file name) and base containing `address`.
+    /// # Safety
+    /// `address` is only looked up by GetModuleHandleExW, never dereferenced; any value is accepted.
     unsafe fn module_of(address: *const c_void) -> Option<(String, usize)> {
         let mut module: *mut c_void = std::ptr::null_mut();
+        // SAFETY: address is only passed to GetModuleHandleExW with FROM_ADDRESS, which looks the module up and never dereferences it; module is a local out-parameter.
         if unsafe { GetModuleHandleExW(FROM_ADDRESS | UNCHANGED_REFCOUNT, address, &mut module) } == 0 {
             return None;
         }
         let mut buf = [0u16; 260];
+        // SAFETY: module is the handle just returned by GetModuleHandleExW (not null, not refcounted); buf is a live 260-element buffer whose length is passed.
         let n = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
         let full = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
         let name = full.rsplit(['\\', '/']).next().unwrap_or(&full).to_string();
@@ -137,6 +141,7 @@ mod native {
         let record = unsafe { info.as_ref().and_then(|p| p.record.as_ref()) };
         if let Some(r) = record {
             let n = (r.params_len as usize).min(r.params.len());
+            // SAFETY: r is the record Windows passed to this filter, valid during the call; module_of only looks the address up.
             let module = unsafe { module_of(r.address) };
             let thread = std::thread::current();
             super::line(&format!(
@@ -146,6 +151,7 @@ mod native {
             ));
         }
         match PREVIOUS.get().copied().flatten() {
+            // SAFETY: prev is the filter that SetUnhandledExceptionFilter returned when it was installed; it is called with the same pointers Windows gave us.
             Some(prev) => unsafe { prev(info) },
             None => CONTINUE_SEARCH,
         }

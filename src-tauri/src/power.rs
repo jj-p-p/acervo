@@ -18,6 +18,7 @@ extern "system" {
 #[cfg(windows)]
 fn set_state(flags: u32) {
     // SAFETY: Win32 function without pointers; it only changes the thread's power state.
+    // SAFETY: SetThreadExecutionState takes only a flags value and affects the calling thread; there are no pointers to keep valid.
     unsafe {
         SetThreadExecutionState(flags);
     }
@@ -71,12 +72,15 @@ mod tests {
     fn the_guard_sets_and_clears_the_thread_state() {
         // SetThreadExecutionState returns the previous state: this is how the effect is observed.
         std::thread::spawn(|| {
+            // SAFETY: ES_CONTINUOUS is a flags value with no pointers; the call only changes this thread's execution state.
             unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
             {
                 let _g = KeepAwake::new();
+                // SAFETY: same as above: AWAKE_FLAGS is a plain value and the return value (the previous state) is only read.
                 let during = unsafe { SetThreadExecutionState(AWAKE_FLAGS) };
                 assert_eq!(during & AWAKE_FLAGS, AWAKE_FLAGS, "el guardián pidió mantener despierto");
             }
+            // SAFETY: plain flags value; restores the thread's normal state at the end of the test.
             let after = unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
             assert_eq!(after & ES_SYSTEM_REQUIRED, 0, "al soltarlo vuelve al estado normal");
         })
@@ -93,6 +97,7 @@ mod tests {
                 panic!("falla del trabajo");
             });
             assert!(r.is_err());
+            // SAFETY: plain flags value on the calling thread; the previous state is only read.
             let after = unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
             assert_eq!(after & ES_SYSTEM_REQUIRED, 0);
         })

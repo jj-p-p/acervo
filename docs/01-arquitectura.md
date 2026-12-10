@@ -1,170 +1,176 @@
-# Acervo: arquitectura
+# Acervo: architecture
 
-Fecha: 2026-10-27. Las decisiones no triviales están en `docs/decisiones/`.
+Date: 2026-10-27. Non-trivial decisions are in `docs/decisiones/`.
 
-## Vista general
+## Overview
 
 ```
 ┌──────────────────────── src/ (React + TS) ────────────────────────┐
-│ Bienvenida · Biblioteca (cuadrícula, filtros) · Visor · Importar   │
-│ (asistente + revisión del plan) · Personas · Historial · Ajustes   │
-└──────────── invoke / eventos ─────────── acervo://  (miniaturas,  │
-                                             vistas previas, video)│
+│ Welcome · Library (grid, filters) · Viewer · Import (wizard +      │
+│ plan review) · People · History · Settings                         │
+└──────────── invoke / events ───────────── acervo://  (thumbnails, │
+                                             previews, video)      │
 ┌──────────────────────── src-tauri (shell) ────────────────────────┐
-│ comandos, trabajos en segundo plano, protocolo acervo://,          │
-│ estado de la sesión de importación, instancia única                │
+│ commands, background jobs, acervo:// protocol,                     │
+│ import session state, single instance                              │
 └───────┬──────────────────────────┬────────────────────────────────┘
         │                          │
 ┌───────▼────────── crates/acervo-core ──────────┐  ┌──── crates/acervo-win ────┐
-│ scan · hash · dedupe · dates · naming · plan   │  │ WIC: decodificar, escalar, │
-│ execute (diario, deshacer, recuperación) · db  │◄─┤ orientar, JPEG            │
-│ query · xmp · phash · faces (matemática)       │  │ Shell: miniaturas de video │
-│ geo · pipeline (orquesta con `Platform`)       │  │ Windows ML: YuNet + SFace  │
-└───────┬────────────────────────────────────────┘  │ fsops: copiar/mover sin    │
-        │                                           │ reemplazo, zona horaria,   │
-┌───────▼────────── crates/acervo-meta ──────────┐  │ espacio libre, volumen     │
-│ Lectura de metadatos sin dependencias: TIFF/   │  └────────────────────────────┘
+│ scan · hash · dedupe · dates · naming · plan   │  │ WIC: decode, scale,        │
+│ execute (journal, undo, recovery) · db         │◄─┤ orient, JPEG              │
+│ query · xmp · phash · faces (math)             │  │ Shell: video thumbnails    │
+│ geo · pipeline (orchestrates with `Platform`)  │  │ Windows ML: YuNet + SFace  │
+└───────┬────────────────────────────────────────┘  │ fsops: no-replace copy/    │
+        │                                           │ move, time zone, free      │
+┌───────▼────────── crates/acervo-meta ──────────┐  │ space, volume              │
+│ Dependency-free metadata reading: TIFF/        │  └────────────────────────────┘
 │ EXIF, JPEG, PNG, WebP, GIF, BMP, HEIF/AVIF/CR3,│
-│ RAW TIFF (ARW, CR2, NEF, DNG, ORF, RW2, PEF…), │
-│ RAF, MP4/MOV/3GP, AVCHD MTS (MDPM), AVI, XML   │
-│ de Sony                                        │
+│ RAW TIFF (ARW, CR2, NEF, DNG, ORF, RW2, PEF...),│
+│ RAF, MP4/MOV/3GP, AVCHD MTS (MDPM), AVI, Sony  │
+│ XML                                            │
 └────────────────────────────────────────────────┘
 ```
 
-Regla de dependencias: `acervo-meta` no depende de nada. `acervo-core` depende de
-`acervo-meta`, `rusqlite` (SQLite empaquetado), `blake3`, `serde` y `thiserror`, y es
-portable: todo lo que toca Windows entra por el trait `Platform` y el trait `FsOps`, con
-implementaciones falsas en las pruebas. `acervo-win` implementa esos traits con el crate
-`windows` de Microsoft. `src-tauri` une todo.
+Dependency rule: `acervo-meta` depends on nothing. `acervo-core` depends on `acervo-meta`,
+`rusqlite` (bundled SQLite), `blake3`, `serde` and `thiserror`, and is portable: everything
+that touches Windows goes through the `Platform` trait and the `FsOps` trait, with fake
+implementations in the tests. `acervo-win` implements those traits with Microsoft's `windows`
+crate. `src-tauri` ties everything together.
 
-## Biblioteca en disco
+## Library on disk
 
 ```
-<Biblioteca>/
+<Library>/
   2019/
     03/
-      2019-03-12 18.42.07.arw        RAW (su JPG gemelo no entra)
-      2019-03-12 18.42.07.xmp        pareja de metadatos (solo si el usuario agregó algo)
-      2019-03-12 18.42.07_2.jpg      otra cámara, mismo segundo
-      2019-03-12 18.45.10.mts        video AVCHD de la a6000 (fecha del MDPM)
+      2019-03-12 18.42.07.arw        RAW (its twin JPG does not enter)
+      2019-03-12 18.42.07.xmp        metadata sidecar (only if the user added something)
+      2019-03-12 18.42.07_2.jpg      another camera, same second
+      2019-03-12 18.45.10.mts        a6000 AVCHD video (date from the MDPM)
       2019-03-12 18.50.00.mp4        XAVC S
-      2019-03-12 18.50.00.xml        su compañero C0001M01.XML renombrado
+      2019-03-12 18.50.00.xml        its companion C0001M01.XML, renamed
   Capturas/2021/07/2021-07-01 10.00.00.png
   Sin fecha/foto rara.jpg
-  .acervo/                           oculta
+  .acervo/                           hidden
     acervo.db                        SQLite (WAL)
-    cuarentena/<lote>/<ruta original> solo en modo mover
+    cuarentena/<batch>/<original path> only in move mode
 ```
 
-- Nombre: `AAAA-MM-DD hh.mm.ss` + sufijo `_2`, `_3`… si el nombre base ya está tomado +
-  extensión en minúsculas (`.jpeg`, `.jpe` y `.jfif` pasan a `.jpg`, `.tif` a `.tiff`).
-- La unicidad se garantiza por **raíz del nombre** (sin extensión) dentro de la carpeta, para
-  que cada archivo tenga su propio `.xmp` y sus compañeros sin ambigüedad.
-- El orden para repartir sufijos en un mismo segundo es determinista: subsegundo, cámara
-  (marca, modelo, número de serie), ruta original.
-- La caché de miniaturas y vistas previas vive fuera de la biblioteca, en
-  `%LOCALAPPDATA%\Acervo\cache\`, direccionada por hash de contenido.
-- La configuración (bibliotecas conocidas, tema) vive en `%APPDATA%\Acervo\config.json`.
+`Capturas` means screenshots, `Sin fecha` means no date, `cuarentena` means quarantine, and
+`foto rara.jpg` ("odd photo") is just a sample file name.
 
-## Flujo de importación
+- Name: `YYYY-MM-DD hh.mm.ss` + suffix `_2`, `_3`... if the base name is already taken +
+  lowercase extension (`.jpeg`, `.jpe` and `.jfif` become `.jpg`, `.tif` becomes `.tiff`).
+- Uniqueness is guaranteed by **name stem** (without extension) within the folder, so each
+  file has its own `.xmp` and companions without ambiguity.
+- The order for assigning suffixes within the same second is deterministic: subsecond, camera
+  (make, model, serial number), original path.
+- The thumbnail and preview cache lives outside the library, in
+  `%LOCALAPPDATA%\Acervo\cache\`, addressed by content hash.
+- Configuration (known libraries, theme) lives in `%APPDATA%\Acervo\config.json`.
 
-1. **Escaneo** (`scan`): recorre las carpetas de origen sin seguir enlaces simbólicos ni
-   uniones. Excluye la propia biblioteca, `.acervo`, `$RECYCLE.BIN`, `System Volume
+## Import flow
+
+1. **Scan** (`scan`): walks the source folders without following symbolic links or
+   junctions. It excludes the library itself, `.acervo`, `$RECYCLE.BIN`, `System Volume
    Information`, `AppData`, `node_modules`, `.git`, `Windows`, `Program Files*`,
-   `ProgramData` y las carpetas ocultas o de sistema. Clasifica por extensión: medio
-   (imagen, RAW, video), compañero (`.xml`, `.thm`, `.aae`, `.xmp`, `.srt`) u otro.
-2. **Análisis por archivo** (en paralelo, 4 hilos por defecto): hash BLAKE3 de todo el
-   archivo, metadatos (`acervo-meta`), fecha del XML de Sony si existe, miniatura de 320 px y
-   dHash de 64 bits para imágenes (vía `Platform`). Los archivos cuya ruta, tamaño y fecha de
-   modificación coinciden con la caché persistente del análisis (`analysis_cache`,
-   ADR-0017) se toman de ella sin leerlos; cada resultado nuevo se guarda allí por lotes.
-3. **Confirmación de duplicados** (`dedupe`): se agrupan por (tamaño, hash), incluidos los
-   archivos que ya están en la biblioteca, y cada miembro se **compara byte a byte** con el
-   primero del grupo. Solo los grupos confirmados son duplicados; si una comparación
-   difiriera, el grupo se separa.
-4. **Parecidas** (`phash`): imágenes no idénticas con distancia de Hamming de dHash ≤ 6 y
-   proporción similar se agrupan para revisión. Sin decisión del usuario, se importan todas.
-5. **Plan** (`plan`, función pura): resuelve fechas, parejas RAW + JPG, compañeros, categoría
-   (normal, captura, sin fecha) y nombre de destino. El usuario lo revisa, puede excluir
-   carpetas y decidir las parecidas; cada cambio vuelve a calcular el plan.
-6. **Ejecución** (`execute`): verifica espacio libre y luego aplica el plan con el diario en
-   SQLite (estado `pendiente` antes de tocar el disco, `hecha` al terminar). Cuatro hilos
-   trabajan a la vez, cada uno con un principal y sus compañeros, con turnos por disco físico
-   (uno si es mecánico) para copiar y releer (ADR-0018).
-   - Copiar: `origen → destino.acervo-parcial` (falla si existe), releer y comparar hash,
-     renombrar sin reemplazo al destino final.
-   - Mover en el mismo volumen: renombrar sin reemplazo (el contenido no cambia), comprobando
-     antes y después que tamaño y fecha de modificación son los del análisis; si el análisis
-     no tiene la fecha, se relee y se compara el hash (ADR-0019). La relectura completa queda
-     disponible a pedido con Verificar biblioteca (Historial).
-   - Mover con el origen en otro disco: se copia con verificación y el original **no se
-     toca**. Acervo nunca elimina un original.
-   - Lo que no entra (duplicados, JPG gemelos, parecidas descartadas) en modo mover va a
-     `.acervo/cuarentena/<lote>/` reproduciendo la ruta original; en modo copiar no se toca.
-7. **Registro**: cada medio importado queda en `items`; lo excluido queda en `excluded` con el
-   motivo, para el informe.
-8. **Después**: geolocalización inversa de los que tienen GPS, y en segundo plano miniaturas
-   faltantes y caras.
+   `ProgramData` and hidden or system folders. It classifies by extension: media (image,
+   RAW, video), companion (`.xml`, `.thm`, `.aae`, `.xmp`, `.srt`) or other.
+2. **Per-file analysis** (in parallel, 4 threads by default): BLAKE3 hash of the whole file,
+   metadata (`acervo-meta`), date from the Sony XML if present, 320 px thumbnail and 64-bit
+   dHash for images (through `Platform`). Files whose path, size and modification date match
+   the persistent analysis cache (`analysis_cache`, ADR-0017) are taken from it without
+   reading them; each new result is stored there in batches.
+3. **Duplicate confirmation** (`dedupe`): files are grouped by (size, hash), including the
+   files already in the library, and each member is **compared byte for byte** with the first
+   one in the group. Only confirmed groups are duplicates; if a comparison differs, the group
+   is split.
+4. **Similar ones** (`phash`): non-identical images with a dHash Hamming distance <= 6 and a
+   similar aspect ratio are grouped for review. Without a user decision, all of them are
+   imported.
+5. **Plan** (`plan`, pure function): resolves dates, RAW + JPG pairs, companions, category
+   (normal, screenshot, no date) and destination name. The user reviews it, can exclude
+   folders and decide on the similar ones; each change recomputes the plan.
+6. **Execution** (`execute`): checks free space and then applies the plan with the journal in
+   SQLite (state `pendiente` (pending) before touching the disk, `hecha` (done) when
+   finished). Four threads work at once, each with a primary file and its companions, with
+   turns per physical disk (one if it is mechanical) for copying and re-reading (ADR-0018).
+   - Copy: `source → destination.acervo-parcial` (fails if it exists), re-read and compare
+     hash, rename without replacement to the final destination.
+   - Move within the same volume: rename without replacement (the content does not change),
+     checking before and after that size and modification date are those of the analysis; if
+     the analysis does not have the date, the file is re-read and the hash compared
+     (ADR-0019). The full re-read remains available on request with `Verificar biblioteca`
+     (Verify library, in History).
+   - Move with the source on another drive: it is copied with verification and the original is
+     **not touched**. Acervo never deletes an original.
+   - What does not enter (duplicates, twin JPGs, discarded similar ones) goes, in move mode,
+     to `.acervo/cuarentena/<batch>/` reproducing the original path; in copy mode it is not
+     touched.
+7. **Record**: each imported media file is stored in `items`; what was excluded is stored in
+   `excluded` with the reason, for the report.
+8. **Afterwards**: reverse geolocation of those with GPS, and, in the background, missing
+   thumbnails and faces.
 
-**Deshacer** un lote recorre el diario al revés: los movimientos vuelven a su ruta original
-(sin reemplazo) y las copias propias se eliminan solo si su hash sigue coincidiendo. **Al
-abrir** la biblioteca, las operaciones que quedaron `pendientes` (corte de luz, cierre
-forzado) se reconcilian: se mira qué existe en el disco y se completa o revierte cada una.
+**Undoing** a batch walks the journal backwards: moves go back to their original path
+(without replacement) and Acervo's own copies are deleted only if their hash still matches.
+**On opening** the library, operations left `pendiente` (power cut, forced close) are
+reconciled: Acervo looks at what exists on disk and completes or reverts each one.
 
-**Pausa y registro (ADR-0017).** Análisis, importación y Eliminar clones se pueden pausar y
-reanudar; la pausa se respeta entre archivos (en la importación, entre unidades: lo que está
-en curso termina con su verificación, ADR-0018) y cancelar en pausa termina enseguida. Cada
-uno de esos trabajos deja un registro de actividad en un archivo por trabajo y lo muestra en la interfaz.
+**Pause and log (ADR-0017).** Analysis, import and `Eliminar clones` (Delete clones) can be
+paused and resumed; the pause is honored between files (in import, between units: what is in
+progress finishes with its verification, ADR-0018) and cancelling while paused ends
+immediately. Each of those jobs leaves an activity log in one file per job and shows it in
+the interface.
 
-## Resolución de fecha (ADR-0006)
+## Date resolution (ADR-0006)
 
-Por orden de prioridad, usando la mejor evidencia de **todas** las copias idénticas de un
-archivo:
+In priority order, using the best evidence from **all** identical copies of a file:
 
-1. EXIF `DateTimeOriginal` (o `CreateDate` si falta), hora local de la cámara.
-2. Contenedor de video: XML de Sony (`CreationDate` con zona horaria), MDPM del AVCHD (hora
-   local), `com.apple.quicktime.creationdate` (con zona horaria) o `mvhd` (UTC, se convierte
-   a la hora local de esa fecha con las reglas de Windows).
-3. Nombre del archivo con fecha y hora (`IMG_20190312_184207`, `PXL_…`, `Screenshot_…`,
-   `WhatsApp Image 2019-03-12 at 18.42.07`, `VID-…`, `20190312_184207`).
-4. Nombre con solo fecha (`IMG-20190312-WA0001`) + hora de modificación del archivo, solo si
-   la fecha de modificación cae el mismo día.
-5. Solo fecha de modificación: **no** se usa para nombrar. El archivo va a `Sin fecha/` y la
-   fecha queda como sugerencia en la interfaz.
+1. EXIF `DateTimeOriginal` (or `CreateDate` if missing), camera local time.
+2. Video container: Sony XML (`CreationDate` with time zone), AVCHD MDPM (local time),
+   `com.apple.quicktime.creationdate` (with time zone) or `mvhd` (UTC, converted to the local
+   time of that date using Windows rules).
+3. File name with date and time (`IMG_20190312_184207`, `PXL_...`, `Screenshot_...`,
+   `WhatsApp Image 2019-03-12 at 18.42.07`, `VID-...`, `20190312_184207`).
+4. Name with date only (`IMG-20190312-WA0001`) + the file's modification time, only if the
+   modification date falls on the same day.
+5. Modification date only: it is **not** used for naming. The file goes to `Sin fecha/` and
+   the date is left as a suggestion in the interface.
 
-## Contratos entre módulos
+## Contracts between modules
 
-Los tipos compartidos viven en `crates/acervo-core/src/model.rs` y
-`crates/acervo-meta/src/lib.rs`. Resumen:
+The shared types live in `crates/acervo-core/src/model.rs` and
+`crates/acervo-meta/src/lib.rs`. Summary:
 
-- `acervo_meta::read_meta(path) -> Result<MediaMeta, MetaError>`: detecta el formato por
-  firma (no por extensión) y devuelve fecha de captura (`Timestamp` con base local o UTC y
-  desfase opcional), cámara, dimensiones, orientación, GPS, duración, exposición y vistas
-  previas JPEG incrustadas (RAW). `read_sony_xml(path) -> Option<Timestamp>`.
-- `Platform` (core, implementado en win): `utc_to_local(unix) -> DateTime`,
+- `acervo_meta::read_meta(path) -> Result<MediaMeta, MetaError>`: detects the format by
+  signature (not by extension) and returns capture date (`Timestamp` with local or UTC base
+  and optional offset), camera, dimensions, orientation, GPS, duration, exposure and embedded
+  JPEG previews (RAW). `read_sony_xml(path) -> Option<Timestamp>`.
+- `Platform` (core, implemented in win): `utc_to_local(unix) -> DateTime`,
   `thumbnail(path, kind, previews, out_jpeg, max_px) -> Result<RgbImage>`,
   `decode(path, kind, max_px) -> Result<RgbImage>`.
-- `FsOps` (core, implementado en win): `copy_no_replace`, `rename_no_replace`, `remove_file`,
-  `create_dir_all`, `same_volume`, `free_space`, `hash_file`, `files_equal`, y con
-  implementación por defecto `flush_file`, `flush_dir`, `hash_file_uncached`,
-  `copy_no_replace_unflushed`, `check_copy` (relectura sin caché y comparación en una pasada,
-  ADR-0018), `file_stamp` (tamaño y fecha sin leer, ADR-0019), `read_all`, `device_key`,
-  `is_rotational`.
-- `FaceEngine` (core, implementado en win): `detect(&RgbImage) -> Vec<f32 outputs>`,
-  `embed(&RgbImage 112x112) -> [f32; 128]`. La matemática (entrada, decodificación de
-  YuNet, NMS, alineación, similitud, agrupamiento) es pura y está en `core::faces`.
+- `FsOps` (core, implemented in win): `copy_no_replace`, `rename_no_replace`, `remove_file`,
+  `create_dir_all`, `same_volume`, `free_space`, `hash_file`, `files_equal`, and with a
+  default implementation `flush_file`, `flush_dir`, `hash_file_uncached`,
+  `copy_no_replace_unflushed`, `check_copy` (uncached re-read and comparison in a single
+  pass, ADR-0018), `file_stamp` (size and date without reading, ADR-0019), `read_all`,
+  `device_key`, `is_rotational`.
+- `FaceEngine` (core, implemented in win): `detect(&RgbImage) -> Vec<f32 outputs>`,
+  `embed(&RgbImage 112x112) -> [f32; 128]`. The math (input, YuNet decoding, NMS, alignment,
+  similarity, clustering) is pure and lives in `core::faces`.
 
-## Seguridad de la interfaz
+## Interface security
 
-- CSP estricta: sin red, solo `self`, `ipc:` y el protocolo `acervo:`.
-- El protocolo `acervo://` sirve por **identificador** (hash o id de ítem), nunca por ruta:
-  la interfaz no puede pedir archivos arbitrarios del disco.
-- Los videos que `<video>` no reproduce se convierten con Media Foundation a una copia H.264 +
-  AAC en la caché de la app (`/proxy/<id>`), sin tocar el original (ADR-0021).
-- "Mejorar calidad" genera una versión nueva del video (desentrelazado, ruido, superresolución
-  RTX con el procesador de video D3D11) que entra a la biblioteca con diario y se deshace desde
-  el Historial; el original no se toca (ADR-0022).
-- Las rutas que vienen de la interfaz (carpetas de origen, biblioteca) se canonicalizan y se
-  validan en Rust; las operaciones destructivas no existen como comando.
-- Sin `assetProtocol`, sin `shell` ni `fs` de Tauri; solo `dialog` (elegir carpetas) y
-  `opener` (abrir carpeta en el Explorador o un video en la app del sistema).
+- Strict CSP: no network, only `self`, `ipc:` and the `acervo:` protocol.
+- The `acervo://` protocol serves by **identifier** (hash or item id), never by path: the
+  interface cannot request arbitrary files from the disk.
+- Videos that `<video>` cannot play are converted with Media Foundation to an H.264 + AAC copy
+  in the app cache (`/proxy/<id>`), without touching the original (ADR-0021).
+- `Mejorar calidad` (Improve quality) generates a new version of the video (deinterlacing,
+  noise, RTX super-resolution with the D3D11 video processor) that enters the library with a
+  journal and is undone from History; the original is not touched (ADR-0022).
+- Paths coming from the interface (source folders, library) are canonicalized and validated in
+  Rust; destructive operations do not exist as a command.
+- No `assetProtocol`, no Tauri `shell` or `fs`; only `dialog` (choosing folders) and `opener`
+  (opening a folder in Explorer or a video in the system app).

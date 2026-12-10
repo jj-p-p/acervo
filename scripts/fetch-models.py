@@ -19,7 +19,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DIR = os.path.join(ROOT, "resources", "models")
-UA = "acervo-fetch-models (juanpbarrigaq@gmail.com)"
+UA = "acervo-fetch-models (+https://github.com/jj-p-p/acervo)"
 ZOO = "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/"
 
 MODELS = [

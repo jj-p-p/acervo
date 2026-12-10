@@ -1,5 +1,5 @@
-//! Verificar biblioteca (ADR-0019): relee cada archivo y lo compara con la base, sin tocar
-//! nada. Solo carpetas temporales.
+//! Verify library (ADR-0019): rereads each file and compares it with the database, touching
+//! nothing. Temporary folders only.
 
 mod exec_support;
 
@@ -13,7 +13,7 @@ const B: &str = "2019/03/2019-03-12 18.45.10.mts";
 const C: &str = "2021/07/2021-07-01 09.00.00.mp4";
 const XML: &str = "2021/07/2021-07-01 09.00.00.xml";
 
-/// Biblioteca con tres medios y un compañero, importados copiando.
+/// Library with three media files and a companion, imported by copying.
 fn library(env: &Env) {
     let mut b = PlanBuilder::default();
     let a = env.file("a/DSC01234.ARW", b"raw-bytes-1234");
@@ -32,7 +32,7 @@ fn verify(env: &Env, cancel: &Cancel) -> VerifyReport {
     verify_library(&env.lib, &StdFs, &no_progress, cancel).unwrap()
 }
 
-/// Lo que la verificación no debe cambiar: archivos de la biblioteca y filas de la base.
+/// What the verification must not change: library files and database rows.
 fn state(env: &Env) -> (std::collections::BTreeMap<String, Hash32>, i64, i64, i64) {
     let conn = env.lib.db().conn();
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();

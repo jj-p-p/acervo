@@ -1,4 +1,4 @@
-//! Resultados esperados del escenario 1, `FsOps` con fallas inyectadas e invariantes.
+//! Expected results of scenario 1, `FsOps` with injected failures, and invariants.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
@@ -12,7 +12,7 @@ use acervo_core::platform::{FsOps, StdFs};
 
 use super::{library_files, sources_snapshot, World};
 
-/// Biblioteca esperada del escenario 1 sin las familias B y C1: destino → origen.
+/// Expected library of scenario 1 without families B and C1: destination → source.
 pub fn expected_common() -> Vec<(&'static str, &'static str)> {
     vec![
         ("2016/07/2016-07-02 10.11.12.mts", "D1/PRIVATE/AVCHD/BDMV/STREAM/00001.MTS"),
@@ -22,7 +22,7 @@ pub fn expected_common() -> Vec<(&'static str, &'static str)> {
         ("2018/02/2018-02-02 09.00.00.arw", "D2/tarjetas/C2/_DSC0003.ARW"),
         ("2018/03/2018-03-03 09.00.00.arw", "D2/tarjetas/C3/_DSC0003.ARW"),
         ("2018/04/2018-04-04 09.00.00.arw", "D2/tarjetas/C4/_DSC0003.ARW"),
-        // La copia conservada de A es la de ruta más corta (ADR-0004).
+        // The kept copy of A is the one with the shortest path (ADR-0004).
         ("2019/03/2019-03-12 18.42.07.jpg", "D3/varios/copia (2).jpg"),
         ("2020/06/2020-06-01 12.00.00.jpg", "D1/DCIM/100MSDCF/_DSC0100.JPG"),
         ("2020/06/2020-06-01 12.00.00_2.jpg", "D1/DCIM/100MSDCF/_DSC0101.JPG"),
@@ -43,7 +43,7 @@ pub const B_RES: &str = "D3/WhatsApp/Media/IMG-20200501-WA0007.jpg";
 pub const C1_RAW: &str = "D2/tarjetas/C1/_DSC0003.ARW";
 pub const C1_JPG: &str = "D2/tarjetas/C1/_DSC0003.JPG";
 
-/// Biblioteca esperada de las familias B (2020-05-01) y C1 (2018-01-01) según el ajuste.
+/// Expected library of families B (2020-05-01) and C1 (2018-01-01) according to the setting.
 pub fn expected_families(preset_name: &str) -> Vec<(&'static str, &'static str)> {
     match preset_name {
         "mejor" => vec![("2020/05/2020-05-01 10.00.00.arw", B_RAW), ("2018/01/2018-01-01 09.00.00.arw", C1_RAW)],
@@ -69,7 +69,7 @@ pub fn expected_families(preset_name: &str) -> Vec<(&'static str, &'static str)>
 
 pub const PRESETS: [&str; 5] = ["mejor", "raw_jpg", "mejor_mas_1", "solo_jpg", "todas"];
 
-/// Biblioteca completa esperada (destino → hash del origen).
+/// Full expected library (destination → source hash).
 pub fn expected_library(w: &World, preset_name: &str) -> BTreeMap<String, Hash32> {
     expected_common()
         .into_iter()
@@ -78,12 +78,12 @@ pub fn expected_library(w: &World, preset_name: &str) -> BTreeMap<String, Hash32
         .collect()
 }
 
-/// Ruta relativa al temporal con `/`.
+/// Path relative to the temp folder with `/`.
 pub fn rel_of(w: &World, p: &Path) -> String {
     p.strip_prefix(w.tmp.path()).unwrap().to_string_lossy().replace('\\', "/")
 }
 
-/// Motivo de exclusión de cada archivo de origen excluido del plan (ruta relativa → motivo).
+/// Exclusion reason of each source file excluded from the plan (relative path → reason).
 pub fn exclusions(w: &World, plan: &Plan) -> BTreeMap<String, ExclusionReason> {
     plan.entries
         .iter()
@@ -94,19 +94,19 @@ pub fn exclusions(w: &World, plan: &Plan) -> BTreeMap<String, ExclusionReason> {
         .collect()
 }
 
-/// `FsOps` real (`StdFs`) con volúmenes simulados y fallas inyectadas en la N-ésima
-/// operación que modifica el disco (copia, renombre o eliminación).
+/// Real `FsOps` (`StdFs`) with simulated volumes and failures injected at the Nth
+/// operation that modifies the disk (copy, rename or deletion).
 pub struct FaultFs {
-    /// Cada raíz es un volumen distinto; lo demás es el volumen 0.
+    /// Each root is a different volume; everything else is volume 0.
     pub volumes: Vec<PathBuf>,
-    /// Número (desde 1) de la operación que falla.
+    /// Number (from 1) of the operation that fails.
     pub fail_at: Option<usize>,
-    /// Si es `true`, la falla es un pánico (corte abrupto); si no, un error de E/S.
+    /// If `true`, the failure is a panic (abrupt cut); otherwise, an I/O error.
     pub panic: bool,
     pub ops: AtomicUsize,
     pub removed: Mutex<Vec<PathBuf>>,
-    /// Número (desde 1) de la copia cuyo destino queda corrupto (un byte invertido), como un
-    /// disco que escribe mal.
+    /// Number (from 1) of the copy whose destination ends up corrupt (one byte flipped), like a
+    /// disk that writes badly.
     pub corrupt_copy_at: Option<usize>,
     pub copies: AtomicUsize,
 }
@@ -195,8 +195,8 @@ impl FsOps for FaultFs {
 
 pub type Snap = BTreeMap<String, (Hash32, u64, std::time::SystemTime)>;
 
-/// Invariante central: todo contenido distinto que había en los orígenes sigue existiendo en
-/// algún lugar (orígenes o biblioteca), y no queda ningún parcial.
+/// Central invariant: all distinct content that was in the sources still exists
+/// somewhere (sources or library), and no partial is left.
 pub fn assert_no_content_lost(w: &World, before: &Snap) {
     let src_now = sources_snapshot(w);
     let lib_now = library_files(w);

@@ -1,10 +1,10 @@
-//! Verificar biblioteca (ADR-0019): relee del disco cada archivo de la biblioteca (ítems y
-//! compañeros) y compara su BLAKE3 con el de la base. Solo lee: nunca modifica, mueve ni
-//! elimina nada, ni en el disco ni en la base.
+//! Verify library (ADR-0019): rereads from disk every library file (items and
+//! companions) and compares its BLAKE3 with the one in the database. Read-only: it never modifies, moves or
+//! deletes anything, neither on disk nor in the database.
 //!
-//! Lee de a un archivo, en el orden de las rutas (lectura secuencial, lo mejor para un disco
-//! mecánico) y sin la caché del sistema, para que el resultado refleje lo que hay en el disco.
-//! La pausa y la cancelación se respetan entre archivos (ADR-0017).
+//! Reads one file at a time, in path order (sequential read, best for a
+//! mechanical disk) and without the system cache, so the result reflects what is on disk.
+//! Pause and cancellation are honored between files (ADR-0017).
 
 use rusqlite::params;
 use serde::Serialize;
@@ -14,38 +14,38 @@ use crate::library::Library;
 use crate::model::{Cancel, Hash32, Progress};
 use crate::platform::FsOps;
 
-/// Qué le pasa a un archivo de la biblioteca.
+/// What happens to a library file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VerifyIssue {
-    /// No está en su ruta.
+    /// It is not at its path.
     Missing,
-    /// Está, pero su contenido no es el que se importó.
+    /// It is there, but its content is not what was imported.
     Mismatch,
-    /// Está, pero no se pudo leer.
+    /// It is there, but it could not be read.
     Unreadable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifyProblem {
-    /// Ruta relativa a la biblioteca (separador `/`).
+    /// Path relative to the library (separator `/`).
     pub rel_path: String,
     pub issue: VerifyIssue,
-    /// Es un compañero (XML, XMP de cámara...) y no un medio.
+    /// It is a companion (XML, camera XMP...) and not a media file.
     pub companion: bool,
-    /// Detalle del error de lectura, si lo hubo.
+    /// Read error detail, if there was one.
     pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifyReport {
-    /// Archivos que había que verificar.
+    /// Files that had to be verified.
     pub total: u64,
-    /// Archivos revisados (todos salvo que se cancele).
+    /// Files checked (all unless cancelled).
     pub checked: u64,
-    /// Revisados que coinciden con la base.
+    /// Checked files that match the database.
     pub ok: u64,
     pub bytes: u64,
     pub problems: Vec<VerifyProblem>,
@@ -61,7 +61,7 @@ struct Entry {
 
 fn entries(lib: &Library) -> Result<Vec<Entry>> {
     let conn = lib.db().conn();
-    // Lo pendiente (una importación a medias) todavía no es de la biblioteca.
+    // Pending items (a half-finished import) do not belong to the library yet.
     let mut st = conn.prepare(
         "SELECT rel_path, hash, size, 0 FROM items WHERE pending = 0
          UNION ALL
@@ -79,8 +79,8 @@ fn entries(lib: &Library) -> Result<Vec<Entry>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Verifica la biblioteca. Mientras corre, ningún trabajo que modifique archivos puede
-/// empezar (los resultados no se mezclan con una importación o un ajuste de fechas).
+/// Verifies the library. While it runs, no job that modifies files can
+/// start (results are not mixed with an import or a date adjustment).
 pub fn verify_library(lib: &Library, fs: &dyn FsOps, progress: &dyn Fn(Progress), cancel: &Cancel) -> Result<VerifyReport> {
     let _job = lib.begin_job("verificar la biblioteca")?;
     let list = entries(lib)?;

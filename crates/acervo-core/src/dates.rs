@@ -1,16 +1,16 @@
-//! Resolución de la fecha de captura (ADR-0006).
+//! Resolution of the capture date (ADR-0006).
 
 use acervo_meta::{TimeBasis, TimeOrigin, Timestamp};
 
 use crate::model::{Analyzed, DateResolution, DateSource, DateTime, ResolvedDate};
 
-/// Fecha (y hora si la hay) deducida del nombre de un archivo.
+/// Date (and time if there is one) deduced from a file name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NameDate {
     pub year: i32,
     pub month: u8,
     pub day: u8,
-    /// Hora, minuto y segundo, si el nombre los incluye.
+    /// Hour, minute and second, if the name includes them.
     pub time: Option<(u8, u8, u8)>,
 }
 
@@ -20,12 +20,12 @@ impl NameDate {
         DateTime::new(self.year, self.month, self.day, h, mi, s)
     }
 
-    /// La fecha a las 00:00:00, para un nombre que trae solo el día.
+    /// The date at 00:00:00, for a name that carries only the day.
     pub fn midnight(&self) -> Option<DateTime> {
         DateTime::new(self.year, self.month, self.day, 0, 0, 0)
     }
 
-    /// Fecha completa y su fuente: con hora si el nombre la trae, si no a las 00:00:00.
+    /// Full date and its source: with time if the name carries it, otherwise at 00:00:00.
     pub fn resolved(&self) -> Option<(DateTime, DateSource)> {
         match self.time {
             Some(_) => self.datetime().map(|d| (d, DateSource::FileName)),
@@ -38,8 +38,8 @@ impl NameDate {
     }
 }
 
-/// Años aceptados al leer un nombre (evita falsos positivos como `DSC12345678`); la
-/// validación definitiva contra el reloj la hace [`resolve`].
+/// Years accepted when reading a name (avoids false positives such as `DSC12345678`); the
+/// final validation against the clock is done by [`resolve`].
 const NAME_MIN_YEAR: i32 = 1970;
 const NAME_MAX_YEAR: i32 = 2100;
 
@@ -66,19 +66,19 @@ fn valid_date(y: u32, m: u32, d: u32) -> bool {
         && DateTime::new(y as i32, m as u8, d as u8, 0, 0, 0).is_some()
 }
 
-/// Intenta leer una fecha que empieza en `i` (con `i` en un límite de dígitos). Devuelve la
-/// fecha y la posición siguiente.
+/// Tries to read a date starting at `i` (with `i` on a digit boundary). Returns the
+/// date and the next position.
 fn date_at(b: &[u8], i: usize) -> Option<((u32, u32, u32), usize)> {
-    // AAAAMMDD
+    // YYYYMMDD
     if let (Some(y), Some(m), Some(d)) = (digits_at(b, i, 4), digits_at(b, i + 4, 2), digits_at(b, i + 6, 2)) {
-        // Debe terminar el bloque de 8 o seguir con la hora pegada (14 o más dígitos).
+        // It must end the 8-digit block or continue with the time attached (14 or more digits).
         let run_end = (i..b.len()).find(|&k| !b[k].is_ascii_digit()).unwrap_or(b.len());
         let run = run_end - i;
         if (run == 8 || run >= 14) && valid_date(y, m, d) {
             return Some(((y, m, d), i + 8));
         }
     }
-    // AAAA-MM-DD (separador - _ .)
+    // YYYY-MM-DD (separator - _ .)
     let y = digits_at(b, i, 4)?;
     if is_digit(b, i + 4) {
         return None;
@@ -95,16 +95,16 @@ fn date_at(b: &[u8], i: usize) -> Option<((u32, u32, u32), usize)> {
     Some(((y, m, d), i + 10))
 }
 
-/// Intenta leer una hora que empieza en `i`.
+/// Tries to read a time starting at `i`.
 fn time_at(b: &[u8], i: usize) -> Option<(u8, u8, u8)> {
-    // hhmmss (puede seguir con milisegundos: PXL_20210101_123456789)
+    // hhmmss (may continue with milliseconds: PXL_20210101_123456789)
     if let (Some(h), Some(m), Some(s)) = (digits_at(b, i, 2), digits_at(b, i + 2, 2), digits_at(b, i + 4, 2)) {
         if h < 24 && m < 60 && s < 60 {
             return Some((h as u8, m as u8, s as u8));
         }
         return None;
     }
-    // h.mm.ss / hh-mm-ss / hh:mm:ss, con AM/PM opcional (macOS: "at 6.42.07 PM")
+    // h.mm.ss / hh-mm-ss / hh:mm:ss, with optional AM/PM (macOS: "at 6.42.07 PM")
     let (h, j) = if let Some(h) = digits_at(b, i, 2) {
         (h, i + 2)
     } else {
@@ -147,12 +147,12 @@ fn time_at(b: &[u8], i: usize) -> Option<(u8, u8, u8)> {
     }
 }
 
-/// Lee la fecha (y hora) de un nombre de archivo, con o sin extensión. Reconoce, entre
-/// otros: `IMG_20190312_184207`, `PXL_20210101_123456789`, `20190312_184207`,
-/// `VID-20190312-WA0001`, `IMG-20190312-WA0001` (solo fecha), `Screenshot_2019-03-12-18-42-07`,
+/// Reads the date (and time) of a file name, with or without extension. Recognizes, among
+/// others: `IMG_20190312_184207`, `PXL_20210101_123456789`, `20190312_184207`,
+/// `VID-20190312-WA0001`, `IMG-20190312-WA0001` (date only), `Screenshot_2019-03-12-18-42-07`,
 /// `WhatsApp Image 2019-03-12 at 18.42.07`, `Screen Shot 2019-03-12 at 6.42.07 PM`,
-/// `Captura de pantalla 2021-07-01 100000`. Devuelve la primera fecha válida; si tiene hora
-/// válida a continuación, la incluye.
+/// `Captura de pantalla 2021-07-01 100000`. Returns the first valid date; if it has a valid
+/// time right after, it includes it.
 pub fn from_filename(name: &str) -> Option<NameDate> {
     let b = name.as_bytes();
     let mut i = 0;
@@ -169,11 +169,11 @@ pub fn from_filename(name: &str) -> Option<NameDate> {
     None
 }
 
-/// Busca la hora justo después de la fecha, saltando un separador corto (`_`, `-`, ` `, `T`,
+/// Looks for the time right after the date, skipping a short separator (`_`, `-`, ` `, `T`,
 /// ` at `, ` a las `).
 fn time_after(b: &[u8], end: usize) -> Option<(u8, u8, u8)> {
     if is_digit(b, end) {
-        // Hora pegada a la fecha: AAAAMMDDhhmmss.
+        // Time attached to the date: YYYYMMDDhhmmss.
         return time_at(b, end);
     }
     let lower: Vec<u8> = b[end..].iter().map(|c| c.to_ascii_lowercase()).collect();
@@ -188,8 +188,8 @@ fn time_after(b: &[u8], end: usize) -> Option<(u8, u8, u8)> {
     None
 }
 
-/// Hora de pared de un `Timestamp`: la local tal cual, la UTC convertida con las reglas de la
-/// zona horaria.
+/// Wall-clock time of a `Timestamp`: local as is, UTC converted with the rules of the
+/// time zone.
 fn wall_time(ts: &Timestamp, utc_to_local: &dyn Fn(i64) -> DateTime) -> DateTime {
     match ts.basis {
         TimeBasis::Local => ts.dt,
@@ -197,16 +197,16 @@ fn wall_time(ts: &Timestamp, utc_to_local: &dyn Fn(i64) -> DateTime) -> DateTime
     }
 }
 
-/// Fecha plausible: desde 1970 y no posterior al reloj del sistema más un día.
+/// Plausible date: from 1970 and not later than the system clock plus one day.
 pub fn plausible(dt: &DateTime, now_unix: i64) -> bool {
     let t = dt.to_unix();
     t >= 0 && t <= now_unix + 86_400
 }
 
-/// Resuelve la fecha de un contenido a partir de todas sus copias idénticas (ADR-0006). Las
-/// copias tienen los mismos bytes, así que los metadatos coinciden; lo que varía entre
-/// copias es el nombre, la fecha de modificación y el XML compañero. En cada nivel de
-/// prioridad, si varias copias aportan fecha, gana la más antigua.
+/// Resolves a content's date from all its identical copies (ADR-0006). The
+/// copies have the same bytes, so the metadata matches; what varies between
+/// copies is the name, the modification date and the companion XML. At each priority
+/// level, if several copies provide a date, the oldest wins.
 pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now_unix: i64) -> DateResolution {
     let pick = |source: DateSource, candidates: Vec<DateTime>| -> Option<ResolvedDate> {
         candidates.into_iter().filter(|d| plausible(d, now_unix)).min().map(|dt| ResolvedDate { dt, source })
@@ -221,7 +221,7 @@ pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now
             .collect()
     };
 
-    // 1. EXIF DateTimeOriginal, luego CreateDate.
+    // 1. EXIF DateTimeOriginal, then CreateDate.
     if let Some(d) = pick(DateSource::Exif, exif(TimeOrigin::ExifOriginal, |m| m.capture)) {
         return found(d);
     }
@@ -233,7 +233,7 @@ pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now
         return found(d);
     }
 
-    // 2. XML de Sony, luego el contenedor de video (MDPM, Apple, AVI, mvhd).
+    // 2. Sony XML, then the video container (MDPM, Apple, AVI, mvhd).
     let sony: Vec<DateTime> = copies.iter().filter_map(|a| a.sidecar_time).map(|ts| wall_time(&ts, utc_to_local)).collect();
     if let Some(d) = pick(DateSource::SonyXml, sony) {
         return found(d);
@@ -258,13 +258,13 @@ pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now
         }
     }
 
-    // 3. Nombre con fecha y hora.
+    // 3. Name with date and time.
     let names: Vec<NameDate> = copies.iter().filter_map(|a| file_name(a).and_then(from_filename)).collect();
     if let Some(d) = pick(DateSource::FileName, names.iter().filter_map(NameDate::datetime).collect()) {
         return found(d);
     }
 
-    // 4. Nombre con solo fecha + hora de modificación del mismo día.
+    // 4. Name with date only + modification time of the same day.
     let mtimes: Vec<DateTime> = copies.iter().filter_map(|a| a.file.mtime).map(utc_to_local).collect();
     let combined: Vec<DateTime> = names
         .iter()
@@ -275,15 +275,15 @@ pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now
         return found(d);
     }
 
-    // 5. Nombre con solo fecha y ninguna modificación del mismo día: el día a las 00:00:00.
-    // Las copias de respaldo casi nunca conservan la modificación original, y el día del
-    // nombre (p. ej. `IMG-20201120-WA0015`) es mejor dato que dejarlo sin fecha.
+    // 5. Name with date only and no modification on the same day: the day at 00:00:00.
+    // Backup copies almost never keep the original modification, and the day in the
+    // name (e.g. `IMG-20201120-WA0015`) is better data than leaving it without a date.
     let date_only: Vec<DateTime> = names.iter().filter(|n| n.time.is_none()).filter_map(NameDate::midnight).collect();
     if let Some(d) = pick(DateSource::FileNameDateOnly, date_only) {
         return found(d);
     }
 
-    // 6. Solo fecha de modificación: sugerencia, no fecha.
+    // 6. Modification date only: a suggestion, not a date.
     DateResolution { date: None, suggestion: mtimes.into_iter().filter(|d| plausible(d, now_unix)).min() }
 }
 
@@ -337,7 +337,7 @@ pub(crate) mod tests {
             ("2019-02-29.jpg", None),
             ("20191332_120000.jpg", None),
             ("123456789012.jpg", None),
-            // Un número de 12 dígitos es ambiguo aunque empiece con una fecha válida.
+            // A 12-digit number is ambiguous even if it starts with a valid date.
             ("IMG_201903121234.jpg", None),
             ("foto 19990101.jpg", nd(1999, 1, 1, None)),
             ("IMG_20190312_256199.jpg", nd(2019, 3, 12, None)),
@@ -439,15 +439,15 @@ pub(crate) mod tests {
     fn filename_time_then_date_plus_same_day_mtime() {
         let a = analyzed("C:/w/IMG-20190312-WA0001.jpg", None, None);
         let b = analyzed("C:/x/foto.jpg", None, Some(dt(2019, 3, 12, 21, 30, 0).to_unix()));
-        // La fecha viene del nombre de una copia y la hora de la modificación de otra.
+        // The date comes from one copy's name and the time from another's modification.
         let r = resolve(&[&b, &a], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 3, 12, 18, 30, 0), source: DateSource::FileNameAndMtime }));
-        // Otro día: la modificación no da la hora; queda el día del nombre a las 00:00:00.
+        // Another day: the modification gives no time; the name's day at 00:00:00 remains.
         let c = analyzed("C:/x/foto.jpg", None, Some(dt(2019, 4, 1, 12, 0, 0).to_unix()));
         let r = resolve(&[&c, &a], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 3, 12, 0, 0, 0), source: DateSource::FileNameDateOnly }));
         assert_eq!(r.suggestion, None);
-        // Con hora en el nombre de cualquier copia gana el nombre.
+        // With a time in the name of any copy, the name wins.
         let d = analyzed("C:/y/IMG_20190312_184207.jpg", None, None);
         let r = resolve(&[&c, &a, &d], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 3, 12, 18, 42, 7), source: DateSource::FileName }));
@@ -455,12 +455,12 @@ pub(crate) mod tests {
 
     #[test]
     fn whatsapp_date_only_without_same_day_mtime_is_dated_at_midnight() {
-        // Caso real: copia de respaldo con la modificación de otro día.
+        // Real case: backup copy with the modification of another day.
         let a = analyzed("D:/respaldo/IMG-20201120-WA0015.jpg", None, Some(dt(2023, 5, 2, 10, 0, 0).to_unix()));
         let r = resolve(&[&a], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2020, 11, 20, 0, 0, 0), source: DateSource::FileNameDateOnly }));
         assert_eq!(r.suggestion, None);
-        // Sin fecha de modificación tampoco hace falta.
+        // Without a modification date it is not needed either.
         let v = analyzed("D:/respaldo/VID-20220607-WA0058.mp4", None, None);
         let r = resolve(&[&v], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2022, 6, 7, 0, 0, 0), source: DateSource::FileNameDateOnly }));
@@ -468,8 +468,8 @@ pub(crate) mod tests {
 
     #[test]
     fn same_day_mtime_keeps_priority_over_date_only() {
-        // Una copia con la modificación del mismo día da la hora (nivel 4) aunque otra copia
-        // tenga solo el día (nivel 5) y la del nivel 5 sea más antigua.
+        // A copy with the modification of the same day gives the time (level 4) even if another copy
+        // has only the day (level 5) and the level-5 one is older.
         let a = analyzed("D:/respaldo/IMG-20201120-WA0015.jpg", None, Some(dt(2024, 1, 1, 0, 0, 0).to_unix()));
         let b = analyzed("C:/tel/IMG-20201120-WA0015.jpg", None, Some(dt(2020, 11, 20, 23, 15, 0).to_unix()));
         let r = resolve(&[&a, &b], &utc_minus3, NOW);
@@ -487,7 +487,7 @@ pub(crate) mod tests {
 
     #[test]
     fn impossible_or_future_names_stay_undated() {
-        // Casos reales de la biblioteca: un año futuro y un año imposible.
+        // Real cases from the library: a future year and an impossible year.
         for name in ["C:/v/VID_20310707_131217_644.mp4", "C:/v/VID_90840331_120000_644.mp4", "C:/v/IMG-20310707-WA0001.jpg"] {
             let a = analyzed(name, None, Some(dt(2022, 3, 1, 12, 0, 0).to_unix()));
             let r = resolve(&[&a], &utc_minus3, NOW);

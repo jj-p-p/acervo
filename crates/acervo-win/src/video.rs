@@ -1,10 +1,10 @@
-//! Fotogramas de video con Media Foundation (`IMFSourceReader`), para buscar caras en
+//! Video frames with Media Foundation (`IMFSourceReader`), to search for faces in
 //! videos (ADR-0020).
 //!
-//! El lector decodifica y convierte a RGB32 con su procesador de video integrado; cada
-//! fotograma se recorta a la apertura visible, se corrige la relación de aspecto del píxel,
-//! se reduce a `max_px` y se gira según `MF_MT_VIDEO_ROTATION`. Todo corre en un hilo
-//! propio con un tope de tiempo total: un archivo dañado no debe colgar al trabajador.
+//! The reader decodes and converts to RGB32 with its built-in video processor; each
+//! frame is cropped to the visible aperture, the pixel aspect ratio is corrected,
+//! it is reduced to `max_px` and rotated according to `MF_MT_VIDEO_ROTATION`. Everything runs in its own
+//! thread with an overall time cap: a damaged file must not hang the worker.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,13 +34,13 @@ use crate::orient::apply_orientation;
 use crate::util::{ensure_com, to_io};
 use crate::wic::fit;
 
-/// Tope de tiempo para todo un video (abrir, buscar y decodificar todos sus fotogramas).
+/// Time cap for a whole video (open, seek and decode all its frames).
 pub const VIDEO_TIMEOUT: Duration = Duration::from_secs(90);
-/// Muestras que se decodifican como máximo tras cada búsqueda para acercarse al instante
-/// pedido (la búsqueda cae en el cuadro clave anterior).
+/// Samples decoded at most after each seek to get close to the requested
+/// instant (the seek lands on the previous key frame).
 const MAX_SAMPLES_PER_SEEK: u32 = 45;
-/// Distancia antes del instante pedido que se acepta al muestrear un video para buscar
-/// caras: ahorra decodificar hasta un segundo de cuadros tras cada cuadro clave.
+/// Distance before the requested instant that is accepted when sampling a video to search for
+/// faces: it saves decoding up to a second of frames after each key frame.
 pub const SAMPLE_TOLERANCE_MS: u64 = 1_000;
 
 const FIRST_VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -48,17 +48,17 @@ const FIRST_VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 fn ensure_mf() -> io::Result<()> {
     static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
     ensure_com();
-    // Media Foundation queda iniciado mientras viva el proceso (`MFStartup` cuenta
-    // referencias; no se llama a `MFShutdown` para no cortar a otro usuario del proceso).
+    // Media Foundation stays started while the process lives (`MFStartup` counts
+    // references; `MFShutdown` is not called so as not to cut off another user of the process).
     STARTED
         .get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }.map_err(|e| to_io(e).to_string()))
         .clone()
         .map_err(io::Error::other)
 }
 
-/// Rotación de `MF_MT_VIDEO_ROTATION` como orientación EXIF que endereza el cuadro guardado:
-/// 90 se muestra girando en sentido horario (como un video vertical de teléfono). El sentido
-/// se comprobó contra la miniatura del Shell de un MP4 escrito con esa rotación
+/// `MF_MT_VIDEO_ROTATION` rotation as the EXIF orientation that straightens the stored frame:
+/// 90 is displayed rotating clockwise (like a vertical phone video). The direction
+/// was checked against the Shell thumbnail of an MP4 written with that rotation
 /// (`tests/video.rs`).
 pub fn rotation_to_orientation(degrees: u32) -> u16 {
     match degrees % 360 {
@@ -69,19 +69,19 @@ pub fn rotation_to_orientation(degrees: u32) -> u16 {
     }
 }
 
-/// Recorte visible y relación de aspecto del píxel del tipo actual de salida.
+/// Visible crop and pixel aspect ratio of the current output type.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Format {
     width: u32,
     height: u32,
-    /// Paso declarado (bytes por fila; negativo si las filas van de abajo hacia arriba).
+    /// Declared stride (bytes per row; negative if rows go bottom to top).
     stride: i32,
     aperture: (u32, u32, u32, u32),
     par: (u32, u32),
 }
 
-/// `MFVideoArea`: `OffsetX` y `OffsetY` (`MFOffset`: fracción u16 + valor i16) y `Area`
-/// (`SIZE`: dos i32).
+/// `MFVideoArea`: `OffsetX` and `OffsetY` (`MFOffset`: u16 fraction + i16 value) and `Area`
+/// (`SIZE`: two i32).
 fn parse_area(b: &[u8; 16], w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
     let ox = i16::from_le_bytes([b[2], b[3]]);
     let oy = i16::from_le_bytes([b[6], b[7]]);
@@ -116,17 +116,17 @@ unsafe fn read_format(t: &IMFMediaType) -> io::Result<Format> {
     Ok(Format { width, height, stride, aperture, par })
 }
 
-/// Tamaño final: ancho corregido por la relación de aspecto del píxel y ajuste a `max_px`.
+/// Final size: width corrected by the pixel aspect ratio and fitted to `max_px`.
 fn display_size(w: u32, h: u32, par: (u32, u32), max_px: u32) -> (u32, u32) {
     let dw = ((w as u64 * par.0 as u64) / par.1 as u64).clamp(1, 16_384 * 4) as u32;
     fit(dw, h, max_px)
 }
 
-/// BGRX con filas de `stride` bytes desde `scan0` → RGB del recorte `aperture`.
+/// BGRX with rows of `stride` bytes from `scan0` → RGB of the `aperture` crop.
 unsafe fn copy_rgb(scan0: *const u8, stride: isize, len: Option<usize>, f: &Format) -> io::Result<RgbImage> {
     let (ax, ay, aw, ah) = f.aperture;
     if let Some(len) = len {
-        // Con un búfer contiguo de paso positivo se comprueba que alcance.
+        // With a contiguous buffer of positive stride it is checked that it is enough.
         let need = (ay + ah - 1) as usize * stride.unsigned_abs() + ((ax + aw) * 4) as usize;
         if stride < 0 || need > len {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "búfer de fotograma corto"));
@@ -182,8 +182,8 @@ impl Reader {
         (inner.vt == VT_UI8).then(|| inner.Anonymous.uhVal / 10_000).filter(|&d| d > 0)
     }
 
-    /// Fotograma cercano a `ms`: busca, decodifica hacia adelante hasta acercarse y lo
-    /// convierte. `None` si el video termina antes. Salta instantes ya entregados.
+    /// Frame near `ms`: seeks, decodes forward until close and converts it.
+    /// `None` if the video ends first. Skips instants already delivered.
     unsafe fn frame_at(
         &mut self,
         ms: u64,
@@ -259,7 +259,7 @@ impl Reader {
             let _ = buffer.Unlock();
             let mut img = r?;
             if f.stride < 0 {
-                // Filas de abajo hacia arriba en un búfer sin interfaz 2D: se invierten.
+                // Rows bottom to top in a buffer without a 2D interface: they are flipped.
                 let row = (img.width * 3) as usize;
                 let flipped: Vec<u8> = img.data.chunks_exact(row).rev().flatten().copied().collect();
                 img.data = flipped;
@@ -278,7 +278,7 @@ enum Msg {
     Done(io::Result<()>),
 }
 
-/// Extrae los fotogramas que elija `pick` (según la duración) con el tope de
+/// Extracts the frames `pick` chooses (according to the duration) with the cap of
 /// [`VIDEO_TIMEOUT`].
 pub fn video_frames(
     path: &Path,
@@ -289,10 +289,10 @@ pub fn video_frames(
     video_frames_with_timeout(path, max_px, tolerance_ms, pick, VIDEO_TIMEOUT)
 }
 
-/// Igual que [`video_frames`] con un tope de tiempo explícito. La extracción corre en un hilo
-/// propio de prioridad de fondo; si se pasa del tope, se le pide que se detenga, se devuelve
-/// `TimedOut` y el hilo termina por su cuenta (Media Foundation no se puede abortar desde
-/// afuera). Si el video falla a mitad de camino se devuelven los fotogramas ya obtenidos.
+/// Same as [`video_frames`] with an explicit time cap. The extraction runs in its own thread
+/// of background priority; if the cap is exceeded, it is asked to stop, `TimedOut` is returned
+/// and the thread ends on its own (Media Foundation cannot be aborted from
+/// outside). If the video fails midway, the frames already obtained are returned.
 pub fn video_frames_with_timeout(
     path: &Path,
     max_px: u32,
@@ -307,7 +307,7 @@ pub fn video_frames_with_timeout(
     let path: PathBuf = path.to_path_buf();
     let worker_cancel = cancel.clone();
     std::thread::Builder::new().name("acervo-video".into()).spawn(move || {
-        // Prioridad de fondo (CPU y disco) para no competir con la interfaz.
+        // Background priority (CPU and disk) so as not to compete with the interface.
         let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
         let result = (|| -> io::Result<()> {
             ensure_mf()?;
@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn anamorphic_pixels_are_widened_before_fitting() {
-        // HDV 1440x1080 con píxel 4:3 se ve 1920x1080.
+        // HDV 1440x1080 with 4:3 pixel looks like 1920x1080.
         assert_eq!(display_size(1440, 1080, (4, 3), 4096), (1920, 1080));
         assert_eq!(display_size(1440, 1080, (4, 3), 1280), (1280, 720));
         assert_eq!(display_size(1920, 1080, (1, 1), 1280), (1280, 720));
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn copy_converts_bgrx_crops_and_respects_bottom_up_rows() {
-        // 3x2 BGRX: fila 0 roja, fila 1 azul.
+        // 3x2 BGRX: row 0 red, row 1 blue.
         let mut buf = Vec::new();
         for _ in 0..3 {
             buf.extend_from_slice(&[0, 0, 255, 0]);
@@ -434,10 +434,10 @@ mod tests {
         assert_eq!((img.width, img.height), (2, 2));
         assert_eq!(&img.data[..3], &[255, 0, 0]);
         assert_eq!(&img.data[6..9], &[0, 0, 255]);
-        // Paso negativo desde la última fila (como entrega Lock2D un DIB de abajo hacia arriba).
+        // Negative stride from the last row (as Lock2D delivers a bottom-up DIB).
         let up = unsafe { copy_rgb(buf.as_ptr().add(12), -12, None, &f) }.unwrap();
         assert_eq!(&up.data[..3], &[0, 0, 255], "la primera fila es la de scan0");
-        // Un búfer que no alcanza es un error, no una lectura fuera de rango.
+        // A buffer that is not enough is an error, not an out-of-range read.
         assert!(unsafe { copy_rgb(buf.as_ptr(), 12, Some(buf.len() - 1), &f) }.is_err());
     }
 }

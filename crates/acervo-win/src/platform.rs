@@ -1,5 +1,5 @@
-//! `Platform` de producción: decodificación con WIC, vistas previas incrustadas de RAW,
-//! miniaturas del Shell para video y zona horaria de Windows.
+//! Production `Platform`: decoding with WIC, RAW embedded previews,
+//! Shell thumbnails for video and the Windows time zone.
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -16,17 +16,17 @@ use crate::orient::{already_rotated, apply_orientation};
 use crate::wic::{self, fit};
 use crate::{shell, tz, video};
 
-/// Tope de lectura de una vista previa incrustada.
+/// Read cap for an embedded preview.
 const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
-/// Calidad JPEG de las miniaturas.
+/// JPEG quality of the thumbnails.
 const THUMB_QUALITY: u8 = 85;
-/// Tope de una decodificación (WIC o miniatura del Shell). Un códec que se cuelga con un
-/// archivo dañado no detiene el análisis, el trabajador ni el visor: pasado el tope se
-/// abandona su hilo y el archivo queda sin miniatura (ADR-0024).
+/// Cap of a decode (WIC or Shell thumbnail). A codec that hangs on a
+/// damaged file does not stop the analysis, the worker or the viewer: past the cap its thread is
+/// abandoned and the file is left without a thumbnail (ADR-0024).
 pub const DECODE_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Corre `f` en un hilo propio y espera como mucho `timeout`. Un pánico dentro es un error;
-/// si se pasa del tope, el hilo queda abandonado (no hay forma segura de detener un códec).
+/// Runs `f` in its own thread and waits at most `timeout`. A panic inside is an error;
+/// if the cap is exceeded, the thread is abandoned (there is no safe way to stop a codec).
 pub fn with_timeout<T: Send + 'static>(
     timeout: Duration,
     f: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -72,7 +72,7 @@ fn read_range(path: &Path, p: &Preview) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Ajusta al lado mayor `max_px` si una fuente devolvió algo más grande (el Shell).
+/// Adjusts to the long side `max_px` if a source returned something larger (the Shell).
 fn fit_image(img: RgbImage, max_px: u32) -> RgbImage {
     let (w, h) = fit(img.width, img.height, max_px);
     if (w, h) == (img.width, img.height) {
@@ -82,10 +82,10 @@ fn fit_image(img: RgbImage, max_px: u32) -> RgbImage {
     }
 }
 
-/// Decodifica una imagen o RAW, orientada, con caída a las vistas previas y al Shell.
+/// Decodes an image or RAW, oriented, falling back to the previews and the Shell.
 fn decode_still(path: &Path, previews: &[Preview], max_px: u32) -> io::Result<RgbImage> {
-    // La orientación y las dimensiones sin orientar las declara el archivo; si el lector
-    // de metadatos no puede, se usa lo que informe WIC.
+    // The orientation and unoriented dimensions are declared by the file; if the metadata
+    // reader cannot, what WIC reports is used.
     let meta = acervo_meta::read_meta(path).ok();
     let meta_orientation = meta.as_ref().and_then(|m| m.orientation);
     let declared = meta.as_ref().and_then(|m| Some((m.width?, m.height?)));
@@ -117,13 +117,13 @@ fn decode_still(path: &Path, previews: &[Preview], max_px: u32) -> io::Result<Rg
             }
         }
     }
-    // Último recurso: el Shell ya entrega la miniatura orientada.
+    // Last resort: the Shell already delivers the oriented thumbnail.
     shell::thumbnail(path, max_px.min(1024))
         .map(|img| fit_image(img, max_px))
         .map_err(|_| first_error)
 }
 
-/// Rango de una vista previa dentro del contenido ya leído, validado.
+/// Range of a preview within the already-read content, validated.
 fn preview_slice<'a>(bytes: &'a [u8], p: &Preview) -> Option<&'a [u8]> {
     if p.len == 0 || p.len > MAX_PREVIEW_BYTES {
         return None;
@@ -133,10 +133,10 @@ fn preview_slice<'a>(bytes: &'a [u8], p: &Preview) -> Option<&'a [u8]> {
     bytes.get(start..end)
 }
 
-/// Igual que `decode_still`, pero desde el contenido completo ya leído (sin volver a leer el
-/// disco) y con los metadatos ya leídos de esos bytes. En un RAW se prueba primero la vista
-/// previa JPEG incrustada si alcanza el tamaño pedido: decodificar el RAW completo con el
-/// códec cuesta mucho más y para una miniatura no aporta nada.
+/// Same as `decode_still`, but from the already-read full content (without reading the
+/// disk again) and with the metadata already read from those bytes. For a RAW the embedded JPEG
+/// preview is tried first if it reaches the requested size: decoding the full RAW with the
+/// codec costs much more and adds nothing for a thumbnail.
 fn decode_still_bytes(
     bytes: &[u8],
     path: &Path,
@@ -170,7 +170,7 @@ fn decode_still_bytes(
         Ok(d) => return Ok(orient(d)),
         Err(e) => e,
     };
-    // Vistas previas de cualquier tamaño (en un RAW sin códec, mejor chica que nada).
+    // Previews of any size (for a RAW without a codec, better small than nothing).
     for p in previews {
         if let Some(d) = decode_preview(p) {
             return Ok(orient(d));
@@ -195,8 +195,8 @@ impl Platform for WinPlatform {
             let previews = meta.map(|m| m.previews.as_slice()).unwrap_or(&[]);
             return self.thumbnail(path, kind, previews, out_jpeg, max_px);
         }
-        // Copia propia para el hilo con tope: si se abandona, no puede apuntar a memoria de
-        // quien llama.
+        // Own copy for the capped thread: if abandoned, it cannot point to the memory of
+        // the caller.
         let (bytes, path, meta) = (bytes.to_vec(), path.to_path_buf(), meta.cloned());
         let img = with_timeout(DECODE_TIMEOUT, move || decode_still_bytes(&bytes, &path, kind, meta.as_ref(), max_px))?;
         wic::encode_jpeg(&img, out_jpeg, THUMB_QUALITY)?;

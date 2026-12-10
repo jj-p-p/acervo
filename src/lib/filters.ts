@@ -1,4 +1,4 @@
-// Estado de los filtros de la biblioteca y su traducción a `MediaQuery`.
+// State of the library filters and its translation to `MediaQuery`.
 
 import type { Category, MediaKind, MediaQuery } from "../api/types.ts";
 import { parseCivil } from "./datetime.ts";
@@ -7,7 +7,7 @@ export type SortOrder = "date_desc" | "date_asc" | "added_desc";
 
 export interface Filters {
   text: string;
-  /** "AAAA-MM-DD" o vacío. */
+  /** "YYYY-MM-DD" or empty. */
   dateFrom: string;
   dateTo: string;
   kinds: MediaKind[];
@@ -20,7 +20,7 @@ export interface Filters {
   minRating: number;
   favoriteOnly: boolean;
   gpsOnly: boolean;
-  /** Una tarjeta por familia de versiones (ADR-0016). */
+  /** One card per version family (ADR-0016). */
   groupVersions: boolean;
   sort: SortOrder;
 }
@@ -43,14 +43,14 @@ export const EMPTY_FILTERS: Filters = {
   sort: "date_desc",
 };
 
-/** Una fecha "AAAA-MM-DD" válida o null. */
+/** A valid "YYYY-MM-DD" date or null. */
 export function validDay(text: string): string | null {
   const t = text.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return null;
   return parseCivil(`${t} 00:00:00`) ? t : null;
 }
 
-/** Traduce los filtros a la consulta del backend, omitiendo lo que no filtra. */
+/** Translates the filters to the backend query, omitting what does not filter. */
 export function toQuery(f: Filters, offset: number, limit: number): MediaQuery {
   const q: MediaQuery = { offset, limit, sort: f.sort };
   const text = f.text.trim();
@@ -74,7 +74,7 @@ export function toQuery(f: Filters, offset: number, limit: number): MediaQuery {
   return q;
 }
 
-/** Cantidad de filtros activos (sin contar el orden), para el indicador de la barra. */
+/** Number of active filters (not counting the order), for the bar's indicator. */
 export function activeCount(f: Filters): number {
   let n = 0;
   if (f.text.trim()) n++;
@@ -91,12 +91,12 @@ export function activeCount(f: Filters): number {
   return n;
 }
 
-/** Agrega o quita un valor de una lista (para los chips de filtro). */
+/** Adds or removes a value from a list (for the filter chips). */
 export function toggleIn<T>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
-/** `true` si el orden agrupa por mes (la cuadrícula muestra encabezados). */
+/** `true` if the order groups by month (the grid shows headers). */
 export function groupsByMonth(sort: SortOrder): boolean {
   return sort !== "added_desc";
 }

@@ -1,9 +1,9 @@
-//! Soporte de las pruebas de punta a punta (pista G2): generadores de archivos realistas
-//! construidos byte a byte (JPEG con EXIF, RAW TIFF con vista previa, PNG, MP4/MOV con `mvhd`,
-//! AVCHD MTS con MDPM, XML de Sony), un `Platform` de prueba que "decodifica" de verdad esos
-//! archivos y el encadenado completo scan → analyze → plan → execute.
+//! Support for the end-to-end tests (track G2): generators of realistic files
+//! built byte by byte (JPEG with EXIF, TIFF RAW with preview, PNG, MP4/MOV with `mvhd`,
+//! AVCHD MTS with MDPM, Sony XML), a test `Platform` that truly "decodes" those
+//! files, and the complete chain scan → analyze → plan → execute.
 //!
-//! Todo ocurre en carpetas temporales (`tempfile`). Ninguna prueba toca rutas del usuario.
+//! Everything happens in temporary folders (`tempfile`). No test touches user paths.
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, HashMap};
@@ -22,7 +22,7 @@ use acervo_meta::Preview;
 
 // ------------------------------------------------------------------ TIFF / EXIF
 
-/// Valor de una entrada de IFD.
+/// Value of an IFD entry.
 #[derive(Clone)]
 pub enum Val {
     Ascii(String),
@@ -42,7 +42,7 @@ fn val_bytes(v: &Val) -> (u16, u32, Vec<u8>) {
     }
 }
 
-/// Largo en bytes de un IFD con sus datos fuera de línea (alineados a 2).
+/// Length in bytes of an IFD with its data out of line (aligned to 2).
 fn ifd_len(entries: &[(u16, Val)]) -> usize {
     let mut n = 2 + 12 * entries.len() + 4;
     for (_, v) in entries {
@@ -54,7 +54,7 @@ fn ifd_len(entries: &[(u16, Val)]) -> usize {
     n
 }
 
-/// Serializa un IFD que empieza en el offset absoluto `at` (little endian).
+/// Serializes an IFD that starts at the absolute offset `at` (little endian).
 fn ifd_bytes(entries: &[(u16, Val)], at: usize, next: u32) -> Vec<u8> {
     let mut sorted = entries.to_vec();
     sorted.sort_by_key(|(t, _)| *t);
@@ -84,7 +84,7 @@ fn ifd_bytes(entries: &[(u16, Val)], at: usize, next: u32) -> Vec<u8> {
     head
 }
 
-/// Descripción de una toma para generar sus archivos.
+/// Description of a shot to generate its files.
 #[derive(Clone, Debug)]
 pub struct Shot {
     pub make: Option<&'static str>,
@@ -95,9 +95,9 @@ pub struct Shot {
     pub subsec: Option<&'static str>,
     pub width: u32,
     pub height: u32,
-    /// Semilla del contenido visual: misma semilla = misma imagen a cualquier tamaño.
+    /// Seed of the visual content: same seed = same image at any size.
     pub seed: u64,
-    /// Variante de bytes sin cambiar la imagen (fotos de ráfaga idénticas a la vista).
+    /// Byte variant without changing the image (burst photos identical to the eye).
     pub variant: u32,
 }
 
@@ -136,7 +136,7 @@ impl Shot {
         self.make.is_some() || self.capture.is_some() || self.software.is_some()
     }
 
-    /// Marca que lee el `Platform` de prueba para "decodificar" el archivo.
+    /// Mark the test `Platform` reads to "decode" the file.
     fn marker(&self) -> Vec<u8> {
         format!("ACSEED={},{},{},{};", self.seed, self.width, self.height, self.variant).into_bytes()
     }
@@ -182,8 +182,8 @@ fn exif_entries(s: &Shot) -> Vec<(u16, Val)> {
     e
 }
 
-/// TIFF little endian con IFD0 → ExifIFD y, opcionalmente, IFD1 con una vista previa JPEG.
-/// Si `preview` es `Some`, sus bytes se ponen al final y se apuntan con 0x201/0x202.
+/// Little endian TIFF with IFD0 → ExifIFD and, optionally, IFD1 with a JPEG preview.
+/// If `preview` is `Some`, its bytes are put at the end and pointed to with 0x201/0x202.
 pub fn tiff(s: &Shot, with_dims: bool, preview: Option<&[u8]>) -> Vec<u8> {
     let mut ifd0 = ifd0_entries(s, with_dims);
     ifd0.push((0x8769, Val::Long(0)));
@@ -217,9 +217,9 @@ fn ifd0_bytes_fixed(entries: &[(u16, Val)], at: usize, next: u32) -> Vec<u8> {
     ifd_bytes(entries, at, next)
 }
 
-// ------------------------------------------------------------------ formatos
+// ------------------------------------------------------------------ formats
 
-/// JPEG mínimo: SOI, APP1 Exif (si la toma tiene EXIF), SOF0 con dimensiones, EOI y la marca.
+/// Minimal JPEG: SOI, APP1 Exif (if the shot has EXIF), SOF0 with dimensions, EOI and the mark.
 pub fn jpeg(s: &Shot) -> Vec<u8> {
     let mut out = vec![0xff, 0xd8];
     if s.has_exif() {
@@ -238,7 +238,7 @@ pub fn jpeg(s: &Shot) -> Vec<u8> {
     out
 }
 
-/// Inserta un APP1 Exif (de la toma) justo después del SOI y del APP0 de un JPEG real.
+/// Inserts an APP1 Exif (of the shot) right after the SOI and the APP0 of a real JPEG.
 pub fn with_exif(real_jpeg: &[u8], s: &Shot) -> Vec<u8> {
     assert_eq!(&real_jpeg[..2], &[0xff, 0xd8]);
     let mut at = 2;
@@ -255,14 +255,14 @@ pub fn with_exif(real_jpeg: &[u8], s: &Shot) -> Vec<u8> {
     out
 }
 
-/// RAW basado en TIFF cuya vista previa incrustada es un JPEG real (`preview`).
+/// TIFF-based RAW whose embedded preview is a real JPEG (`preview`).
 pub fn arw_with_preview(s: &Shot, preview: &[u8]) -> Vec<u8> {
     let mut out = tiff(s, true, Some(preview));
     out.extend(s.marker());
     out
 }
 
-/// RAW basado en TIFF (`.ARW`) con EXIF y vista previa JPEG incrustada.
+/// TIFF-based RAW (`.ARW`) with EXIF and embedded JPEG preview.
 pub fn arw(s: &Shot) -> Vec<u8> {
     let mut prev = Shot::bare(1616, 1080, s.seed);
     prev.variant = s.variant;
@@ -292,7 +292,7 @@ fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// PNG mínimo (IHDR + IEND) con la marca al final.
+/// Minimal PNG (IHDR + IEND) with the mark at the end.
 pub fn png(s: &Shot) -> Vec<u8> {
     let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
     let mut ihdr = Vec::new();
@@ -312,8 +312,8 @@ fn bmff_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// MP4/MOV con `ftyp` y `moov/mvhd` v0 cuya creación es `utc_unix` (segundos Unix, UTC).
-/// `salt` cambia bytes de relleno para que dos videos distintos no sean idénticos.
+/// MP4/MOV with `ftyp` and `moov/mvhd` v0 whose creation is `utc_unix` (Unix seconds, UTC).
+/// `salt` changes padding bytes so two different videos are not identical.
 pub fn mp4(utc_unix: i64, brand: &[u8; 4], salt: u32) -> Vec<u8> {
     let mut ftyp = brand.to_vec();
     ftyp.extend_from_slice(&0u32.to_be_bytes());
@@ -344,7 +344,7 @@ const UUID_MDPM: [u8; 20] = [
     b'M',
 ];
 
-/// AVCHD `.MTS` (paquetes TS de 192 bytes) con un SEI MDPM de la fecha dada (hora local).
+/// AVCHD `.MTS` (192-byte TS packets) with an MDPM SEI of the given date (local time).
 pub fn mts(d: &DateTime, salt: u8) -> Vec<u8> {
     let bcd = |v: u8| (v / 10) << 4 | (v % 10);
     let mut payload = UUID_MDPM.to_vec();
@@ -376,7 +376,7 @@ pub fn mts(d: &DateTime, salt: u8) -> Vec<u8> {
     out
 }
 
-/// XML compañero de Sony XAVC S.
+/// Sony XAVC S companion XML.
 pub fn sony_xml(value: &str) -> Vec<u8> {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<NonRealTimeMeta xmlns=\"urn:schemas-professionalDisc:nonRealTimeMeta:ver.2.00\">\n<Duration value=\"300\"/>\n<CreationDate value=\"{value}\"/>\n</NonRealTimeMeta>\n"
@@ -384,12 +384,12 @@ pub fn sony_xml(value: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-// ------------------------------------------------------------------ Platform de prueba
+// ------------------------------------------------------------------ test Platform
 
-/// Zona horaria fija de las pruebas: UTC−3 sin horario de verano.
+/// Fixed time zone for the tests: UTC−3 without daylight saving time.
 pub const TZ_OFFSET_SECS: i64 = -3 * 3600;
 
-/// "Ahora" fijo de las pruebas: 2026-10-27 12:00:00 UTC.
+/// Fixed "now" for the tests: 2026-10-27 12:00:00 UTC.
 pub fn now_unix() -> i64 {
     DateTime::new(2026, 10, 27, 12, 0, 0).unwrap().to_unix()
 }
@@ -398,7 +398,7 @@ pub fn utc_to_local(u: i64) -> DateTime {
     DateTime::from_unix(u + TZ_OFFSET_SECS)
 }
 
-/// Lee la marca `ACSEED=seed,w,h,variant;` de un archivo generado.
+/// Reads the `ACSEED=seed,w,h,variant;` mark from a generated file.
 fn find_marker(bytes: &[u8]) -> Option<(u64, u32, u32)> {
     let key = b"ACSEED=";
     let pos = bytes.windows(key.len()).rposition(|w| w == key)?;
@@ -419,8 +419,8 @@ fn splitmix(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// Imagen suave determinada solo por la semilla y las coordenadas normalizadas: la misma
-/// semilla da la misma imagen a cualquier resolución (como una foto y su versión reducida).
+/// Smooth image determined only by the seed and the normalized coordinates: the same
+/// seed gives the same image at any resolution (like a photo and its reduced version).
 pub fn render(seed: u64, w: u32, h: u32) -> RgbImage {
     let mut params = Vec::new();
     let mut s = seed;
@@ -493,8 +493,8 @@ fn read_ppm(bytes: &[u8]) -> Option<RgbImage> {
     (data.len() == (w * h * 3) as usize).then_some(RgbImage { width: w, height: h, data })
 }
 
-/// `Platform` que entiende los archivos generados aquí: la marca da semilla y dimensiones,
-/// y la imagen se genera con `render`. Las miniaturas se guardan como PPM.
+/// `Platform` that understands the files generated here: the mark gives seed and dimensions,
+/// and the image is generated with `render`. Thumbnails are stored as PPM.
 pub struct TestPlatform;
 
 impl TestPlatform {
@@ -533,7 +533,7 @@ impl Platform for TestPlatform {
     }
 }
 
-// ------------------------------------------------------------------ mundo y flujo
+// ------------------------------------------------------------------ world and flow
 
 pub struct World {
     pub tmp: tempfile::TempDir,
@@ -549,12 +549,12 @@ impl World {
         World { tmp, lib, thumbs }
     }
 
-    /// Ruta absoluta de un "disco" de origen (carpeta raíz bajo el temporal).
+    /// Absolute path of a source "disk" (root folder under the temp folder).
     pub fn disk(&self, name: &str) -> PathBuf {
         self.tmp.path().join(name)
     }
 
-    /// Escribe un archivo de origen; `rel` empieza con el nombre del disco (`D1/DCIM/x.jpg`).
+    /// Writes a source file; `rel` starts with the disk name (`D1/DCIM/x.jpg`).
     pub fn put(&self, rel: &str, data: &[u8]) -> PathBuf {
         let p = self.tmp.path().join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -562,7 +562,7 @@ impl World {
         p
     }
 
-    /// Reabre la biblioteca (cierra la conexión actual) y devuelve el informe de recuperación.
+    /// Reopens the library (closes the current connection) and returns the recovery report.
     pub fn reopen(&mut self, fs: &dyn FsOps) -> execute::RecoveryReport {
         let root = self.lib.root().to_path_buf();
         let placeholder = Library::create(&self.tmp.path().join(format!("tmp-{}", rand_id()))).unwrap();
@@ -572,8 +572,8 @@ impl World {
         report
     }
 
-    /// Raíz de "volumen" inyectable para Eliminar clones: el disco de origen que contiene la
-    /// ruta (nunca la letra real de la unidad).
+    /// Injectable "volume" root for Delete clones: the source disk that contains the
+    /// path (never the real drive letter).
     pub fn volume_root(&self) -> impl Fn(&Path) -> Option<PathBuf> + '_ {
         move |p: &Path| {
             let rel = p.strip_prefix(self.tmp.path()).ok()?;
@@ -598,8 +598,8 @@ pub struct Flow {
     pub roots: Vec<PathBuf>,
 }
 
-/// Escanea, analiza y planifica. `permute` reordena los archivos escaneados antes de
-/// analizarlos (prueba de determinismo).
+/// Scans, analyzes and plans. `permute` reorders the scanned files before
+/// analyzing them (determinism test).
 pub fn analyze_and_plan(
     lib: &Library,
     thumbs: &Path,
@@ -612,7 +612,7 @@ pub fn analyze_and_plan(
     analyze_and_plan_cached(lib, thumbs, roots, decisions, fs, platform, permute, None)
 }
 
-/// Como [`analyze_and_plan`], con la caché de análisis opcional (ADR-0017).
+/// Like [`analyze_and_plan`], with the optional analysis cache (ADR-0017).
 #[allow(clippy::too_many_arguments)]
 pub fn analyze_and_plan_cached(
     lib: &Library,
@@ -630,7 +630,7 @@ pub fn analyze_and_plan_cached(
     assert!(scanned.errors.is_empty(), "errores de escaneo: {:?}", scanned.errors);
     let mut files = scanned.files;
     if let Some(seed) = permute {
-        // Fisher-Yates con xorshift.
+        // Fisher-Yates with xorshift.
         let mut x = seed | 1;
         for i in (1..files.len()).rev() {
             x ^= x << 13;
@@ -676,7 +676,7 @@ pub fn run(lib: &Library, flow: &Flow, mode: ImportMode, fs: &dyn FsOps) -> Impo
     execute::execute(lib, &flow.plan, &flow.analysis.analyzed, mode, &flow.roots, fs, &no_progress, &cancel).unwrap()
 }
 
-/// Árbol de archivos bajo `root` con su hash, ignorando `.acervo` y la caché.
+/// Tree of files under `root` with their hash, ignoring `.acervo` and the cache.
 pub fn snapshot(root: &Path) -> BTreeMap<String, Hash32> {
     let mut out = BTreeMap::new();
     if root.exists() {
@@ -685,7 +685,7 @@ pub fn snapshot(root: &Path) -> BTreeMap<String, Hash32> {
     out
 }
 
-/// Como `snapshot`, pero además tamaño y fecha de modificación (comparación bit a bit del árbol).
+/// Like `snapshot`, but also size and modification date (bit-for-bit comparison of the tree).
 pub fn full_snapshot(root: &Path) -> BTreeMap<String, (Hash32, u64, std::time::SystemTime)> {
     let mut out = BTreeMap::new();
     for (rel, h) in snapshot(root) {
@@ -714,8 +714,8 @@ fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Hash32>, _inner: boo
     }
 }
 
-/// Árbol de todos los discos de origen (todo lo que hay en el temporal salvo la biblioteca,
-/// la caché y las bibliotecas auxiliares de `reopen`).
+/// Tree of all the source disks (everything in the temp folder except the library,
+/// the cache and the auxiliary libraries of `reopen`).
 pub fn sources_snapshot(w: &World) -> BTreeMap<String, (Hash32, u64, std::time::SystemTime)> {
     let mut out = BTreeMap::new();
     for e in std::fs::read_dir(w.tmp.path()).unwrap() {
@@ -731,12 +731,12 @@ pub fn sources_snapshot(w: &World) -> BTreeMap<String, (Hash32, u64, std::time::
     out
 }
 
-/// Archivos de la biblioteca (ruta relativa → hash), sin `.acervo`.
+/// Files of the library (relative path → hash), without `.acervo`.
 pub fn library_files(w: &World) -> BTreeMap<String, Hash32> {
     snapshot(w.lib.root())
 }
 
-/// Índice inverso: hash → rutas relativas al temporal, de un árbol de orígenes.
+/// Inverse index: hash → paths relative to the temp folder, of a tree of sources.
 pub fn by_hash(snap: &BTreeMap<String, (Hash32, u64, std::time::SystemTime)>) -> HashMap<Hash32, Vec<String>> {
     let mut out: HashMap<Hash32, Vec<String>> = HashMap::new();
     for (k, (h, _, _)) in snap {
@@ -749,7 +749,7 @@ pub fn dt(y: i32, mo: u8, d: u8, h: u8, mi: u8, s: u8) -> DateTime {
     DateTime::new(y, mo, d, h, mi, s).unwrap()
 }
 
-/// Política de cada ajuste rápido de ADR-0016.
+/// Policy of each quick setting of ADR-0016.
 pub fn preset(name: &str) -> RetentionPolicy {
     use KeepRule::*;
     use VersionKind::*;
@@ -772,9 +772,9 @@ pub fn preset(name: &str) -> RetentionPolicy {
     }
 }
 
-// ------------------------------------------------------------------ escenario realista
+// ------------------------------------------------------------------ realistic scenario
 
-/// Fechas del escenario.
+/// Scenario dates.
 pub fn d_a() -> DateTime {
     dt(2019, 3, 12, 18, 42, 7)
 }
@@ -785,25 +785,25 @@ pub fn d_burst() -> DateTime {
     dt(2020, 6, 1, 12, 0, 0)
 }
 
-/// Arma tres "discos" con el escenario 1 de la pista G2:
-/// - la foto A cuatro veces con nombres distintos (una con nombre de WhatsApp);
-/// - la toma B: RAW + JPG gemelo + exportación del RAW (Lightroom, menor resolución) +
-///   exportación del JPG (Photoshop) + versión reescalada sin EXIF (WhatsApp);
-/// - ráfaga de 3 fotos del mismo segundo, idénticas a la vista pero con bytes distintos;
-/// - cinco `_DSC0003` de fechas distintas (B y C1-C4): C1 con su JPG gemelo, C2 con un JPG de
-///   otra fecha que es otra foto;
-/// - dos `00001.MTS` de tarjetas distintas;
+/// Builds three "disks" with scenario 1 of track G2:
+/// - photo A four times with different names (one with a WhatsApp name);
+/// - shot B: RAW + twin JPG + export of the RAW (Lightroom, lower resolution) +
+///   export of the JPG (Photoshop) + rescaled version without EXIF (WhatsApp);
+/// - burst of 3 photos of the same second, identical to the eye but with different bytes;
+/// - five `_DSC0003` of different dates (B and C1-C4): C1 with its twin JPG, C2 with a JPG of
+///   another date that is another photo;
+/// - two `00001.MTS` from different cards;
 /// - XAVC S `C0001.MP4` + `C0001M01.XML`;
-/// - captura de pantalla, archivo sin fecha, compañero huérfano y Live Photo.
+/// - screenshot, file without a date, orphan companion and Live Photo.
 pub fn build_world(w: &World) -> Vec<PathBuf> {
-    // A, cuatro copias idénticas.
+    // A, four identical copies.
     let a = jpeg(&Shot::camera(d_a(), 101));
     w.put("D1/DCIM/100MSDCF/IMG_0001.JPG", &a);
     w.put("D2/respaldo/fotos viejas/foto.jpg", &a);
     w.put("D3/WhatsApp/Media/IMG-20190312-WA0001.jpg", &a);
     w.put("D3/varios/copia (2).jpg", &a);
 
-    // B y sus versiones.
+    // B and its versions.
     let b = Shot::camera(d_b(), 202);
     w.put("D1/DCIM/100MSDCF/_DSC0003.ARW", &arw(&b));
     w.put("D1/DCIM/100MSDCF/_DSC0003.JPG", &jpeg(&b));
@@ -819,14 +819,14 @@ pub fn build_world(w: &World) -> Vec<PathBuf> {
     w.put("D2/lightroom/_DSC0003-Edit-2.jpg", &jpeg(&exp_jpg));
     w.put("D3/WhatsApp/Media/IMG-20200501-WA0007.jpg", &jpeg(&Shot::bare(1600, 1067, 202)));
 
-    // Ráfaga: misma imagen, mismo segundo, misma cámara, bytes distintos.
+    // Burst: same image, same second, same camera, different bytes.
     for (i, name) in ["_DSC0100", "_DSC0101", "_DSC0102"].iter().enumerate() {
         let mut s = Shot::camera(d_burst(), 300);
         s.variant = i as u32 + 1;
         w.put(&format!("D1/DCIM/100MSDCF/{name}.JPG"), &jpeg(&s));
     }
 
-    // Otros cuatro _DSC0003 de fechas distintas.
+    // Another four _DSC0003 of different dates.
     let c1 = Shot::camera(dt(2018, 1, 1, 9, 0, 0), 401);
     w.put("D2/tarjetas/C1/_DSC0003.ARW", &arw(&c1));
     w.put("D2/tarjetas/C1/_DSC0003.JPG", &jpeg(&c1));
@@ -836,20 +836,20 @@ pub fn build_world(w: &World) -> Vec<PathBuf> {
     w.put("D2/tarjetas/C3/_DSC0003.ARW", &arw(&Shot::camera(dt(2018, 3, 3, 9, 0, 0), 403)));
     w.put("D2/tarjetas/C4/_DSC0003.ARW", &arw(&Shot::camera(dt(2018, 4, 4, 9, 0, 0), 404)));
 
-    // Dos 00001.MTS de tarjetas distintas.
+    // Two 00001.MTS from different cards.
     w.put("D1/PRIVATE/AVCHD/BDMV/STREAM/00001.MTS", &mts(&dt(2016, 7, 2, 10, 11, 12), 1));
     w.put("D2/tarjeta2/PRIVATE/AVCHD/BDMV/STREAM/00001.MTS", &mts(&dt(2017, 8, 3, 11, 12, 13), 2));
 
-    // XAVC S con XML: el mvhd dice otra cosa a propósito; manda el XML.
+    // XAVC S with XML: the mvhd says something else on purpose; the XML rules.
     w.put("D1/PRIVATE/M4ROOT/CLIP/C0001.MP4", &mp4(dt(2016, 7, 2, 0, 0, 0).to_unix(), b"XAVC", 1));
     w.put("D1/PRIVATE/M4ROOT/CLIP/C0001M01.XML", &sony_xml("2016-07-02T15:00:00+01:00"));
 
-    // Captura, sin fecha, huérfano.
+    // Screenshot, no date, orphan.
     w.put("D3/Screenshots/Screenshot_20210701-100000.png", &png(&Shot::bare(1080, 2400, 600)));
     w.put("D3/varios/dibujo.png", &png(&Shot::bare(800, 600, 700)));
     w.put("D3/varios/huerfano.THM", b"thumbnail huerfano");
 
-    // Live Photo: el MOV dura 1 s más (UTC = local + 3 h).
+    // Live Photo: the MOV lasts 1 s more (UTC = local + 3 h).
     let mut live = Shot::camera(dt(2022, 12, 24, 20, 0, 0), 555);
     live.make = Some("Apple");
     live.model = Some("iPhone 13");
@@ -863,6 +863,6 @@ pub fn build_world(w: &World) -> Vec<PathBuf> {
 }
 
 mod expect;
-// No todas las suites usan las expectativas del mundo compartido.
+// Not all suites use the expectations of the shared world.
 #[allow(unused_imports)]
 pub use expect::*;

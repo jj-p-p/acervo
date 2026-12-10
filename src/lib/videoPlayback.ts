@@ -1,6 +1,6 @@
-// Estado del reproductor de video del visor (ADR-0021): reproducir el original, preparar y
-// reproducir la copia compatible, o explicar por qué no se puede. Lógica pura: el visor la
-// alimenta con las respuestas del backend y los eventos de <video>.
+// State of the viewer's video player (ADR-0021): play the original, prepare and
+// play the compatible copy, or explain why it cannot be played. Pure logic: the viewer
+// feeds it with the backend's responses and the events of <video>.
 
 import type { ProxyStatus, VideoPlayback } from "../api/types.ts";
 
@@ -12,7 +12,7 @@ export type VideoView =
 
 const NOT_PLAYABLE = "Este video no se pudo reproducir dentro de Acervo.";
 
-/** Vista inicial según lo que decidió el backend. */
+/** Initial view according to what the backend decided. */
 export function fromPlayback(p: VideoPlayback): VideoView {
   if (p.mode === "unsupported") return { kind: "failed", message: p.reason ? capitalize(p.reason) + "." : NOT_PLAYABLE };
   if (p.mode === "direct" && p.proxy.state !== "ready") return { kind: "play", source: "original" };
@@ -30,25 +30,25 @@ function fromStatus(s: ProxyStatus, reason: string | null): VideoView {
   }
 }
 
-/** Hay que pedir la copia al abrir: el original no sirve y la copia no está ni en curso. */
+/** The copy must be requested on opening: the original is no good and the copy is neither ready nor in progress. */
 export function needsPrepare(p: VideoPlayback): boolean {
   return p.mode === "proxy" && (p.proxy.state === "none" || p.proxy.state === "failed");
 }
 
-/** Hay que seguir consultando el avance. */
+/** The progress must keep being queried. */
 export function isConverting(v: VideoView): boolean {
   return v.kind === "converting";
 }
 
-/** Nuevo estado de la copia mientras se espera. Solo cambia la vista si se estaba
- *  convirtiendo (un aviso tardío no interrumpe lo que ya se reproduce). */
+/** New state of the copy while waiting. It only changes the view if it was
+ *  converting (a late notice does not interrupt what is already playing). */
 export function onStatus(v: VideoView, s: ProxyStatus): VideoView {
   if (v.kind !== "converting") return v;
   return fromStatus(s, v.reason);
 }
 
-/** `<video>` no pudo con la fuente. Si era el original, se pasa a preparar la copia
- *  (`prepare: true`); si ya era la copia, no hay más que intentar. */
+/** `<video>` could not handle the source. If it was the original, it moves on to preparing the copy
+ *  (`prepare: true`); if it was already the copy, there is nothing more to try. */
 export function onMediaError(v: VideoView): { view: VideoView; prepare: boolean } {
   if (v.kind === "play" && v.source === "original") {
     return { view: { kind: "converting", progress: null, reason: "Windows no pudo reproducir el original" }, prepare: true };
@@ -59,7 +59,7 @@ export function onMediaError(v: VideoView): { view: VideoView; prepare: boolean 
   return { view: v, prepare: false };
 }
 
-/** Texto del avance: "Preparando una copia compatible… 42 %". */
+/** Progress text: "Preparando una copia compatible… 42 %". */
 export function progressLabel(progress: number | null): string {
   const base = "Preparando una copia compatible…";
   if (progress === null || !Number.isFinite(progress)) return base;

@@ -1,10 +1,10 @@
-//! Evita que el equipo entre en suspensión mientras corre un trabajo largo (análisis,
-//! importación, verificación, liberar espacio, conversión de video).
+//! Prevents the machine from going to sleep while a long job runs (analysis,
+//! import, verification, freeing space, video conversion).
 //!
-//! `SetThreadExecutionState` vale por hilo: el guardián se crea y se suelta en el mismo hilo
-//! que hace el trabajo. Al soltarlo (también durante un pánico, porque `Drop` corre al
-//! desenrollar) se vuelve al estado normal; si el hilo terminara sin soltarlo, Windows
-//! también lo limpia. La pantalla sí puede apagarse: solo se mantiene despierto el sistema.
+//! `SetThreadExecutionState` is per thread: the guard is created and dropped on the same thread
+//! that does the work. When dropped (also during a panic, because `Drop` runs on
+//! unwinding) it goes back to the normal state; if the thread ended without dropping it, Windows
+//! also clears it. The screen may turn off: only the system is kept awake.
 
 const ES_CONTINUOUS: u32 = 0x8000_0000;
 const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
@@ -17,7 +17,7 @@ extern "system" {
 
 #[cfg(windows)]
 fn set_state(flags: u32) {
-    // SAFETY: función de Win32 sin punteros; solo cambia el estado de energía del hilo.
+    // SAFETY: Win32 function without pointers; it only changes the thread's power state.
     unsafe {
         SetThreadExecutionState(flags);
     }
@@ -26,11 +26,11 @@ fn set_state(flags: u32) {
 #[cfg(not(windows))]
 fn set_state(_flags: u32) {}
 
-/// Flags que pide el guardián mientras existe y al soltarse.
+/// Flags the guard requests while it exists and when dropped.
 pub const AWAKE_FLAGS: u32 = ES_CONTINUOUS | ES_SYSTEM_REQUIRED;
 pub const RELEASE_FLAGS: u32 = ES_CONTINUOUS;
 
-/// Mantiene el sistema despierto mientras exista. No es `Send`: se suelta en su mismo hilo.
+/// Keeps the system awake while it exists. It is not `Send`: it is dropped on its own thread.
 pub struct KeepAwake {
     _not_send: std::marker::PhantomData<*const ()>,
 }
@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn flags_keep_the_system_awake_and_release_back_to_normal() {
-        // Continuo + sistema requerido mientras dura; al soltar, solo continuo (estado normal).
+        // Continuous + system required while it lasts; when dropped, continuous only (normal state).
         assert_eq!(AWAKE_FLAGS, 0x8000_0001);
         assert_eq!(RELEASE_FLAGS, 0x8000_0000);
         assert_eq!(AWAKE_FLAGS & 0x0000_0002, 0, "no fuerza la pantalla encendida");
@@ -69,7 +69,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_guard_sets_and_clears_the_thread_state() {
-        // SetThreadExecutionState devuelve el estado anterior: así se observa el efecto.
+        // SetThreadExecutionState returns the previous state: this is how the effect is observed.
         std::thread::spawn(|| {
             unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
             {

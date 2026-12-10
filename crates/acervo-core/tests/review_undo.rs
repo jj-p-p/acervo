@@ -1,6 +1,6 @@
-//! Regresiones de la revisión independiente sobre deshacer (hallazgo 1): deshacer nunca
-//! elimina de la biblioteca una copia cuyo original no está intacto en su lugar. Solo
-//! carpetas temporales.
+//! Regressions from the independent review on undo (finding 1): undo never
+//! deletes from the library a copy whose original is not intact in its place. Temporary
+//! folders only.
 
 mod exec_support;
 
@@ -27,15 +27,15 @@ fn undo_of_a_cross_volume_move_keeps_the_copy_when_the_source_cannot_be_restored
     let fs = TestFs { other_volumes: vec![env.src.clone()], ..Default::default() };
     let report = run(&env, &b, ImportMode::Move, &fs);
     assert_eq!(report.sources_removed, 2);
-    // Algo ocupa la ruta original de A: la restauración de A falla.
+    // Something occupies A's original path: the restoration of A fails.
     std::fs::write(env.src.join("tarjeta").join("A.JPG"), b"otro archivo del usuario").unwrap();
 
     let undo = undo_batch(&env.lib, report.batch_id, &fs, &no_progress).unwrap();
     assert!(!undo.problems.is_empty(), "debe informar el problema de A");
-    // La única copia del contenido de A sigue en la biblioteca.
+    // The only copy of A's content is still in the library.
     assert_eq!(std::fs::read(env.lib.abs(A)).unwrap(), b"foto a");
     assert_eq!(std::fs::read(env.src.join("tarjeta").join("A.JPG")).unwrap(), b"otro archivo del usuario");
-    // B se deshizo completo.
+    // B was fully undone.
     assert_eq!(std::fs::read(env.src.join("tarjeta").join("B.JPG")).unwrap(), b"foto b");
     assert!(!env.lib.abs(B).exists());
 }
@@ -46,7 +46,7 @@ fn undo_of_a_copy_keeps_copies_whose_original_was_deleted() {
     let b = two_photos(&env);
     let fs = TestFs::default();
     let report = run(&env, &b, ImportMode::Copy, &fs);
-    // El usuario formateó la tarjeta.
+    // The user formatted the card.
     std::fs::remove_dir_all(env.src.join("tarjeta")).unwrap();
 
     let undo = undo_batch(&env.lib, report.batch_id, &fs, &no_progress).unwrap();
@@ -63,7 +63,7 @@ fn undo_of_a_copy_keeps_copies_whose_original_changed() {
     let b = two_photos(&env);
     let fs = TestFs::default();
     let report = run(&env, &b, ImportMode::Copy, &fs);
-    // El usuario editó el original de A (misma longitud, otro contenido).
+    // The user edited A's original (same length, other content).
     std::fs::write(env.src.join("tarjeta").join("A.JPG"), b"foto x").unwrap();
 
     let undo = undo_batch(&env.lib, report.batch_id, &fs, &no_progress).unwrap();
@@ -73,7 +73,7 @@ fn undo_of_a_copy_keeps_copies_whose_original_changed() {
     assert!(!env.lib.abs(B).exists());
 }
 
-// ------------------------------------------------------------------ hallazgo 7
+// ------------------------------------------------------------------ finding 7
 
 #[test]
 fn only_one_file_changing_job_runs_at_a_time() {
@@ -98,8 +98,8 @@ fn only_one_file_changing_job_runs_at_a_time() {
     assert_eq!(undo.removed, 2);
 }
 
-/// `FsOps` que, en la primera eliminación, registra en el diario un lote posterior que usa
-/// los mismos ítems (simula otro trabajo que empezó a mitad del deshacer).
+/// `FsOps` that, on the first deletion, records in the journal a later batch that uses
+/// the same items (simulates another job that started in the middle of the undo).
 struct InterleavingFs<'a> {
     inner: TestFs,
     lib: &'a acervo_core::library::Library,

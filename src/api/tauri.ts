@@ -1,5 +1,5 @@
-// Implementación real del backend: comandos Tauri con los nombres del contrato
-// (`backend.ts`). Los argumentos viajan en camelCase y Tauri los pasa a Rust.
+// Real backend implementation: Tauri commands with the contract's names
+// (`backend.ts`). Arguments travel in camelCase and Tauri passes them to Rust.
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -12,7 +12,7 @@ export function createTauriBackend(): Backend {
     libraryOpen: (path) => invoke("library_open", { path }),
     libraryCreate: (path) => invoke("library_create", { path }),
     libraryClose: () => invoke("library_close"),
-    // Los diálogos nativos se abren desde Rust: la interfaz no necesita permisos de plugins.
+    // Native dialogs are opened from Rust: the interface does not need plugin permissions.
     pickFolder: (title) => invoke("pick_folder", { title }),
     pickFolders: (title) => invoke("pick_folders", { title }),
     settingsGet: () => invoke("settings_get"),
@@ -59,7 +59,7 @@ export function createTauriBackend(): Backend {
     batchUndo: (id) => invoke("batch_undo", { id }),
 
     releaseOverview: (importBatchId) => invoke("release_overview", { importBatchId }),
-    // El contrato nombra el argumento `class` (palabra reservada en TS, por eso `cls` aquí).
+    // The contract names the argument `class` (a reserved word in TS, hence `cls` here).
     releaseGroups: (importBatchId, cls, offset, limit) =>
       invoke("release_groups", { importBatchId, class: cls, offset, limit }),
     releasePending: () => invoke("release_pending"),

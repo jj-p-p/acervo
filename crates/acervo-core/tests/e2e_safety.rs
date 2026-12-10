@@ -1,6 +1,6 @@
-//! Pista G2, escenarios 3, 6 y 7: mover y copiar sin perder contenido, deshacer bit a bit
-//! (también entre volúmenes), reimportar, unir versiones nuevas a su familia y ajustar la
-//! fecha de una familia con su deshacer.
+//! Track G2, scenarios 3, 6 and 7: move and copy without losing content, undo bit for bit
+//! (also across volumes), reimport, join new versions to their family and adjust the
+//! date of a family with its undo.
 
 mod e2e_support;
 
@@ -36,10 +36,10 @@ fn move_on_the_same_volume_then_undo_restores_sources_bit_for_bit() {
         let report = run(&w.lib, &flow, ImportMode::Move, &StdFs);
         assert!(report.failed.is_empty(), "{p}: {:?}", report.failed);
 
-        // La biblioteca es exactamente la esperada y nada se perdió.
+        // The library is exactly the expected one and nothing was lost.
         assert_eq!(library_files(&w), expected_library(&w_hashes_from(&before), p), "{p}");
         assert_no_content_lost(&w, &before);
-        // Lo importado salió de su origen; los clones y el huérfano siguen en su lugar.
+        // What was imported left its source; the clones and the orphan stay in place.
         let now = sources_snapshot(&w);
         for (_, src) in expected_common().into_iter().chain(expected_families(p)) {
             assert!(!now.contains_key(src), "{p}: {src} debía moverse");
@@ -58,8 +58,8 @@ fn move_on_the_same_volume_then_undo_restores_sources_bit_for_bit() {
     }
 }
 
-/// `expected_library` necesita leer los orígenes; tras mover ya no están, así que se
-/// calculan los hashes desde la instantánea previa.
+/// `expected_library` needs to read the sources; after moving they are gone, so the
+/// hashes are computed from the previous snapshot.
 fn w_hashes_from(before: &Snap) -> HashSource<'_> {
     HashSource(before)
 }
@@ -95,14 +95,14 @@ fn move_across_volumes_copies_verifies_then_removes_and_undo_brings_everything_b
     let w = World::new();
     let roots = build_world(&w);
     let before = sources_snapshot(&w);
-    // Cada disco de origen es otro volumen; la biblioteca está en el volumen 0.
+    // Each source disk is another volume; the library is on volume 0.
     let fs = FaultFs::new(roots.clone());
     let flow = analyze_and_plan(&w.lib, &w.thumbs, &roots, decisions("raw_jpg"), &fs, &TestPlatform, None);
     let report = run(&w.lib, &flow, ImportMode::Move, &fs);
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(library_files(&w), expected_library(&HashSource(&before), "raw_jpg"));
     assert_no_content_lost(&w, &before);
-    // Solo se eliminaron orígenes de lo importado, cada uno con su copia en la biblioteca.
+    // Only sources of what was imported were deleted, each with its copy in the library.
     let lib = library_files(&w);
     let lib_hashes: std::collections::HashSet<Hash32> = lib.values().copied().collect();
     let removed = fs.removed.lock().unwrap().clone();
@@ -140,7 +140,7 @@ fn reimporting_the_same_cards_adds_nothing() {
     assert_eq!(library_files(&w), lib_before);
 }
 
-/// Biblioteca con el escenario importado ("todas") y un disco D4 con otra exportación de B.
+/// Library with the imported scenario ("todas") and a disk D4 with another export of B.
 fn world_with_new_export_of_b() -> World {
     let w = World::new();
     let roots = build_world(&w);
@@ -173,7 +173,7 @@ fn a_new_version_from_another_disk_joins_its_family_in_the_library() {
 
 #[test]
 fn clones_of_a_master_already_in_the_library_are_detected_in_a_later_import() {
-    // Primera importación: solo el RAW de B.
+    // First import: only B's RAW.
     let w = World::new();
     let b = Shot::camera(d_b(), 202);
     w.put("D1/DCIM/_DSC0003.ARW", &arw(&b));
@@ -181,7 +181,7 @@ fn clones_of_a_master_already_in_the_library_are_detected_in_a_later_import() {
     assert!(run(&w.lib, &f1, ImportMode::Copy, &StdFs).failed.is_empty());
     let master = item_id(&w, "2020/05/2020-05-01 10.00.00.arw");
 
-    // Importación posterior desde otro disco: gemelo JPG, exportación y reescalada de B.
+    // Later import from another disk: JPG twin, export and rescaled version of B.
     w.put("D2/tarjeta/_DSC0003.JPG", &jpeg(&b));
     let mut exp = b.clone();
     exp.software = Some("Snapseed 2.0");
@@ -220,18 +220,18 @@ fn adjusting_a_family_moves_all_versions_together_and_undo_restores_them() {
         assert!(!now.contains_key(&old), "quedó {old}");
         assert_eq!(now.get(&new), lib_before.get(&old), "{new} debía ser {old} renombrado");
     }
-    // Nada fuera de la familia de B cambió.
+    // Nothing outside B's family changed.
     for (k, h) in &lib_before {
         if !k.starts_with("2020/05/") {
             assert_eq!(now.get(k), Some(h), "{k} no es de la familia de B y cambió");
         }
     }
-    // El contenido es el mismo: solo cambiaron nombres.
+    // The content is the same: only names changed.
     let mut a: Vec<Hash32> = lib_before.values().copied().collect();
     let mut b: Vec<Hash32> = now.values().copied().filter(|_| true).collect();
     a.sort();
     b.sort();
-    // El ajuste escribe .xmp propios: se descuentan del contenido nuevo.
+    // The adjustment writes own .xmp files: they are discounted from the new content.
     let xmps: Vec<_> = now.keys().filter(|k| k.ends_with(".xmp")).collect();
     assert_eq!(b.len() - xmps.len(), a.len());
 

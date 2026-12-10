@@ -1,5 +1,5 @@
-﻿# Genera las imágenes de los instaladores a partir de branding/acervo-icon-1024.png, que se
-# rasteriza desde branding/acervo-icon.svg (ver branding/README.md).
+﻿# Generates the installer images from branding/acervo-icon-1024.png, which is
+# rasterized from branding/acervo-icon.svg (see branding/README.md).
 #
 #   powershell -NoProfile -File branding/build-installer-art.ps1
 #

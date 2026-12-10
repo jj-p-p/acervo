@@ -1,10 +1,10 @@
-//! Escaneo de las carpetas de origen (docs/01-arquitectura.md, paso 1).
+//! Scan of the source folders (docs/01-arquitectura.md, step 1).
 //!
-//! Recorre en profundidad sin seguir enlaces simbólicos ni uniones (en Windows
-//! `FileType::is_symlink` es verdadero para todo punto de reanálisis "sustituto de nombre":
-//! enlaces simbólicos y uniones). Los demás puntos de reanálisis, como los archivos de
-//! OneDrive disponibles en local, sí se recorren; los que solo existen en la nube se
-//! informan como error en vez de leerse, porque leerlos dispararía la descarga.
+//! Walks depth-first without following symbolic links or junctions (on Windows
+//! `FileType::is_symlink` is true for every "name surrogate" reparse point:
+//! symbolic links and junctions). The other reparse points, such as locally available
+//! OneDrive files, are walked; those that exist only in the cloud are
+//! reported as an error instead of being read, because reading them would trigger the download.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,15 +13,15 @@ use crate::model::{Cancel, CompanionKind, FileClass, MediaKind, Progress, Source
 
 #[derive(Clone, Debug, Default)]
 pub struct ScanOptions {
-    /// Carpetas que no se recorren (además de las excluidas por nombre).
+    /// Folders that are not walked (besides those excluded by name).
     pub exclude_dirs: Vec<PathBuf>,
-    /// La biblioteca de destino nunca se escanea como origen.
+    /// The destination library is never scanned as a source.
     pub library_root: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct ScanResult {
-    /// Archivos encontrados, ordenados por ruta.
+    /// Files found, sorted by path.
     pub files: Vec<SourceFile>,
     pub errors: Vec<(PathBuf, String)>,
 }
@@ -41,7 +41,7 @@ pub const VIDEO_EXTS: &[&str] = &[
     "mpeg", "mpe", "webm", "flv", "mod", "tod",
 ];
 
-/// Clasificación por extensión (sin punto, cualquier caja).
+/// Classification by extension (without dot, any case).
 pub fn classify(ext: &str) -> FileClass {
     let e = ext.to_ascii_lowercase();
     let e = e.as_str();
@@ -63,7 +63,7 @@ pub fn classify(ext: &str) -> FileClass {
     }
 }
 
-/// Nombres de carpeta que nunca se recorren, estén donde estén (sin distinguir mayúsculas).
+/// Folder names that are never walked, wherever they are (case-insensitive).
 const EXCLUDED_NAMES: &[&str] = &[
     "$recycle.bin",
     "system volume information",
@@ -71,17 +71,17 @@ const EXCLUDED_NAMES: &[&str] = &[
     "appdata",
     "node_modules",
     ".git",
-    // Preparación de "Eliminar clones" (y su nombre anterior): lo que hay ahí ya se decidió
-    // eliminar y no debe volver a entrar a la biblioteca (revisión, hallazgo 10).
+    // Staging of "Delete clones" (and its previous name): what is there was already decided
+    // to be deleted and must not enter the library again (review, finding 10).
     "acervo - clones por eliminar",
     "acervo - para liberar",
 ];
 
-/// Carpetas del sistema: se saltan solo en la raíz de un disco (`C:\Windows`). Más abajo son
-/// carpetas del usuario, como un respaldo de fondos de pantalla en `...\Fondos\windows`.
+/// System folders: skipped only at the root of a disk (`C:\Windows`). Deeper down they are
+/// user folders, such as a wallpaper backup at `...\Fondos\windows`.
 const SYSTEM_ROOT_NAMES: &[&str] = &["windows", "programdata"];
 
-/// `true` si la carpeta `dir` no se recorre por su nombre.
+/// `true` if the folder `dir` is not walked because of its name.
 fn excluded_dir(dir: &Path) -> bool {
     let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { return false };
     let n = name.to_lowercase();
@@ -92,7 +92,7 @@ fn excluded_dir(dir: &Path) -> bool {
     at_volume_root && (SYSTEM_ROOT_NAMES.contains(&n.as_str()) || n.starts_with("program files"))
 }
 
-/// Clave de comparación de rutas: absoluta, separador `\`, minúsculas, sin separador final.
+/// Path comparison key: absolute, `\` separator, lowercase, no trailing separator.
 pub fn path_key(p: &Path) -> String {
     let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let mut s = abs.to_string_lossy().replace('/', "\\").to_lowercase();
@@ -102,8 +102,8 @@ pub fn path_key(p: &Path) -> String {
     s
 }
 
-/// `true` si `path` es `dir` o está debajo de `dir` (por componentes, sin distinguir
-/// mayúsculas).
+/// `true` if `path` is `dir` or is below `dir` (by components, case-
+/// insensitive).
 pub fn is_under(path: &Path, dir: &Path) -> bool {
     let p = path_key(path);
     let d = path_key(dir);
@@ -134,9 +134,9 @@ fn mtime_unix(meta: &std::fs::Metadata) -> Option<i64> {
     }
 }
 
-/// Tamaño y fecha de modificación de un archivo regular, sin leer su contenido y con la misma
-/// fecha (segundos Unix) que guarda el escaneo. No sigue enlaces: un enlace o una carpeta es
-/// un error (ADR-0019).
+/// Size and modification date of a regular file, without reading its content and with the same
+/// date (Unix seconds) the scan stores. It does not follow links: a link or a folder is
+/// an error (ADR-0019).
 pub fn file_stamp(path: &Path) -> std::io::Result<crate::platform::FileStamp> {
     let meta = std::fs::symlink_metadata(path)?;
     if !meta.file_type().is_file() {
@@ -145,9 +145,9 @@ pub fn file_stamp(path: &Path) -> std::io::Result<crate::platform::FileStamp> {
     Ok(crate::platform::FileStamp { size: meta.len(), mtime: mtime_unix(&meta) })
 }
 
-/// Recorre las raíces. Raíces superpuestas no duplican archivos. Las raíces mismas no se
-/// descartan por oculto ni por nombre (el usuario las eligió), pero sí si están debajo de la
-/// biblioteca o de una carpeta excluida.
+/// Walks the roots. Overlapping roots do not duplicate files. The roots themselves are not
+/// discarded for being hidden or by name (the user chose them), but they are if they are below the
+/// library or an excluded folder.
 pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), cancel: &Cancel) -> ScanResult {
     let mut result = ScanResult::default();
     let mut seen_files: HashSet<String> = HashSet::new();
@@ -211,8 +211,8 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
             if meta.file_type().is_symlink() {
                 continue;
             }
-            // Un nombre que no es Unicode válido no se puede guardar en el diario ni en la base
-            // sin perder información: se informa y no se importa (revisión, hallazgo 9).
+            // A name that is not valid Unicode cannot be stored in the journal or the database
+            // without losing information: it is reported and not imported (review, finding 9).
             if path.to_str().is_none() {
                 result.errors.push((
                     path,
@@ -314,7 +314,7 @@ mod tests {
         touch(&r.join(".acervo/z.jpg"));
         touch(&r.join("$RECYCLE.BIN/v.jpg"));
         touch(&r.join("c/notes.txt"));
-        // Debajo de una carpeta del usuario, "windows" es una carpeta más.
+        // Below a user folder, "windows" is just another folder.
         touch(&r.join("Fondos/windows/w.png"));
         let res = run(&[r.to_path_buf()], &ScanOptions::default());
         assert_eq!(names(&res, r), vec!["Fondos/windows/w.png", "a/1.jpg", "a/b/2.ARW", "c/notes.txt"]);
@@ -418,7 +418,7 @@ mod tests {
 
     #[test]
     fn skips_the_clone_staging_folders() {
-        // Revisión, hallazgo 10: lo preparado para eliminar no vuelve a entrar.
+        // Review, finding 10: what was staged for deletion does not enter again.
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
         touch(&r.join("Acervo - clones por eliminar/7/duplicados/Fotos/a.jpg"));
@@ -431,7 +431,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn names_that_are_not_valid_unicode_are_reported_and_not_imported() {
-        // Revisión, hallazgo 9: un surrogate suelto en el nombre (NTFS lo permite).
+        // Review, finding 9: a lone surrogate in the name (NTFS allows it).
         use std::os::windows::ffi::OsStringExt;
         let t = tempfile::tempdir().unwrap();
         let r = t.path();

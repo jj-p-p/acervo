@@ -1,10 +1,10 @@
-//! Comandos Tauri: una función por comando del contrato (`src/api/backend.ts`), con los mismos
-//! nombres y argumentos. Son delgados: validan, llaman al núcleo y serializan.
+//! Tauri commands: one function per contract command (`src/api/backend.ts`), with the same
+//! names and arguments. They are thin: they validate, call the core and serialize.
 //!
-//! Todo comando que toque la base de la biblioteca o la sesión de importación es `async` y
-//! corre en [`blocking`]: un comando síncrono corre en el hilo de la ventana, y si la base
-//! está ocupada por un trabajo largo la ventana deja de responder y Windows la cierra. La
-//! prueba `sync_commands_never_touch_the_library` lo vigila (ADR-0024).
+//! Every command that touches the library database or the import session is `async` and
+//! runs in [`blocking`]: a synchronous command runs on the window thread, and if the database
+//! is busy with a long job the window stops responding and Windows closes it. The
+//! test `sync_commands_never_touch_the_library` watches for this (ADR-0024).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,7 +39,7 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-/// Corre `f` en un hilo de trabajo (no bloquea la interfaz).
+/// Runs `f` in a worker thread (does not block the interface).
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| format!("el trabajo terminó de forma inesperada: {e}"))?
 }
@@ -50,8 +50,8 @@ pub struct LibraryInfo {
     path: String,
     name: String,
     item_count: u64,
-    /// Informe de la recuperación al abrir, solo si hubo algo que el usuario deba saber
-    /// (alertas graves o problemas). `None` en `app_state`.
+    /// Report of the recovery on open, only if there was something the user should know
+    /// (serious alerts or problems). `None` in `app_state`.
     recovery: Option<RecoveryReport>,
 }
 
@@ -64,8 +64,8 @@ fn info(lib: &Library) -> LibraryInfo {
     }
 }
 
-/// Anota en `registro.log` lo que la recuperación encontró y devuelve el informe si el
-/// usuario debe verlo (ADR-0024).
+/// Notes in `registro.log` what recovery found and returns the report if the
+/// user must see it (ADR-0024).
 fn report_recovery(root: &Path, r: RecoveryReport) -> Option<RecoveryReport> {
     if r.completed + r.failed + r.reverted + r.postponed > 0 {
         crate::crashlog::line(&format!(
@@ -86,11 +86,11 @@ fn report_recovery(root: &Path, r: RecoveryReport) -> Option<RecoveryReport> {
     (!r.alerts.is_empty() || !r.problems.is_empty()).then_some(r)
 }
 
-/// Cuánto se espera a que una instancia anterior de la misma biblioteca termine de cerrarse
-/// (el trabajador o el protocolo pueden tenerla un momento más).
+/// How long to wait for a previous instance of the same library to finish closing
+/// (the worker or the protocol may hold it a moment longer).
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// Valida una carpeta que viene de la interfaz: absoluta, sin `..`.
+/// Validates a folder coming from the interface: absolute, without `..`.
 pub fn checked_dir(p: &str) -> R<PathBuf> {
     let path = PathBuf::from(p.trim());
     if !path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
@@ -99,7 +99,7 @@ pub fn checked_dir(p: &str) -> R<PathBuf> {
     Ok(path)
 }
 
-// ------------------------------------------------------------------ aplicación y biblioteca
+// ------------------------------------------------------------------ application and library
 
 #[tauri::command]
 pub async fn app_state(state: St<'_>) -> R<Value> {
@@ -110,7 +110,7 @@ pub async fn app_state(state: St<'_>) -> R<Value> {
             "library": lib.as_deref().map(info),
             "recentLibraries": st.config().recent_libraries.clone(),
             "version": env!("CARGO_PKG_VERSION"),
-            // Para que la interfaz retome lo que estaba haciendo tras recargarse (ADR-0024).
+            // So that the interface resumes what it was doing after reloading (ADR-0024).
             "busyJob": st.current_job(),
             "busy": st.is_busy(),
             "hasSession": st.session().is_some(),
@@ -119,11 +119,11 @@ pub async fn app_state(state: St<'_>) -> R<Value> {
     .await
 }
 
-/// Abre la biblioteca. Quien llama tiene reservado el trabajo ([`AppState::begin_job`]): ni
-/// la recuperación ni el cambio de biblioteca corren con un trabajo vivo (ADR-0024).
+/// Opens the library. The caller has reserved the job ([`AppState::begin_job`]): neither
+/// recovery nor the library switch run with a live job (ADR-0024).
 fn open_library_no_config(state: &AppState, root: &Path) -> R<LibraryInfo> {
-    // Se suelta la biblioteca actual antes de abrir: si es la misma, su bloqueo se libera
-    // en cuanto el trabajador y el protocolo terminan lo que tienen entre manos.
+    // The current library is dropped before opening: if it is the same one, its lock is released
+    // as soon as the worker and the protocol finish what they have in hand.
     *state.session() = None;
     state.set_library(None);
     state.forget_free_space();
@@ -144,7 +144,7 @@ fn open_library_no_config(state: &AppState, root: &Path) -> R<LibraryInfo> {
     Ok(i)
 }
 
-/// [`open_library_no_config`] y la anota primera en las recientes.
+/// [`open_library_no_config`] and notes it first in the recent ones.
 fn open_library(state: &AppState, root: &Path) -> R<LibraryInfo> {
     let i = open_library_no_config(state, root)?;
     {
@@ -180,7 +180,7 @@ pub async fn library_create(state: St<'_>, path: String) -> R<LibraryInfo> {
     .await
 }
 
-/// Cierra la biblioteca. Se niega con un trabajo en curso: hay que esperarlo o cancelarlo.
+/// Closes the library. It refuses with a job in progress: it must be awaited or cancelled.
 #[tauri::command]
 pub async fn library_close(state: St<'_>) -> R<()> {
     let st = state.inner().clone();
@@ -213,7 +213,7 @@ pub async fn pick_folders(app: tauri::AppHandle, title: String) -> R<Vec<String>
     .await
 }
 
-/// Comando síncrono protegido: un pánico se convierte en error en vez de cerrar la app.
+/// Protected synchronous command: a panic becomes an error instead of closing the app.
 fn guarded<T>(f: impl FnOnce() -> R<T>) -> R<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("fallo interno; quedó anotado en el registro de diagnóstico".into()))
 }
@@ -234,7 +234,7 @@ pub async fn settings_set(state: St<'_>, settings: Settings) -> R<()> {
     .await
 }
 
-// ------------------------------------------------------------------ biblioteca: consultas
+// ------------------------------------------------------------------ library: queries
 
 #[tauri::command]
 pub async fn media_query(state: St<'_>, query: MediaQuery) -> R<QueryResult> {
@@ -326,7 +326,7 @@ pub async fn tag_delete(state: St<'_>, id: i64) -> R<()> {
     blocking(move || problems_to_result(query::tag_delete(&lib, id).map_err(err)?)).await
 }
 
-// ------------------------------------------------------------------ importación
+// ------------------------------------------------------------------ import
 
 fn now_unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -342,15 +342,15 @@ fn with_session<T>(state: &AppState, f: impl FnOnce(&mut ImportSession) -> R<T>)
     f(s)
 }
 
-/// Resumen del plan. El espacio libre se consulta fuera del candado de la sesión.
+/// Summary of the plan. Free space is queried outside the session lock.
 fn plan_view(state: &AppState) -> R<PlanView> {
     let lib = state.require_library()?;
     let free = bytes_free(state, &lib);
     with_session(state, |s| Ok(s.view(free)))
 }
 
-/// Corre `f` sobre la sesión en un hilo de trabajo (replanificar puede tardar segundos con
-/// cientos de miles de archivos).
+/// Runs `f` on the session in a worker thread (replanning can take seconds with
+/// hundreds of thousands of files).
 async fn session_cmd<T: Send + 'static>(
     state: &Arc<AppState>,
     f: impl FnOnce(&AppState) -> R<T> + Send + 'static,
@@ -400,7 +400,7 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
         }
         st.cancel.info(&format!("Escaneo: {} archivos encontrados", scanned.files.len()));
         let thumbs = st.thumbs_dir();
-        // Caché del análisis (ADR-0017): si no se puede abrir, se analiza sin ella.
+        // Analysis cache (ADR-0017): if it cannot be opened, the analysis runs without it.
         let cache = match AnalysisCache::open(&st.analysis_cache_path()) {
             Ok(c) => Some(c),
             Err(e) => {
@@ -408,8 +408,8 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
                 None
             }
         };
-        // Hilos de CPU automáticos (núcleos lógicos menos dos) y lectores por disco físico:
-        // el análisis se adapta al equipo (pipeline.rs).
+        // Automatic CPU threads (logical cores minus two) and readers per physical disk:
+        // the analysis adapts to the machine (pipeline.rs).
         let ctx = AnalyzeContext {
             platform: &st.platform,
             fs: &st.fs,
@@ -440,7 +440,7 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
         );
         session.owner = Some(SessionOwner { root: lib.root().to_path_buf(), generation });
         let view = session.view(bytes_free(&st, &lib));
-        // La sesión solo se guarda si la biblioteca sigue siendo la misma apertura.
+        // The session is only stored if the library is still the same opening.
         let mut g = st.session();
         let current = st.library_with_generation().map(|(l, g)| (l.root().to_path_buf(), g));
         if current != Some((lib.root().to_path_buf(), generation)) {
@@ -459,7 +459,7 @@ pub fn import_cancel(state: St<'_>) {
     state.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Pausa el trabajo largo en curso (análisis, importación o Eliminar clones) entre archivos.
+/// Pauses the long job in progress (analysis, import or Delete clones) between files.
 #[tauri::command]
 pub fn job_pause(state: St<'_>) {
     state.set_paused(true);
@@ -470,8 +470,8 @@ pub fn job_resume(state: St<'_>) {
     state.set_paused(false);
 }
 
-/// Abre la carpeta de registros de actividad en el Explorador (desde Rust: la interfaz no
-/// necesita permisos de plugins).
+/// Opens the activity logs folder in Explorer (from Rust: the interface does not
+/// need plugin permissions).
 #[tauri::command]
 pub fn logs_open_folder() -> R<()> {
     guarded(|| {
@@ -574,7 +574,7 @@ pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
     blocking(move || {
         let _job = st.begin_job()?;
         let session = st.session().take().ok_or_else(|| "no hay una importación en revisión".to_string())?;
-        // Un plan solo se ejecuta en la biblioteca y la apertura para la que se analizó.
+        // A plan is only executed in the library and the opening it was analyzed for.
         session.check_owner(lib.root(), generation)?;
         let _log = st.start_log("execute");
         let emit = |p| st.emit_progress(JobProgress::from_core("execute", p));
@@ -592,14 +592,14 @@ pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
         match result {
             Ok(r) => Ok(r),
             Err(e) if !matches!(e, acervo_core::db::Error::Interrupted { .. }) => {
-                // Nada se ejecutó ni quedó registrado en el diario: el plan sigue disponible.
+                // Nothing was executed or recorded in the journal: the plan is still available.
                 st.cancel.error(&format!("La importación no pudo empezar: {e}"));
                 *st.session() = Some(session);
                 Err(err(e))
             }
             Err(e) => {
-                // El lote ya empezó: el plan no se vuelve a ofrecer (ADR-0024). Lo hecho
-                // queda en el historial y la recuperación termina lo que falte.
+                // The batch has already started: the plan is not offered again (ADR-0024). What was done
+                // stays in the history and recovery finishes what is missing.
                 crate::crashlog::line(&format!("importación interrumpida: {e}"));
                 st.cancel.error(&format!("{e}"));
                 Err(format!(
@@ -639,7 +639,7 @@ pub async fn batch_undo(state: St<'_>, id: i64) -> R<UndoReport> {
     .await
 }
 
-// ------------------------------------------------------------------ eliminar clones (ADR-0014/0015)
+// ------------------------------------------------------------------ delete clones (ADR-0014/0015)
 
 #[tauri::command]
 pub async fn release_overview(state: St<'_>, import_batch_id: i64) -> R<ReleaseOverview> {
@@ -647,8 +647,8 @@ pub async fn release_overview(state: St<'_>, import_batch_id: i64) -> R<ReleaseO
     blocking(move || release::release_overview(&lib, import_batch_id).map_err(err)).await
 }
 
-/// Una página de clones de una clase, agrupados por el maestro que se conserva. `offset` y
-/// `limit` cuentan grupos.
+/// A page of clones of a class, grouped by the master that is kept. `offset` and
+/// `limit` count groups.
 #[tauri::command]
 pub async fn release_groups(
     state: St<'_>,
@@ -668,8 +668,8 @@ pub async fn release_groups(
     .await
 }
 
-/// Lotes de liberación con archivos preparados esperando la eliminación definitiva (o ya
-/// eliminados), para terminarlos desde el Historial. Solo lee el diario.
+/// Release batches with staged files awaiting final deletion (or already
+/// deleted), to finish them from the History. It only reads the journal.
 #[tauri::command]
 pub async fn release_pending(state: St<'_>) -> R<Vec<ReleasePending>> {
     let lib = state.require_library()?;
@@ -707,9 +707,9 @@ pub async fn release_delete(state: St<'_>, release_batch_id: i64, confirm_count:
     .await
 }
 
-// ------------------------------------------------------------------ verificar biblioteca (ADR-0019)
+// ------------------------------------------------------------------ verify library (ADR-0019)
 
-/// Relee cada archivo de la biblioteca y lo compara con la base. Solo lee.
+/// Rereads each library file and compares it with the database. Read-only.
 #[tauri::command]
 pub async fn library_verify(state: St<'_>) -> R<VerifyReport> {
     let st = state.inner().clone();
@@ -723,16 +723,16 @@ pub async fn library_verify(state: St<'_>) -> R<VerifyReport> {
     .await
 }
 
-// ------------------------------------------------------------------ personas
+// ------------------------------------------------------------------ people
 
-/// Tras cambiar personas: actualiza los `.xmp` de los ítems y las sugerencias.
+/// After changing people: updates the items' `.xmp` files and the suggestions.
 fn after_people_change(lib: &Library, items: &[i64]) -> R<()> {
     let problems = xmp::write_sidecars(lib, items);
     recluster_logged(lib);
     problems_to_result(problems)
 }
 
-/// Reagrupa las caras; si falla, lo anota (las sugerencias quedan como estaban).
+/// Regroups the faces; if it fails, it notes it (the suggestions stay as they were).
 fn recluster_logged(lib: &Library) {
     if let Err(e) = worker::recluster(lib) {
         crate::crashlog::line(&format!("caras: no se pudo reagrupar: {e}"));
@@ -907,8 +907,8 @@ mod tests {
         assert_eq!(e, "a: x\nb: y");
     }
 
-    /// Cuerpo (texto) de la función `name` en `src`: desde su firma hasta la próxima función
-    /// de nivel superior.
+    /// Body (text) of function `name` in `src`: from its signature to the next top-level
+    /// function.
     pub(crate) fn fn_body<'a>(src: &'a str, name: &str) -> &'a str {
         let start = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no está {name}"));
         let rest = &src[start..];
@@ -919,9 +919,9 @@ pub ")).map_or(rest.len(), |e| e + 1);
         &rest[..end]
     }
 
-    /// Abrir, crear o cerrar una biblioteca reservan el trabajo: con uno en curso se niegan
-    /// y la recuperación nunca corre sobre un trabajo vivo (ADR-0024). `AppState` arrastra la
-    /// ventana y no se puede crear en una prueba, así que se revisa el código.
+    /// Opening, creating or closing a library reserve the job: with one in progress they are refused
+    /// and recovery never runs over a live job (ADR-0024). `AppState` drags in the
+    /// window and cannot be created in a test, so the code is inspected.
     #[test]
     fn changing_the_library_is_refused_while_a_job_runs() {
         let src = include_str!("commands.rs");
@@ -937,9 +937,9 @@ pub ")).map_or(rest.len(), |e| e + 1);
         assert!(open.contains("Error::Locked"), "espera a que la instancia anterior se suelte");
     }
 
-    /// Ningún comando síncrono (corre en el hilo de la ventana) toca la base, la biblioteca
-    /// ni la sesión de importación: si un trabajo largo las tiene ocupadas, la ventana se
-    /// congela y Windows la cierra (ADR-0024).
+    /// No synchronous command (it runs on the window thread) touches the database, the library
+    /// or the import session: if a long job holds them busy, the window
+    /// freezes and Windows closes it (ADR-0024).
     #[test]
     fn sync_commands_never_touch_the_library() {
         const FORBIDDEN: [&str; 9] =

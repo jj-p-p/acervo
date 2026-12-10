@@ -29,7 +29,7 @@ test("filtro por clase solo mira los clones", () => {
   assert.deepEqual(filterFamilies(families, null).map((f) => f.id), [1, 2, 3]);
   assert.deepEqual(filterFamilies(families, "duplicate").map((f) => f.id), [1, 3]);
   assert.deepEqual(filterFamilies(families, "export").map((f) => f.id), [2]);
-  // Un miembro conservado con razón no cuenta como clon.
+  // A kept member with a reason does not count as a clone.
   const kept: CloneFamily = { id: 9, members: [m(90, { master: true, kept: true }), m(91, { kept: true, reason: "resized" })] };
   assert.deepEqual(filterFamilies([kept], "resized"), []);
 });

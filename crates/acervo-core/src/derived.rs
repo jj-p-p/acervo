@@ -1,19 +1,19 @@
-//! Versiones que genera la app a partir de un ítem de la biblioteca (ADR-0022): hoy, la
-//! versión mejorada de un video. El archivo nuevo entra a la familia del original (ADR-0016)
-//! con el tipo `enhanced` y el nombre `<raíz del maestro> (mejorada).mp4`, con las mismas
-//! garantías que una importación (ADR-0007):
+//! Versions the app generates from a library item (ADR-0022): today, the
+//! enhanced version of a video. The new file joins the original's family (ADR-0016)
+//! with kind `enhanced` and the name `<raíz del maestro> (mejorada).mp4`, with the same
+//! guarantees as an import (ADR-0007):
 //!
-//! 1. [`reserve`]: el diario registra la operación `generate` como `pending` antes de tocar
-//!    el disco; el archivo se escribe como `<destino>.acervo-parcial`.
-//! 2. [`commit`]: se lleva el parcial al disco físico, se calcula su BLAKE3, se registran el
-//!    ítem (pendiente) y la familia, se renombra sin reemplazar al destino y se cierra el
-//!    diario con el ítem visible en la misma transacción.
-//! 3. [`abandon`]: si algo falla, se elimina el parcial propio (por la salvaguarda) y la
-//!    operación queda `failed`.
+//! 1. [`reserve`]: the journal records the `generate` operation as `pending` before touching
+//!    the disk; the file is written as `<destination>.acervo-parcial`.
+//! 2. [`commit`]: the partial is brought to the physical disk, its BLAKE3 is computed, the
+//!    item (pending) and the family are recorded, it is renamed without replacing the destination and the
+//!    journal is closed with the item visible in the same transaction.
+//! 3. [`abandon`]: if anything fails, the own partial is deleted (through the safeguard) and the
+//!    operation is left `failed`.
 //!
-//! Deshacer el lote (`execute::undo_batch`) elimina el archivo generado solo si su contenido
-//! sigue siendo el del diario y el original del que salió sigue en su lugar; el original
-//! nunca se toca. Un corte a mitad lo resuelve `execute::recover`.
+//! Undoing the batch (`execute::undo_batch`) deletes the generated file only if its content
+//! is still the one in the journal and the original it came from is still in place; the original
+//! is never touched. A cut in the middle is resolved by `execute::recover`.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -25,8 +25,8 @@ use crate::library::{checked_rel, remove_own_file, Library, OwnFile, PARTIAL_SUF
 use crate::model::Hash32;
 use crate::platform::FsOps;
 
-/// Empieza un lote de mejora (un trabajo, con uno o más videos). `sources` son las rutas de
-/// los originales, para el historial.
+/// Starts an enhancement batch (one job, with one or more videos). `sources` are the paths of
+/// the originals, for the history.
 pub fn begin_batch(lib: &Library, sources: &[String]) -> Result<i64> {
     let conn = lib.db().conn();
     conn.execute(
@@ -36,7 +36,7 @@ pub fn begin_batch(lib: &Library, sources: &[String]) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
-/// Cierra el lote: `done` si generó algo, `failed` si no.
+/// Closes the batch: `done` if it generated something, `failed` if not.
 pub fn finish_batch(lib: &Library, batch: i64) -> Result<()> {
     let conn = lib.db().conn();
     let done: i64 =
@@ -48,19 +48,19 @@ pub fn finish_batch(lib: &Library, batch: i64) -> Result<()> {
     Ok(())
 }
 
-/// Lugar reservado para un archivo generado.
+/// Place reserved for a generated file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reservation {
     pub batch: i64,
     pub op_id: i64,
     pub source_item: i64,
-    /// Destino relativo a la biblioteca.
+    /// Destination relative to the library.
     pub rel: String,
-    /// Donde se debe escribir el archivo: `<destino>.acervo-parcial`.
+    /// Where the file must be written: `<destination>.acervo-parcial`.
     pub partial: PathBuf,
 }
 
-/// Lo que se sabe del archivo generado.
+/// What is known about the generated file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GeneratedMeta {
     pub width: u32,
@@ -74,7 +74,7 @@ fn partial_of(lib: &Library, rel: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
-/// Raíz del maestro de la familia del ítem (o la del ítem si no tiene familia).
+/// Stem of the master of the item's family (or the item's own if it has no family).
 fn master_stem(lib: &Library, item: i64) -> Result<(String, String)> {
     let conn = lib.db().conn();
     let row: Option<(String, Option<i64>, String)> = conn
@@ -102,14 +102,14 @@ fn master_stem(lib: &Library, item: i64) -> Result<(String, String)> {
     Ok((rel, stem))
 }
 
-/// Reserva el nombre del archivo generado junto al original y registra la operación en el
-/// diario (`pending`). El llamador escribe el archivo en `partial` y luego llama a [`commit`]
-/// o, si falla, a [`abandon`].
+/// Reserves the name of the generated file next to the original and records the operation in the
+/// journal (`pending`). The caller writes the file to `partial` and then calls [`commit`]
+/// or, if it fails, [`abandon`].
 pub fn reserve(lib: &Library, fs: &dyn FsOps, batch: i64, source_item: i64) -> Result<Reservation> {
     let (source_rel, stem) = master_stem(lib, source_item)?;
     let mut taken: HashSet<String> = lib.index()?.taken_stems;
     {
-        // Las reservas pendientes de este u otro lote aún no tienen ítem.
+        // Pending reservations of this or another batch do not have an item yet.
         let conn = lib.db().conn();
         let mut stmt = conn.prepare("SELECT dst FROM ops WHERE kind = 'generate' AND state = 'pending'")?;
         for dst in stmt.query_map([], |r| r.get::<_, String>(0))? {
@@ -120,7 +120,7 @@ pub fn reserve(lib: &Library, fs: &dyn FsOps, batch: i64, source_item: i64) -> R
         let candidate = format!("{}.mp4", crate::enhance::enhanced_stem(&stem, &taken));
         let abs = lib.abs(&candidate);
         if fs.exists(&abs) || fs.exists(&partial_of(lib, &candidate)) {
-            // Un archivo que la base no conoce: nunca se pisa.
+            // A file the database does not know: it is never overwritten.
             taken.insert(rel_stem(&candidate).to_lowercase());
             continue;
         }
@@ -146,9 +146,9 @@ pub fn reserve(lib: &Library, fs: &dyn FsOps, batch: i64, source_item: i64) -> R
     Ok(Reservation { batch, op_id, source_item, rel, partial })
 }
 
-/// Incorpora el archivo generado: verifica y registra el parcial, lo renombra al destino sin
-/// reemplazar y deja el ítem visible en la familia del original. Devuelve el id del ítem.
-/// Si falla, deshace lo suyo (como [`abandon`]) y devuelve el error.
+/// Incorporates the generated file: verifies and records the partial, renames it to the destination without
+/// replacing and leaves the item visible in the original's family. Returns the item id.
+/// If it fails, it undoes its own work (like [`abandon`]) and returns the error.
 pub fn commit(lib: &Library, fs: &dyn FsOps, res: &Reservation, meta: GeneratedMeta) -> Result<i64> {
     match commit_inner(lib, fs, res, meta) {
         Ok(id) => Ok(id),
@@ -232,12 +232,12 @@ fn commit_inner(lib: &Library, fs: &dyn FsOps, res: &Reservation, meta: Generate
     Ok(item)
 }
 
-/// Abandona una reserva: elimina el parcial propio si quedó (por la salvaguarda), marca la
-/// operación como fallida y quita el ítem pendiente y la familia que se hubiera creado.
+/// Abandons a reservation: deletes the own partial if it remains (through the safeguard), marks the
+/// operation as failed and removes the pending item and the family that may have been created.
 pub fn abandon(lib: &Library, fs: &dyn FsOps, res: &Reservation, error: &str) -> Result<()> {
     if fs.exists(&lib.abs(&res.rel)) {
-        // El renombre llegó a hacerse y falló la base: la operación queda pendiente y la
-        // recuperación la completa (si el contenido es el del diario) al volver a abrir.
+        // The rename did happen and the database failed: the operation is left pending and
+        // recovery completes it (if the content is the one in the journal) on reopening.
         return Ok(());
     }
     if fs.exists(&res.partial) {
@@ -258,8 +258,8 @@ pub fn abandon(lib: &Library, fs: &dyn FsOps, res: &Reservation, error: &str) ->
     Ok(())
 }
 
-/// Si la operación creó la familia del original y ya no queda otra versión en ella, el
-/// original vuelve a no tener familia (como antes de generar).
+/// If the operation created the original's family and no other version remains in it, the
+/// original goes back to having no family (as before generating).
 pub(crate) fn unlink_family(tx: &rusqlite::Transaction<'_>, data: Option<&str>) -> Result<()> {
     let Some(v) = data.and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok()) else { return Ok(()) };
     let (Some(fid), Some(source)) = (v["created_family"].as_i64(), v["source_item"].as_i64()) else { return Ok(()) };
@@ -271,7 +271,7 @@ pub(crate) fn unlink_family(tx: &rusqlite::Transaction<'_>, data: Option<&str>) 
     Ok(())
 }
 
-/// `true` si el hash es el de una operación todavía sin archivo verificado.
+/// `true` if the hash is that of an operation still without a verified file.
 pub(crate) fn unhashed(h: &Hash32) -> bool {
     h.0 == [0u8; 32]
 }

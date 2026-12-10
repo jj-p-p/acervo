@@ -1,5 +1,5 @@
-//! El índice de la biblioteca lleva lo que el plan necesita para reconocer clones de lo ya
-//! importado (error A de las pruebas de punta a punta). Solo carpetas temporales.
+//! The library index carries what the plan needs to recognize clones of what was already
+//! imported (error A of the end-to-end tests). Temporary folders only.
 
 mod exec_support;
 

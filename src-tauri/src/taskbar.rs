@@ -1,16 +1,16 @@
-//! Avance del trabajo en curso fuera de la ventana: porcentaje en el botón de la barra de
-//! tareas y en el título ("42 % · Importando · Acervo"), para verlo con la app minimizada.
-//! Lógica pura; `AppState` la aplica a la ventana.
+//! Progress of the job in progress outside the window: percentage on the taskbar
+//! button and in the title ("42 % · Importando · Acervo"), to see it with the app minimized.
+//! Pure logic; `AppState` applies it to the window.
 
 use crate::state::JobProgress;
 
-/// Título de la ventana sin trabajo en curso.
+/// Window title without a job in progress.
 pub const APP_TITLE: &str = "Acervo";
 
-/// Pesos de las etapas del análisis, como `JOB_STAGES` de la interfaz (`src/lib/eta.ts`).
+/// Weights of the analysis stages, like the interface's `JOB_STAGES` (`src/lib/eta.ts`).
 const ANALYZE_STAGES: [(&str, u64); 5] = [("scan", 2), ("analyze", 90), ("dedupe", 4), ("near", 2), ("plan", 2)];
 
-/// Avance 0-1 dentro de la etapa: por bytes si se informan, si no por cantidad.
+/// Progress 0-1 within the stage: by bytes if reported, otherwise by count.
 fn stage_fraction(p: &JobProgress) -> Option<f64> {
     if p.bytes_total > 0 {
         Some((p.bytes_done as f64 / p.bytes_total as f64).clamp(0.0, 1.0))
@@ -21,7 +21,7 @@ fn stage_fraction(p: &JobProgress) -> Option<f64> {
     }
 }
 
-/// Porcentaje global entero (0-99 mientras no termina), o `None` si todavía no hay total.
+/// Whole global percentage (0-99 while not finished), or `None` if there is no total yet.
 pub fn percent(p: &JobProgress) -> Option<u8> {
     let frac = stage_fraction(p);
     let overall = if p.job == "analyze" {
@@ -35,7 +35,7 @@ pub fn percent(p: &JobProgress) -> Option<u8> {
     Some(((overall * 100.0).floor() as u8).min(99))
 }
 
-/// Verbo del trabajo, como `jobVerb` de la interfaz.
+/// Job verb, like the interface's `jobVerb`.
 pub fn verb(p: &JobProgress) -> &'static str {
     match p.job {
         "analyze" => "Analizando",
@@ -49,7 +49,7 @@ pub fn verb(p: &JobProgress) -> &'static str {
     }
 }
 
-/// Título de la ventana durante el trabajo.
+/// Window title during the job.
 pub fn title(p: &JobProgress) -> String {
     let paused = if p.paused { "En pausa · " } else { "" };
     match percent(p) {

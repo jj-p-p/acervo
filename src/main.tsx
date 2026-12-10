@@ -9,7 +9,7 @@ import { setMediaUrls } from "./api/media.ts";
 import type { Backend } from "./api/backend.ts";
 import "./styles.css";
 
-// Con Tauri se usa el backend real; en el navegador (`pnpm dev`) el simulado.
+// With Tauri the real backend is used; in the browser (`pnpm dev`) the simulated one.
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 let backend: Backend;
 if (inTauri) {

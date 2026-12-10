@@ -1,6 +1,6 @@
-//! Sesión de importación en memoria: el análisis, las decisiones del usuario y el plan, que se
-//! recalcula ante cada decisión. Todo aquí es lógica pura (sin ventana ni disco) para poder
-//! probarla: la capa de comandos solo la invoca y serializa lo que devuelve.
+//! In-memory import session: the analysis, the user's decisions and the plan, which is
+//! recomputed after each decision. Everything here is pure logic (no window or disk) so it can be
+//! tested: the commands layer only invokes it and serializes what it returns.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use serde::Serialize;
 
 pub type UtcToLocal = dyn Fn(i64) -> DateTime + Send + Sync;
 
-/// Una carpeta de origen para la revisión (incluye lo que hay debajo).
+/// A source folder for the review (includes what is below it).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceFolder {
@@ -81,7 +81,7 @@ pub struct NearGroupView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FamilyMemberView {
-    /// Índice en el análisis; -1 para el maestro que ya está en la biblioteca.
+    /// Index in the analysis; -1 for the master that is already in the library.
     pub index: i64,
     pub source: String,
     pub hash: String,
@@ -105,18 +105,18 @@ pub struct CloneFamilyView {
     pub members: Vec<FamilyMemberView>,
 }
 
-/// Página de resultados: total y la porción pedida.
+/// Page of results: total and the requested slice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page<T> {
     pub total: u64,
     pub rows: T,
 }
 
-/// Secciones de la revisión (contrato `PlanSection`).
+/// Sections of the review (`PlanSection` contract).
 pub const SECTIONS: [&str; 10] =
     ["import", "duplicates", "raw_twins", "exports", "resized", "undated", "screenshots", "companions", "excluded", "errors"];
 
-/// Biblioteca a la que pertenece una sesión: raíz y generación de la apertura (ADR-0024).
+/// Library a session belongs to: root and generation of the opening (ADR-0024).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionOwner {
     pub root: PathBuf,
@@ -132,9 +132,9 @@ pub struct ImportSession {
     pub plan: Plan,
     utc_to_local: Box<UtcToLocal>,
     now_unix: i64,
-    /// Biblioteca para la que se analizó; un plan nunca se ejecuta en otra.
+    /// Library the analysis was done for; a plan is never executed in another.
     pub owner: Option<SessionOwner>,
-    /// Índice del análisis por contenido, para el protocolo (miniaturas de la revisión).
+    /// Index of the analysis by content, for the protocol (review thumbnails).
     by_hash: HashMap<acervo_core::model::Hash32, usize>,
 }
 
@@ -180,13 +180,13 @@ impl ImportSession {
         s
     }
 
-    /// Archivo analizado con ese contenido (el primero), sin recorrer todo el análisis.
+    /// Analyzed file with that content (the first one), without walking the whole analysis.
     pub fn analyzed_by_hash(&self, hash: &acervo_core::model::Hash32) -> Option<&Analyzed> {
         self.by_hash.get(hash).and_then(|&i| self.analysis.analyzed.get(i))
     }
 
-    /// Comprueba que la sesión sea de la biblioteca abierta ahora (misma raíz y misma
-    /// apertura). Una sesión sin dueño no se acepta.
+    /// Checks that the session belongs to the library open now (same root and same
+    /// opening). A session without an owner is not accepted.
     pub fn check_owner(&self, root: &Path, generation: u64) -> Result<(), String> {
         match &self.owner {
             Some(o) if o.generation == generation && o.root == root => Ok(()),
@@ -194,7 +194,7 @@ impl ImportSession {
         }
     }
 
-    /// Recalcula el plan con las decisiones actuales.
+    /// Recomputes the plan with the current decisions.
     pub fn replan(&mut self) {
         let tz = &self.utc_to_local;
         let f = |u: i64| tz(u);
@@ -221,8 +221,8 @@ impl ImportSession {
         Some(fmt_capture(&dt))
     }
 
-    /// Carpetas con medios y todas sus carpetas superiores hasta la raíz de origen, con la
-    /// cantidad de medios directamente o debajo de cada una.
+    /// Folders with media and all their parent folders up to the source root, with the
+    /// count of media directly or below each one.
     pub fn folders(&self) -> Vec<SourceFolder> {
         let direct = plan::folders(&self.analysis.analyzed, &self.decisions);
         let mut total: BTreeMap<String, (PathBuf, u64)> = BTreeMap::new();
@@ -283,7 +283,7 @@ impl ImportSession {
         )
     }
 
-    /// Filas paginadas de una sección de la revisión.
+    /// Paged rows of a review section.
     pub fn rows(&self, section: &str, offset: u64, limit: u64) -> Result<Page<Vec<PlanRow>>, String> {
         if !SECTIONS.contains(&section) {
             return Err(format!("sección desconocida: {section}"));
@@ -398,8 +398,8 @@ impl ImportSession {
             .collect()
     }
 
-    /// Fija qué miembros de un grupo de parecidas se descartan (reemplaza la decisión previa
-    /// del grupo).
+    /// Sets which members of a group of look-alikes are dismissed (replaces the group's
+    /// previous decision).
     pub fn set_near_decision(&mut self, group_id: u32, discard: &[usize]) -> Result<(), String> {
         let group = self
             .plan
@@ -420,8 +420,8 @@ impl ImportSession {
         Ok(())
     }
 
-    /// Familias con al menos un clon, paginadas. Con `reason`, solo las que tienen un clon de
-    /// esa clase: así el total y las páginas coinciden con el filtro de la interfaz.
+    /// Families with at least one clone, paged. With `reason`, only those that have a clone of
+    /// that class: this way the total and the pages match the interface's filter.
     pub fn families(&self, offset: u64, limit: u64, reason: Option<ExclusionReason>) -> Page<Vec<CloneFamilyView>> {
         let mut all = plan::families(&self.plan, &self.analysis.analyzed, &self.decisions);
         if let Some(r) = reason {
@@ -496,8 +496,8 @@ impl ImportSession {
             .map(|e| matches!(e.action, PlanAction::Import { .. }))
     }
 
-    /// Decisión manual sobre una versión: `Some(true)` conservar, `Some(false)` clon, `None`
-    /// volver a la política. Rechaza dejar una familia sin ninguna versión conservada.
+    /// Manual decision on a version: `Some(true)` keep, `Some(false)` clone, `None`
+    /// go back to the policy. It refuses to leave a family without any kept version.
     pub fn set_member_kept(&mut self, index: i64, kept: Option<bool>) -> Result<(), String> {
         if index < 0 || index as usize >= self.analysis.analyzed.len() {
             return Err("esa versión no se puede cambiar (ya está en la biblioteca o no existe)".into());
@@ -524,7 +524,7 @@ impl ImportSession {
         Ok(())
     }
 
-    /// Elige a mano el maestro de una familia.
+    /// Manually chooses a family's master.
     pub fn set_master(&mut self, family_id: u32, index: i64) -> Result<(), String> {
         let fams = plan::families(&self.plan, &self.analysis.analyzed, &self.decisions);
         let fam = fams.iter().find(|f| f.id == family_id).ok_or_else(|| format!("no existe la familia {family_id}"))?;
@@ -544,7 +544,7 @@ impl ImportSession {
         self.replan();
     }
 
-    /// Hashes de la sesión que pueden pedir miniatura (para validar `acervo://thumb`).
+    /// Hashes of the session that can request a thumbnail (to validate `acervo://thumb`).
     pub fn file_for_hash(&self) -> HashMap<String, usize> {
         self.analysis.analyzed.iter().enumerate().map(|(i, a)| (a.hash.to_hex(), i)).collect()
     }

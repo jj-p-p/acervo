@@ -1,12 +1,12 @@
-//! Configuración de la aplicación en `%APPDATA%\Acervo\config.json`: bibliotecas recientes y
-//! ajustes. Se escribe de forma atómica (temporal + reemplazo del propio archivo).
+//! Application configuration in `%APPDATA%\Acervo\config.json`: recent libraries and
+//! settings. It is written atomically (temporary + replacement of the file itself).
 
 use std::path::{Path, PathBuf};
 
 use acervo_core::model::RetentionPolicy;
 use serde::{Deserialize, Serialize};
 
-/// Máximo de bibliotecas recientes que se recuerdan.
+/// Maximum number of recent libraries remembered.
 pub const MAX_RECENT: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,8 +17,8 @@ pub struct Settings {
     pub face_device: String,
     pub faces_enabled: bool,
     pub import_threads: u32,
-    /// Preparar en segundo plano las copias compatibles de los videos que las necesitan
-    /// (ADR-0021). Desactivado por defecto: se preparan al abrir cada video.
+    /// Prepare in the background the compatible copies of the videos that need them
+    /// (ADR-0021). Off by default: they are prepared when each video is opened.
     #[serde(default)]
     pub video_proxies_background: bool,
 }
@@ -37,8 +37,8 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Valida y corrige valores fuera de rango que vengan de la interfaz o de un archivo
-    /// editado a mano. Devuelve error solo si la política es inválida.
+    /// Validates and corrects out-of-range values coming from the interface or from a
+    /// hand-edited file. It returns an error only if the policy is invalid.
     pub fn sanitized(mut self) -> Result<Self, String> {
         if !self.retention.is_valid() {
             return Err("la política de conservación debe ordenar los cuatro tipos sin repetir".into());
@@ -62,9 +62,9 @@ pub struct Config {
 }
 
 impl Config {
-    /// Lee la configuración. Un archivo ausente o dañado da la configuración por defecto
-    /// (nunca impide abrir la app). El dañado se aparta como `config.json.bad` en vez de
-    /// perderse al guardar (ADR-0024).
+    /// Reads the configuration. A missing or damaged file gives the default configuration
+    /// (it never prevents opening the app). The damaged one is set aside as `config.json.bad` instead of
+    /// being lost on save (ADR-0024).
     pub fn load(path: &Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
         let mut cfg: Config = match serde_json::from_str(&text) {
@@ -95,14 +95,14 @@ impl Config {
         {
             let mut f = std::fs::File::create(&tmp)?;
             std::io::Write::write_all(&mut f, &serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
-            // En el disco antes de reemplazar: un corte de luz no deja un archivo vacío.
+            // On disk before replacing: a power cut leaves no empty file.
             f.sync_all()?;
         }
-        // Reemplazar es correcto aquí: el archivo es de la app, no del usuario.
+        // Replacing is correct here: the file belongs to the app, not the user.
         std::fs::rename(&tmp, path)
     }
 
-    /// Pone `path` primero en recientes, sin duplicados (sin distinguir mayúsculas).
+    /// Puts `path` first in recents, without duplicates (case-insensitive).
     pub fn touch_recent(&mut self, path: &str) {
         let key = path.to_lowercase();
         self.recent_libraries.retain(|p| p.to_lowercase() != key);
@@ -117,8 +117,8 @@ pub fn config_path() -> PathBuf {
     base.join("Acervo").join("config.json")
 }
 
-/// `%LOCALAPPDATA%\com.kakas.acervo\registros`: registros de actividad por trabajo, junto
-/// al registro de diagnóstico (ADR-0017).
+/// `%LOCALAPPDATA%\com.kakas.acervo\registros`: per-job activity logs, next
+/// to the diagnostic log (ADR-0017).
 pub fn logs_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("com.kakas.acervo").join("registros")
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(Config::load(&p), Config::default());
         std::fs::write(&p, b"{ no es json").unwrap();
         assert_eq!(Config::load(&p), Config::default());
-        // El dañado no se pierde: queda aparte para revisarlo.
+        // The damaged one is not lost: it is set aside for inspection.
         assert_eq!(std::fs::read(p.with_extension("json.bad")).unwrap(), b"{ no es json");
         assert!(!p.exists());
     }

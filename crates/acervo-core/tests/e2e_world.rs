@@ -1,5 +1,5 @@
-//! Pista G2, escenarios 1, 2 y 8: el flujo completo scan → analyze → plan → execute sobre
-//! tres "discos" realistas, con los cinco ajustes rápidos de ADR-0016 y determinismo.
+//! Track G2, scenarios 1, 2 and 8: the full flow scan → analyze → plan → execute over
+//! three realistic "disks", with the five quick settings of ADR-0016 and determinism.
 
 mod e2e_support;
 
@@ -13,8 +13,8 @@ fn decisions(preset_name: &str) -> PlanDecisions {
     PlanDecisions { policy: preset(preset_name), ..Default::default() }
 }
 
-/// Importa en modo copiar con el ajuste dado y compara la biblioteca exacta (rutas y
-/// hashes) con lo esperado; los orígenes deben quedar intactos.
+/// Imports in copy mode with the given setting and compares the exact library (paths and
+/// hashes) with what is expected; the sources must stay intact.
 fn check_preset(preset_name: &str) {
     let w = World::new();
     let roots = build_world(&w);
@@ -68,7 +68,7 @@ fn clone_classes_and_summary_with_best_only() {
         (B_EXP1, ExclusionReason::Export),
         (B_EXP2, ExclusionReason::Export),
         (B_RES, ExclusionReason::Resized),
-        // Tres de las cuatro copias de A: se conserva la de ruta más corta.
+        // Three of the four copies of A: the one with the shortest path is kept.
         ("D1/DCIM/100MSDCF/IMG_0001.JPG", ExclusionReason::Duplicate),
         ("D2/respaldo/fotos viejas/foto.jpg", ExclusionReason::Duplicate),
         ("D3/WhatsApp/Media/IMG-20190312-WA0001.jpg", ExclusionReason::Duplicate),
@@ -101,14 +101,14 @@ fn clone_classes_and_summary_with_best_only() {
         .sum();
     assert_eq!(s.clone_bytes, clone_bytes);
 
-    // El huérfano nunca se importa.
+    // The orphan is never imported.
     for e in &flow.plan.entries {
         if rel_of(&w, &e.source).ends_with("huerfano.THM") {
             assert!(matches!(e.action, PlanAction::Exclude { .. }), "{:?}", e.action);
         }
     }
 
-    // Familias: B con 5 miembros y C1 con 2; maestro RAW primero; solo la mejor versión.
+    // Families: B with 5 members and C1 with 2; RAW master first; only the best version.
     let fams = acervo_core::plan::families(&flow.plan, &flow.analysis.analyzed, &flow.decisions);
     let mut sizes: Vec<usize> = fams.iter().map(|f| f.members.len()).collect();
     sizes.sort();
@@ -171,8 +171,8 @@ fn plan_is_identical_whatever_the_scan_order() {
 
 #[test]
 fn a_burst_jpeg_of_another_shot_is_not_an_export_of_the_neighbouring_raw() {
-    // Dos tomas de una ráfaga en el mismo segundo y con la misma imagen a la vista: la
-    // primera en RAW + JPG, la segunda solo en JPG. La segunda es otra foto y debe entrar.
+    // Two shots of a burst in the same second and with the same image to the eye: the
+    // first in RAW + JPG, the second only in JPG. The second is another photo and must enter.
     let w = World::new();
     let mut s1 = Shot::camera(d_burst(), 300);
     s1.variant = 1;
@@ -190,8 +190,8 @@ fn a_burst_jpeg_of_another_shot_is_not_an_export_of_the_neighbouring_raw() {
 
 #[test]
 fn forcing_the_only_kept_version_to_be_a_clone_is_ignored() {
-    // Con "solo la mejor", el RAW es lo único que se conserva de B: marcarlo a mano como clon
-    // dejaría la foto sin ninguna versión, así que el plan lo ignora (ADR-0016).
+    // With "solo la mejor", the RAW is the only thing kept of B: marking it by hand as a clone
+    // would leave the photo without any version, so the plan ignores it (ADR-0016).
     let w = World::new();
     let roots = build_world(&w);
     let base = analyze_and_plan(&w.lib, &w.thumbs, &roots, decisions("mejor"), &StdFs, &TestPlatform, None);

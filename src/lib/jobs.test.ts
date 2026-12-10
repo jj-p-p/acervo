@@ -26,7 +26,7 @@ test("etapa N de M solo en trabajos de varias etapas", () => {
   assert.deepEqual(stageStep({ job: "analyze", stage: "plan" }), { index: 5, count: 5 });
   assert.equal(stageStep({ job: "execute", stage: "execute" }), null);
   assert.equal(stageStep({ job: "release", stage: "stage" }), null);
-  // Etapa no prevista en un trabajo de varias etapas: no se inventa un número.
+  // Unforeseen stage in a multi-stage job: no number is invented.
   assert.equal(stageStep({ job: "analyze", stage: "recover" }), null);
 });
 

@@ -1,4 +1,4 @@
-// Panel de filtros con facetas (cámaras, personas, etiquetas, lugares).
+// Filter panel with facets (cameras, people, tags, places).
 
 import type { Facets, MediaKind } from "../../api/types.ts";
 import { Icon } from "../../components/Icon.tsx";

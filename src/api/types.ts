@@ -1,6 +1,6 @@
-// Contrato entre la interfaz y el backend Rust (src-tauri). Cada tipo tiene su espejo con
-// `#[serde(rename_all = "camelCase")]` en `src-tauri/src/dto.rs`. Cambiarlo exige
-// coordinar ambos lados.
+// Contract between the interface and the Rust backend (src-tauri). Each type has its mirror with
+// `#[serde(rename_all = "camelCase")]` in `src-tauri/src/dto.rs`. Changing it requires
+// coordinating both sides.
 
 export type MediaKind = "image" | "raw" | "video";
 export type Category = "dated" | "screenshot" | "undated";
@@ -21,9 +21,9 @@ export type ExclusionReason =
   | "near_duplicate_discarded"
   | "export"
   | "resized"
-  /** RAW descartado porque se conservó su JPG (ajuste "Solo el JPG"). */
+  /** RAW discarded because its JPG was kept ("Solo el JPG" setting). */
   | "raw_discarded"
-  /** Compañero de algo que quedó fuera: queda en su lugar y nunca se propone para eliminar. */
+  /** Companion of something left out: it stays in place and is never proposed for deletion. */
   | "companion_of_excluded"
   | "excluded_folder";
 export type CompanionKind = "sony_xml" | "thm" | "aae" | "xmp" | "srt" | "live_video";
@@ -32,18 +32,18 @@ export interface LibraryInfo {
   path: string;
   name: string;
   itemCount: number;
-  /** Informe de la recuperación al abrir, solo si hay algo que avisar (ADR-0024). */
+  /** Report of the recovery on open, only if there is something to warn about (ADR-0024). */
   recovery?: RecoveryReport | null;
 }
 
-/** Lo que la recuperación hizo al abrir la biblioteca (operaciones a medias). */
+/** What recovery did when opening the library (half-done operations). */
 export interface RecoveryReport {
   completed: number;
   failed: number;
   reverted: number;
   postponed: number;
   problems: Problem[];
-  /** Problemas graves: un original que ya no está y cuya copia falta o no coincide. */
+  /** Serious problems: an original that is no longer there and whose copy is missing or does not match. */
   alerts: Problem[];
 }
 
@@ -51,55 +51,55 @@ export interface AppState {
   library: LibraryInfo | null;
   recentLibraries: string[];
   version: string;
-  /** Hay un trabajo largo en curso (ADR-0024). */
+  /** There is a long job in progress (ADR-0024). */
   busy?: boolean;
-  /** Último avance del trabajo en curso, para retomarlo tras recargar la pantalla. */
+  /** Last progress of the job in progress, to resume it after reloading the screen. */
   busyJob?: JobProgress | null;
-  /** Hay un plan de importación en revisión en el backend. */
+  /** There is an import plan under review in the backend. */
   hasSession?: boolean;
 }
 
 export type VersionKind = "raw" | "camera_jpeg" | "export" | "resized";
-/** Tipo de una versión en la biblioteca: los de la política más las que genera la app (ADR-0022). */
+/** Kind of a version in the library: those of the policy plus those the app generates (ADR-0022). */
 export type LibraryVersionKind = VersionKind | "enhanced";
 export type KeepRule = "never" | "as_extra" | "always";
 
-/** Política de conservación de versiones (ADR-0016). */
+/** Version retention policy (ADR-0016). */
 export interface RetentionPolicy {
-  /** Los cuatro tipos sin repetir, de más a menos preferido. */
+  /** The four kinds without repetition, from most to least preferred. */
   priority: VersionKind[];
   raw: KeepRule;
   cameraJpeg: KeepRule;
   export: KeepRule;
   resized: KeepRule;
-  /** null = sin límite. */
+  /** null = no limit. */
   maxExtras: number | null;
 }
 
 export interface Settings {
-  /** Política por defecto para nuevas importaciones. */
+  /** Default policy for new imports. */
   retention: RetentionPolicy;
   theme: "system" | "light" | "dark";
-  /** "auto" usa la GPU si existe. */
+  /** "auto" uses the GPU if there is one. */
   faceDevice: "auto" | "cpu";
-  /** Detección de caras en segundo plano activada. */
+  /** Face detection in the background enabled. */
   facesEnabled: boolean;
   importThreads: number;
-  /** Preparar en segundo plano las copias compatibles de los videos (ADR-0021). */
+  /** Prepare in the background the compatible copies of videos (ADR-0021). */
   videoProxiesBackground: boolean;
 }
 
-// ---------------------------------------------------------------- biblioteca
+// ---------------------------------------------------------------- library
 
 export interface MediaQuery {
-  /** "AAAA-MM-DD", inclusivo. */
+  /** "YYYY-MM-DD", inclusive. */
   dateFrom?: string;
   dateTo?: string;
   kinds?: MediaKind[];
   categories?: Category[];
-  /** "Marca Modelo" tal como lo devuelve `facets`. */
+  /** "Make Model" as returned by `facets`. */
   cameras?: string[];
-  /** Todos deben estar presentes. */
+  /** All must be present. */
   tagIds?: number[];
   personIds?: number[];
   country?: string;
@@ -107,10 +107,10 @@ export interface MediaQuery {
   minRating?: number;
   favorite?: boolean;
   hasGps?: boolean;
-  /** Busca en nombre, ruta original, descripción, etiquetas, personas y lugar. */
+  /** Searches in name, original path, description, tags, people and place. */
   text?: string;
   sort?: "date_desc" | "date_asc" | "added_desc";
-  /** Mostrar una sola tarjeta por familia de versiones (la del maestro). */
+  /** Show a single card per version family (the master's). */
   groupVersions?: boolean;
   offset: number;
   limit: number;
@@ -119,9 +119,9 @@ export interface MediaQuery {
 export interface ItemSummary {
   id: number;
   kind: MediaKind;
-  /** Hash hex del contenido, para `acervo://thumb/<hash>`. */
+  /** Hex hash of the content, for `acervo://thumb/<hash>`. */
   hash: string;
-  /** "AAAA-MM-DD hh:mm:ss" o null si no tiene fecha. */
+  /** "YYYY-MM-DD hh:mm:ss" or null if it has no date. */
   capture: string | null;
   width: number | null;
   height: number | null;
@@ -130,7 +130,7 @@ export interface ItemSummary {
   favorite: boolean;
   durationMs: number | null;
   name: string;
-  /** Familia de versiones (ADR-0016) y cuántas versiones tiene en la biblioteca. */
+  /** Version family (ADR-0016) and how many versions it has in the library. */
   familyId: number | null;
   versionCount: number;
   versionKind: LibraryVersionKind | null;
@@ -148,7 +148,7 @@ export interface MonthBucket {
 }
 
 export interface Facet {
-  /** Valor para el filtro: id numérico (etiquetas, personas) o texto (cámara, país). */
+  /** Value for the filter: numeric id (tags, people) or text (camera, country). */
   value: string;
   label: string;
   count: number;
@@ -165,7 +165,7 @@ export interface Facets {
 
 export interface FaceBox {
   id: number;
-  /** Normalizados 0-1 respecto de la imagen orientada. */
+  /** Normalized 0-1 relative to the oriented image. */
   x: number;
   y: number;
   w: number;
@@ -173,7 +173,7 @@ export interface FaceBox {
   personId: number | null;
   personName: string | null;
   suggested: boolean;
-  /** Instante del fotograma (ms) si la cara es de un video; la caja es relativa a ese fotograma. */
+  /** Instant of the frame (ms) if the face is from a video; the box is relative to that frame. */
   frameMs: number | null;
 }
 
@@ -206,25 +206,25 @@ export interface ItemDetail extends ItemSummary {
   companions: Companion[];
   originalPath: string;
   importedAt: string;
-  /** El formato suele reproducirse con <video> (orientativo; el visor usa `videoPlayback`). */
+  /** The format is usually played with <video> (indicative; the viewer uses `videoPlayback`). */
   playable: boolean;
-  /** Versiones de la misma toma en la biblioteca (incluida esta). */
+  /** Versions of the same shot in the library (including this one). */
   versions: { id: number; kind: LibraryVersionKind | null; name: string; master: boolean }[];
 }
 
-/** Estado de la copia compatible de un video (ADR-0021). */
+/** State of a video's compatible copy (ADR-0021). */
 export interface ProxyStatus {
   state: "none" | "running" | "ready" | "failed";
-  /** Fracción hecha (0..1); negativa si no se conoce. */
+  /** Fraction done (0..1); negative if unknown. */
   progress: number;
   error: string | null;
 }
 
-/** Cómo reproducir un video en el visor (ADR-0021). */
+/** How to play a video in the viewer (ADR-0021). */
 export interface VideoPlayback {
-  /** direct: el original; proxy: hace falta la copia compatible; unsupported: ni lo uno ni lo otro. */
+  /** direct: the original; proxy: the compatible copy is needed; unsupported: neither one nor the other. */
   mode: "direct" | "proxy" | "unsupported";
-  /** Por qué necesita copia o por qué no se puede (para mostrar). */
+  /** Why it needs a copy or why it cannot be played (to display). */
   reason: string | null;
   proxy: ProxyStatus;
 }
@@ -239,8 +239,8 @@ export interface ItemPatch {
 
 export type DateAdjustment =
   | { kind: "shift"; seconds: number }
-  | { kind: "set"; date: string /* "AAAA-MM-DD hh:mm:ss" */ }
-  /** La fecha del nombre original del archivo (con hora si la trae; si no, a las 00:00:00). */
+  | { kind: "set"; date: string /* "YYYY-MM-DD hh:mm:ss" */ }
+  /** The date of the file's original name (with time if it carries one; otherwise, at 00:00:00). */
   | { kind: "from_name" };
 
 export interface AdjustPreview {
@@ -262,7 +262,7 @@ export interface Problem {
   error: string;
 }
 
-// ---------------------------------------------------------------- importación
+// ---------------------------------------------------------------- import
 
 export interface PlanSummary {
   scanned: number;
@@ -273,7 +273,7 @@ export interface PlanSummary {
   alreadyInLibrary: number;
   rawTwins: number;
   rawDiscarded: number;
-  /** Compañeros de algo que quedó fuera: quedan en su lugar y nunca se eliminan. */
+  /** Companions of something left out: they stay in place and are never deleted. */
   companionsExcluded: number;
   exports: number;
   resized: number;
@@ -291,7 +291,7 @@ export interface PlanSummary {
 
 export interface SourceFolder {
   path: string;
-  /** Medios encontrados directamente o debajo de esta carpeta. */
+  /** Media found directly or below this folder. */
   count: number;
   excluded: boolean;
 }
@@ -302,7 +302,7 @@ export interface PlanView {
   sources: string[];
   summary: PlanSummary;
   folders: SourceFolder[];
-  /** Bytes a escribir y libres en el volumen de la biblioteca. */
+  /** Bytes to write and free on the library volume. */
   bytesNeeded: number;
   bytesFree: number;
   errors: number;
@@ -326,14 +326,14 @@ export interface PlanRow {
   size: number;
   hash: string;
   kind: MediaKind | null;
-  /** Destino relativo si entra, o null. */
+  /** Relative destination if it enters, or null. */
   dest: string | null;
   capture: string | null;
   dateSource: DateSource | null;
   reason: ExclusionReason | null;
-  /** Ruta del archivo que sí entra (duplicados, gemelos). */
+  /** Path of the file that does enter (duplicates, twins). */
   keeper: string | null;
-  /** Sugerencia de fecha (modificación) para los sin fecha. */
+  /** Date suggestion (modification) for those without a date. */
   suggestion: string | null;
   error: string | null;
 }
@@ -355,7 +355,7 @@ export interface NearGroupView {
   members: NearMember[];
 }
 
-/** Familia de una foto: todas sus versiones, el maestro primero (ADR-0015/0016). */
+/** Family of a photo: all its versions, the master first (ADR-0015/0016). */
 export interface CloneFamily {
   id: number;
   members: FamilyMember[];
@@ -372,13 +372,13 @@ export interface FamilyMember {
   camera: string | null;
   software: string | null;
   kind: VersionKind;
-  /** Es el maestro de la familia. */
+  /** It is the master of the family. */
   master: boolean;
-  /** Se conserva (maestro o versión extra) según la política y las decisiones manuales. */
+  /** It is kept (master or extra version) according to the policy and the manual decisions. */
   kept: boolean;
-  /** El estado viene de una decisión manual y no de la política. */
+  /** The state comes from a manual decision and not from the policy. */
   manual: boolean;
-  /** Si no se conserva: clase de clon. */
+  /** If not kept: clone class. */
   reason: ExclusionReason | null;
 }
 
@@ -389,9 +389,9 @@ export interface ImportReport {
   bytes: number;
   failed: Problem[];
   cancelled: boolean;
-  /** Modo mover entre discos: orígenes quitados tras verificar su copia byte a byte. */
+  /** Move-between-disks mode: sources removed after verifying their copy byte by byte. */
   sourcesRemoved: number;
-  /** Modo mover entre discos: importados cuyo origen quedó en su lugar, con el motivo. */
+  /** Move-between-disks mode: imported files whose source was left in place, with the reason. */
   sourcesKept: Problem[];
 }
 
@@ -412,7 +412,7 @@ export interface UndoReport {
   problems: Problem[];
 }
 
-// ---------------------------------------------------------------- personas
+// ---------------------------------------------------------------- people
 
 export interface Person {
   id: number;
@@ -425,7 +425,7 @@ export interface FaceRef {
   id: number;
   itemId: number;
   score: number;
-  /** Instante del fotograma (ms) si la cara es de un video. */
+  /** Instant of the frame (ms) if the face is from a video. */
   frameMs: number | null;
 }
 
@@ -445,7 +445,7 @@ export interface FacesStatus {
   error: string | null;
 }
 
-// ---------------------------------------------------------------- eventos
+// ---------------------------------------------------------------- events
 
 export type JobStage =
   | "scan"
@@ -464,42 +464,42 @@ export type JobStage =
   | "verify"
   | "enhance";
 
-/** Evento `job-progress`. */
+/** `job-progress` event. */
 export interface JobProgress {
   job: "analyze" | "execute" | "undo" | "faces" | "thumbs" | "adjust" | "release" | "verify" | "enhance";
   stage: JobStage;
   done: number;
   total: number;
   detail: string | null;
-  /** Bytes procesados y total de la etapa; 0 si la etapa no mide bytes. */
+  /** Bytes processed and total of the stage; 0 if the stage does not measure bytes. */
   bytesDone: number;
   bytesTotal: number;
-  /** El trabajo está en pausa (ADR-0017). Ausente equivale a false. */
+  /** The job is paused (ADR-0017). Absent is equivalent to false. */
   paused?: boolean;
 }
 
-/** Línea del registro de actividad (ADR-0017). */
+/** Activity log line (ADR-0017). */
 export interface LogLine {
-  /** Milisegundos Unix. */
+  /** Unix milliseconds. */
   t: number;
   level: "info" | "warn" | "error";
   text: string;
 }
 
-/** Evento `job-log`: un lote de líneas de un trabajo. */
+/** `job-log` event: a batch of lines of a job. */
 export interface LogBatch {
   job: JobProgress["job"];
   lines: LogLine[];
 }
 
-// ---------------------------------------------------------------- liberar espacio (ADR-0014)
+// ---------------------------------------------------------------- free space (ADR-0014)
 
-/** in_library: originales ya copiados (modo copiar). El resto son clases de clon (ADR-0015). */
+/** in_library: originals already copied (copy mode). The rest are clone classes (ADR-0015). */
 export type ReleaseClass =
   | "in_library"
   | "duplicates"
   | "raw_twins"
-  /** RAW descartados porque se conservó su JPG. */
+  /** RAW discarded because their JPG was kept. */
   | "raw_discarded"
   | "exports"
   | "resized"
@@ -512,10 +512,10 @@ export interface ReleaseClassSummary {
 }
 
 export interface ReleaseOverview {
-  /** Lote de importación del que salen los candidatos. */
+  /** Import batch the candidates come from. */
   importBatchId: number;
   classes: ReleaseClassSummary[];
-  /** Bytes por clase y disco ("D:\\"); la interfaz suma solo las clases elegidas. */
+  /** Bytes per class and disk ("D:\\"); the interface adds only the chosen classes. */
   perVolume: { class: ReleaseClass; volume: string; bytes: number }[];
 }
 
@@ -523,23 +523,23 @@ export interface ReleaseCandidate {
   original: string;
   size: number;
   class: ReleaseClass;
-  /** Hash del original, para su miniatura. */
+  /** Hash of the original, for its thumbnail. */
   hash: string;
-  /** Lo que se conserva en la biblioteca (para revisar lado a lado gemelos y parecidas). */
+  /** What is kept in the library (to review twins and look-alikes side by side). */
   keeperItemId: number;
   keeperHash: string;
 }
 
-/** Clones de un mismo maestro, para revisarlos juntos. */
+/** Clones of the same master, to review them together. */
 export interface ReleaseGroup {
   keeperItemId: number;
   keeperHash: string;
-  /** Ruta del maestro en la biblioteca (relativa, con `/`). */
+  /** Path of the master in the library (relative, with `/`). */
   keeperRel: string;
   clones: ReleaseCandidate[];
 }
 
-/** Lote de liberación con archivos preparados esperando confirmación o ya eliminados. */
+/** Release batch with staged files awaiting confirmation or already deleted. */
 export interface ReleasePending {
   releaseBatchId: number;
   importBatchId: number;
@@ -550,7 +550,7 @@ export interface ReleasePending {
 }
 
 export interface ReleaseReport {
-  /** Lote de liberación (para deshacer la preparación o eliminar). */
+  /** Release batch (to undo the staging or delete). */
   releaseBatchId: number;
   staged: number;
   deleted: number;
@@ -559,13 +559,13 @@ export interface ReleaseReport {
   cancelled: boolean;
 }
 
-// ---------------------------------------------------------------- verificar biblioteca (ADR-0019)
+// ---------------------------------------------------------------- verify library (ADR-0019)
 
-/** missing: no está en su ruta; mismatch: su contenido no es el importado; unreadable: no se pudo leer. */
+/** missing: it is not at its path; mismatch: its content is not the imported one; unreadable: it could not be read. */
 export type VerifyIssue = "missing" | "mismatch" | "unreadable";
 
 export interface VerifyProblem {
-  /** Ruta relativa a la biblioteca (separador `/`). */
+  /** Path relative to the library (separator `/`). */
   relPath: string;
   issue: VerifyIssue;
   companion: boolean;
@@ -581,23 +581,23 @@ export interface VerifyReport {
   cancelled: boolean;
 }
 
-// ------------------------------------------------------------------ mejorar videos (ADR-0022)
+// ------------------------------------------------------------------ improve videos (ADR-0022)
 
 export type EnhanceSize = "double" | "hd1080" | "uhd2160";
 export type EnhanceCodec = "h264" | "hevc";
 export type EnhanceDenoise = "off" | "low" | "high";
 
-/** Lo que pide el usuario al mejorar videos. */
+/** What the user asks for when enhancing videos. */
 export interface EnhanceOptions {
   size: EnhanceSize;
   codec: EnhanceCodec;
   deinterlace: boolean;
   denoise: EnhanceDenoise;
-  /** Usar la superresolución RTX (NVIDIA) o Intel si el equipo la tiene. */
+  /** Use RTX (NVIDIA) or Intel super resolution if the machine has it. */
   superResolution: boolean;
 }
 
-/** Cómo se agranda la imagen. `model` es el lugar reservado para un modelo ONNX. */
+/** How the image is enlarged. `model` is the reserved place for an ONNX model. */
 export type Upscaler =
   | { kind: "rtx_vsr" }
   | { kind: "intel_vsr" }
@@ -605,7 +605,7 @@ export type Upscaler =
   | { kind: "model"; name: string; factor: number }
   | { kind: "none" };
 
-/** Lo que puede hacer este equipo. */
+/** What this machine can do. */
 export interface EnhanceCaps {
   gpu: string;
   vendor: "nvidia" | "intel" | "amd" | "other" | null;

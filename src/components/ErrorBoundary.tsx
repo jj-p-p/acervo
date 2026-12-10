@@ -6,11 +6,11 @@ interface State {
 
 interface Props {
   children: ReactNode;
-  /** Dentro de una vista: el error ocupa solo esa vista y el resto de la app sigue (ADR-0024). */
+  /** Inside a view: the error takes up only that view and the rest of the app keeps going (ADR-0024). */
   inline?: boolean;
 }
 
-/** Si una vista falla al renderizar, se muestra el error y cómo seguir. */
+/** If a view fails to render, the error is shown along with how to continue. */
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null };
 

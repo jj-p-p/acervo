@@ -1,4 +1,4 @@
-// Componentes pequeños reutilizables: diálogo, barra de progreso, estrellas, vacío.
+// Small reusable components: dialog, progress bar, stars, empty state.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon.tsx";
@@ -15,7 +15,7 @@ interface DialogProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  /** Mientras es falso, Esc y el clic fuera no cierran (operación en curso). */
+  /** While false, Esc and clicking outside do not close (operation in progress). */
   dismissable?: boolean;
 }
 
@@ -95,14 +95,14 @@ export function ProgressBar({ ratio, label }: { ratio: number | null; label?: st
 }
 
 /**
- * Sigue un trabajo y devuelve su porcentaje y tiempo restante. Se refresca cada segundo para
- * que el tiempo transcurrido avance aunque no lleguen eventos.
+ * Follows a job and returns its percentage and remaining time. It refreshes every second so
+ * that elapsed time advances even if no events arrive.
  */
 export function useEta(progress: JobProgress | null): EtaView | null {
   const state = useRef(newEta());
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    // Sin progreso (trabajo nuevo o terminado) se empieza de cero.
+    // Without progress (new or finished job) it starts from zero.
     if (progress) observe(state.current, progress, Date.now());
     else state.current = newEta();
   }, [progress]);
@@ -114,10 +114,10 @@ export function useEta(progress: JobProgress | null): EtaView | null {
 }
 
 /**
- * Avance de un trabajo: etapa ("Etapa 2 de 5 · …"), porcentaje, tiempo restante y hora de fin,
- * archivo en curso, velocidad y transcurrido. El archivo en curso ocupa una sola línea de
- * altura fija con puntos suspensivos: un nombre largo nunca empuja los controles hacia abajo.
- * A los lectores de pantalla solo se anuncian los cambios de etapa, no cada archivo.
+ * Progress of a job: stage ("Etapa 2 de 5 · …"), percentage, remaining time and end time,
+ * current file, speed and elapsed. The current file takes a single line of
+ * fixed height with an ellipsis: a long name never pushes the controls down.
+ * Screen readers are only told of stage changes, not each file.
  */
 export function JobProgressView({ progress, fallback, mode }: { progress: JobProgress | null; fallback: string; mode?: "copy" | "move" | null }) {
   const eta = useEta(progress);
@@ -226,7 +226,7 @@ export function Loading({ label = "Cargando" }: { label?: string }) {
   );
 }
 
-/** Paginador: Anterior · Página N de M · Siguiente. `page` empieza en 0. */
+/** Pager: Previous · Page N of M · Next. `page` starts at 0. */
 export function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (p: number) => void }) {
   if (pages <= 1) return null;
   return (

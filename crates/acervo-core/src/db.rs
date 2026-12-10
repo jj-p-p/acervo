@@ -1,8 +1,8 @@
-//! Base de datos de la biblioteca (`<Biblioteca>/.acervo/acervo.db`, ADR-0007 y ADR-0008).
+//! Library database (`<Library>/.acervo/acervo.db`, ADR-0007 and ADR-0008).
 //!
-//! SQLite en modo WAL con `synchronous=FULL` y claves foráneas activas. El esquema se
-//! migra con `user_version`. La conexión vive tras un `Mutex` para que `Library` sea
-//! `Send + Sync`; cada operación toma el candado el tiempo justo.
+//! SQLite in WAL mode with `synchronous=FULL` and foreign keys enabled. The schema is
+//! migrated with `user_version`. The connection lives behind a `Mutex` so that `Library` is
+//! `Send + Sync`; each operation holds the lock only as long as needed.
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -17,7 +17,7 @@ use crate::model::{
 
 pub mod faces;
 
-/// Error del núcleo en persistencia y ejecución.
+/// Core error in persistence and execution.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("error de la base de datos: {0}")]
@@ -28,11 +28,11 @@ pub enum Error {
     Invalid(String),
     #[error("espacio insuficiente: se necesitan {needed} bytes y hay {free} libres")]
     NoSpace { needed: u64, free: u64 },
-    /// Otra instancia (esta app u otro proceso) tiene abierta la biblioteca (ADR-0024).
+    /// Another instance (this app or another process) has the library open (ADR-0024).
     #[error("la biblioteca {0} ya está abierta en otra ventana de Acervo o todavía se está cerrando; espera unos segundos y vuelve a intentarlo")]
     Locked(String),
-    /// Error grave a mitad de una importación, con el lote ya empezado (ADR-0024). Lo hecho
-    /// quedó en el diario; el plan no se puede volver a ejecutar tal cual.
+    /// Serious error in the middle of an import, with the batch already started (ADR-0024). What was done
+    /// is in the journal; the plan cannot be executed again as is.
     #[error("la importación se interrumpió por un error grave ({cause}); lo ya hecho quedó registrado en el lote {batch}{}", interrupted_tail(*.recovered))]
     Interrupted { batch: i64, cause: String, recovered: bool },
 }
@@ -47,38 +47,38 @@ fn interrupted_tail(recovered: bool) -> &'static str {
     }
 }
 
-/// Estados de `items.thumb_state` y `items.faces_state` (trabajo en segundo plano).
+/// States of `items.thumb_state` and `items.faces_state` (background work).
 pub const WORK_PENDING: i64 = 0;
 pub const WORK_DONE: i64 = 1;
 pub const WORK_FAILED: i64 = 2;
-/// El trabajador lo está procesando: se anota (y se confirma) antes de decodificar, para que
-/// un cierre abrupto en un códec no lo reintente en cada arranque (ADR-0024).
+/// The worker is processing it: it is noted (and committed) before decoding, so that
+/// an abrupt shutdown inside a codec does not retry it on every startup (ADR-0024).
 pub const WORK_IN_PROGRESS: i64 = 3;
 
-/// Versión del esquema que entiende este código.
+/// Schema version understood by this code.
 pub const SCHEMA_VERSION: i64 = 7;
 
-/// v2: lo que el plan necesita para reconocer clones de un maestro que ya está en la
-/// biblioteca en una importación posterior (ADR-0015): captura EXIF con subsegundo y medidas
-/// de la miniatura. Los ítems anteriores se completan con lo que ya se sabe.
-/// Índices de las consultas de Eliminar clones: sin ellos, una importación grande tardaba
-/// minutos en armar la lista con la base bloqueada.
+/// v2: what the plan needs to recognize clones of a master already in the
+/// library in a later import (ADR-0015): EXIF capture with subsecond and thumbnail
+/// measurements. Earlier items are completed with what is already known.
+/// Indexes for the Delete clones queries: without them, a large import took
+/// minutes to build the list with the database locked.
 const MIGRATION_3: &str = r#"
 CREATE INDEX IF NOT EXISTS items_batch_original ON items (batch_id, original_path);
 CREATE INDEX IF NOT EXISTS ops_src ON ops (src);
 CREATE INDEX IF NOT EXISTS excluded_batch_reason ON excluded (batch_id, reason);
 "#;
 
-/// Índice de la salvaguarda de Eliminar clones, que busca cada archivo preparado por su
-/// destino: sin él, cada eliminación recorría todas las operaciones del lote.
+/// Index for the Delete clones safeguard, which looks up each staged file by its
+/// destination: without it, each deletion scanned all the operations of the batch.
 const MIGRATION_6: &str = r#"
 CREATE INDEX IF NOT EXISTS ops_batch_dst ON ops (batch_id, dst);
 "#;
 
-/// Índice de "¿ya se eliminó este archivo preparado?" (lista de liberaciones pendientes y
-/// archivos por eliminar): sin él, cada archivo preparado recorría todo su lote.
-/// El de la salvaguarda pasa a incluir el tipo: con dos índices de igual prefijo el
-/// planificador podía elegir el que no busca por destino.
+/// Index for "was this staged file already deleted?" (list of pending releases and
+/// files to delete): without it, each staged file scanned its whole batch.
+/// The safeguard's index now includes the kind: with two indexes of equal prefix the
+/// planner could pick the one that does not search by destination.
 const MIGRATION_7: &str = r#"
 DROP INDEX IF EXISTS ops_batch_dst;
 CREATE INDEX IF NOT EXISTS ops_batch_kind_dst ON ops (batch_id, kind, dst);
@@ -96,10 +96,10 @@ UPDATE items SET thumb_w = CASE WHEN orientation BETWEEN 5 AND 8 THEN height ELS
  WHERE width IS NOT NULL AND height IS NOT NULL;
 "#;
 
-/// v4: caras en videos y asignación automática (ADR-0020). `frame_ms` es el instante del
-/// fotograma de donde salió la cara (NULL en fotos); `auto_assigned` marca las caras que el
-/// trabajador asignó solo a una persona. Las versiones anteriores marcaban los videos como
-/// procesados sin mirarlos: vuelven a la cola los que no tienen caras.
+/// v4: faces in videos and automatic assignment (ADR-0020). `frame_ms` is the instant of the
+/// frame the face came from (NULL for photos); `auto_assigned` marks the faces the
+/// worker assigned to a person on its own. Earlier versions marked videos as
+/// processed without looking at them: those without faces go back to the queue.
 const MIGRATION_4: &str = r#"
 ALTER TABLE faces ADD COLUMN frame_ms INTEGER;
 ALTER TABLE faces ADD COLUMN auto_assigned INTEGER NOT NULL DEFAULT 0;
@@ -109,12 +109,12 @@ UPDATE items SET faces_state = 0
 "#;
 
 
-/// v5: versiones mejoradas de videos (ADR-0022). Amplía tres restricciones `CHECK`: el tipo
-/// de versión `enhanced`, el lote `enhance` y la operación `generate` (archivo que genera la
-/// app). SQLite no altera restricciones; se sigue el procedimiento documentado para quitarlas
-/// o ampliarlas (`writable_schema`, sección 7 de "ALTER TABLE"): se reescribe el SQL de cada
-/// tabla, se sube `schema_version` y se verifica la integridad, todo en la transacción de la
-/// migración. Las filas existentes cumplen la restricción nueva (es más amplia).
+/// v5: enhanced versions of videos (ADR-0022). Widens three `CHECK` constraints: the version
+/// kind `enhanced`, the batch `enhance` and the operation `generate` (a file the
+/// app generates). SQLite does not alter constraints; the documented procedure for removing
+/// or widening them is followed (`writable_schema`, section 7 of "ALTER TABLE"): the SQL of each
+/// table is rewritten, `schema_version` is bumped and integrity is verified, all in the
+/// migration transaction. Existing rows satisfy the new constraint (it is wider).
 const MIGRATION_5: [(&str, &str, &str); 3] = [
     ("items", "'export', 'resized'))", "'export', 'resized', 'enhanced'))"),
     ("batches", "'import', 'adjust', 'release'))", "'import', 'adjust', 'release', 'enhance'))"),
@@ -316,26 +316,26 @@ CREATE TABLE settings (
 );
 "#;
 
-/// Conexión a la base de una biblioteca.
+/// Connection to a library's database.
 pub struct Db {
     conn: Mutex<Connection>,
 }
 
 impl Db {
-    /// Abre (o crea) la base en `path` y aplica las migraciones pendientes.
+    /// Opens (or creates) the database at `path` and applies the pending migrations.
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         Self::init(conn)
     }
 
-    /// Base en memoria, para pruebas.
+    /// In-memory database, for tests.
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
 
     fn init(mut conn: Connection) -> Result<Self> {
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
-        // `journal_mode` devuelve una fila; en memoria queda en "memory", y está bien.
+        // `journal_mode` returns a row; in memory it stays at "memory", and that is fine.
         let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -343,18 +343,18 @@ impl Db {
         Ok(Self { conn: Mutex::new(conn) })
     }
 
-    /// Toma la conexión. Un pánico previo con el candado tomado no invalida la base
-    /// (SQLite garantiza la atomicidad), así que se recupera el guardia envenenado.
+    /// Takes the connection. A previous panic with the lock held does not invalidate the database
+    /// (SQLite guarantees atomicity), so the poisoned guard is recovered.
     pub fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ejecuta `f` en una transacción cuyo cierre no espera al disco (`synchronous=NORMAL`
-    /// solo para ella; ADR-0023). En WAL la base nunca queda inconsistente, pero un corte de
-    /// luz puede deshacer esta transacción: úsese SOLO para marcar como hecha una operación
-    /// cuyo resultado la recuperación vuelve a comprobar en el disco (una operación
-    /// pendiente se da por hecha si el disco lo confirma). La siguiente transacción normal
-    /// lleva también esta al disco.
+    /// Runs `f` in a transaction whose commit does not wait for the disk (`synchronous=NORMAL`
+    /// only for it; ADR-0023). In WAL the database never becomes inconsistent, but a power
+    /// cut may undo this transaction: use it ONLY to mark as done an operation
+    /// whose result recovery checks again on disk (a pending
+    /// operation is considered done if the disk confirms it). The next normal transaction
+    /// also brings this one to disk.
     pub fn relaxed_tx<T>(&self, f: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T>) -> Result<T> {
         let mut conn = self.conn();
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -364,7 +364,7 @@ impl Db {
             tx.commit()?;
             Ok(v)
         })();
-        // Siempre vuelve a FULL, también si la transacción falló.
+        // Always goes back to FULL, also if the transaction failed.
         let restored = conn.pragma_update(None, "synchronous", "FULL");
         let v = result?;
         restored?;
@@ -387,20 +387,20 @@ impl Db {
         Ok(())
     }
 
-    /// Cantidad de ítems visibles (sin los pendientes).
+    /// Number of visible items (excluding pending ones).
     pub fn item_count(&self) -> Result<u64> {
         let n: i64 =
             self.conn().query_row("SELECT COUNT(*) FROM items WHERE pending = 0", [], |r| r.get(0))?;
         Ok(n as u64)
     }
 
-    /// Ítems cuyo estado de caras es `state` (0 = pendiente): primero las fotos y después los
-    /// videos (cuestan una docena de fotos cada uno, ADR-0020), por id ascendente.
+    /// Items whose faces state is `state` (0 = pending): photos first and then
+    /// videos (each costs a dozen photos, ADR-0020), by ascending id.
     pub fn items_by_faces_state(&self, state: i64, limit: u32) -> Result<Vec<WorkItem>> {
         self.work_items(WorkColumn::Faces, state, limit)
     }
 
-    /// Ítems cuyo estado de miniatura es `state` (0 = pendiente), por id ascendente.
+    /// Items whose thumbnail state is `state` (0 = pending), by ascending id.
     pub fn items_by_thumb_state(&self, state: i64, limit: u32) -> Result<Vec<WorkItem>> {
         self.work_items(WorkColumn::Thumb, state, limit)
     }
@@ -425,7 +425,7 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Cantidad de ítems por estado de caras: (pendientes, terminados).
+    /// Number of items by faces state: (pending, finished).
     pub fn faces_progress(&self) -> Result<(u64, u64)> {
         let conn = self.conn();
         let pending: i64 = conn.query_row(
@@ -443,8 +443,8 @@ impl Db {
         Ok(())
     }
 
-    /// Marca como fallidas las miniaturas y caras que quedaron "en curso"
-    /// ([`WORK_IN_PROGRESS`]) por un cierre abrupto. Devuelve cuántas cambió.
+    /// Marks as failed the thumbnails and faces left "in progress"
+    /// ([`WORK_IN_PROGRESS`]) by an abrupt shutdown. Returns how many it changed.
     pub fn fail_interrupted_work(&self) -> Result<usize> {
         let conn = self.conn();
         let a = conn.execute(
@@ -463,7 +463,7 @@ impl Db {
         Ok(())
     }
 
-    /// Asigna el lugar (geocodificación inversa) de un ítem.
+    /// Assigns the place (reverse geocoding) of an item.
     pub fn set_place(
         &self,
         item_id: i64,
@@ -479,7 +479,7 @@ impl Db {
         Ok(())
     }
 
-    /// Ítems con GPS y sin lugar asignado: (id, lat, lon).
+    /// Items with GPS and no assigned place: (id, lat, lon).
     pub fn items_without_place(&self, limit: u32) -> Result<Vec<(i64, f64, f64)>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -514,7 +514,7 @@ impl WorkColumn {
     }
 }
 
-/// Ítem para los trabajos en segundo plano (miniaturas, caras).
+/// Item for background jobs (thumbnails, faces).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkItem {
     pub id: i64,
@@ -523,9 +523,9 @@ pub struct WorkItem {
     pub kind: MediaKind,
 }
 
-/// Copia completa y consistente de la base (`VACUUM INTO`) junto a ella, antes de migrar una
-/// biblioteca existente: `<base>.respaldo-v<N>`, con `N` la versión de antes. Si ya existe, se
-/// conserva la primera. Una base en memoria no se respalda.
+/// Full and consistent copy of the database (`VACUUM INTO`) next to it, before migrating an
+/// existing library: `<base>.respaldo-v<N>`, with `N` the previous version. If it already exists, the
+/// first one is kept. An in-memory database is not backed up.
 fn backup_before_migrating(conn: &Connection, version: i64) -> Result<()> {
     let Some(path) = conn.path().filter(|p| !p.is_empty()) else { return Ok(()) };
     let backup = format!("{path}.respaldo-v{version}");
@@ -591,9 +591,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-// ------------------------------------------------------------------ conversiones
+// ------------------------------------------------------------------ conversions
 
-/// Fecha y hora actuales en UTC, ISO 8601 (`2026-10-27T12:00:00Z`).
+/// Current date and time in UTC, ISO 8601 (`2026-10-27T12:00:00Z`).
 pub fn now_iso() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let dt = DateTime::from_unix(secs);
@@ -603,12 +603,12 @@ pub fn now_iso() -> String {
     )
 }
 
-/// `AAAA-MM-DD hh:mm:ss`, la forma en que la base guarda las fechas de captura.
+/// `YYYY-MM-DD hh:mm:ss`, the form in which the database stores capture dates.
 pub fn fmt_capture(dt: &DateTime) -> String {
     dt.to_string()
 }
 
-/// Inversa estricta de [`fmt_capture`]; también acepta `T` como separador.
+/// Strict inverse of [`fmt_capture`]; also accepts `T` as separator.
 pub fn parse_capture(s: &str) -> Option<DateTime> {
     let b = s.as_bytes();
     if b.len() != 19
@@ -774,7 +774,7 @@ pub fn reason_str(r: ExclusionReason) -> &'static str {
     }
 }
 
-/// Raíz de una ruta relativa: sin la extensión del nombre (`2019/03/a.arw` → `2019/03/a`).
+/// Stem of a relative path: without the name's extension (`2019/03/a.arw` → `2019/03/a`).
 pub fn rel_stem(rel: &str) -> &str {
     let name_start = rel.rfind('/').map(|i| i + 1).unwrap_or(0);
     match rel[name_start..].rfind('.') {
@@ -797,7 +797,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(sync(&db), 2, "vuelve a FULL");
-        // Un error dentro deshace la transacción y también vuelve a FULL.
+        // An error inside undoes the transaction and also goes back to FULL.
         let err = db.relaxed_tx(|tx| {
             tx.execute("INSERT INTO settings (key, value) VALUES ('b', '2')", [])?;
             Err::<(), _>(super::Error::Invalid("falla".into()))
@@ -805,7 +805,7 @@ mod tests {
         assert!(err.is_err());
         assert_eq!(sync(&db), 2);
         drop(db);
-        // Lo confirmado está en la base al reabrir; lo fallido no.
+        // What was committed is in the database on reopening; what failed is not.
         let db = super::Db::open(&dir.path().join("a.db")).unwrap();
         assert_eq!(db.setting("a").unwrap().as_deref(), Some("1"));
         assert_eq!(db.setting("b").unwrap(), None);
@@ -878,7 +878,7 @@ mod tests {
         drop(conn);
         drop(db);
 
-        // Antes de migrar quedó un respaldo completo con el esquema y los datos de antes.
+        // Before migrating, a full backup was left with the previous schema and data.
         let backup = dir.path().join("v1.db.respaldo-v1");
         let old = Connection::open(&backup).unwrap();
         let v: i64 = old.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
@@ -886,7 +886,7 @@ mod tests {
         let n: i64 = old.query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 2);
         drop(old);
-        // Una base al día no genera respaldos nuevos.
+        // An up-to-date database does not generate new backups.
         drop(Db::open(&path).unwrap());
         let backups = std::fs::read_dir(dir.path()).unwrap().filter(|e| {
             e.as_ref().unwrap().file_name().to_string_lossy().contains(".respaldo-")
@@ -894,7 +894,7 @@ mod tests {
         assert_eq!(backups.count(), 1);
     }
 
-    /// Base v4 como la dejaban las versiones anteriores, con datos en las tres tablas.
+    /// v4 database as earlier versions left it, with data in the three tables.
     fn v4_library(path: &Path) {
         let mut conn = Connection::open(path).unwrap();
         let tx = conn.transaction().unwrap();
@@ -933,7 +933,7 @@ mod tests {
                 conn.query_row("SELECT rel_path, family_id, version_kind FROM items", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
             assert_eq!(kept, ("2019/a.mts".into(), 7, "export".into()));
             assert_eq!(conn.query_row("SELECT COUNT(*) FROM ops", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-            // Los valores nuevos entran.
+            // The new values go in.
             conn.execute("INSERT INTO batches (kind, state, started_at) VALUES ('enhance', 'running', 'now')", []).unwrap();
             conn.execute(
                 "INSERT INTO items (rel_path, hash, size, kind, format, category, original_path, original_name, added_at, version_kind, is_master)
@@ -946,7 +946,7 @@ mod tests {
                 [vec![0u8; 32]],
             )
             .unwrap();
-            // Las restricciones siguen rechazando lo que no corresponde.
+            // The constraints still reject what does not belong.
             assert!(conn.execute("INSERT INTO batches (kind, state, started_at) VALUES ('otro', 'done', 'now')", []).is_err());
             assert!(conn
                 .execute(
@@ -961,7 +961,7 @@ mod tests {
             let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
             assert_eq!(check, "ok");
         }
-        // Reabrir no vuelve a migrar ni falla, y una base nueva nace con v5.
+        // Reopening does not migrate again or fail, and a new database is born at v5.
         drop(Db::open(&path).unwrap());
         let fresh = Db::open_in_memory().unwrap();
         fresh.conn().execute("INSERT INTO batches (kind, state, started_at) VALUES ('enhance', 'done', 'now')", []).unwrap();
@@ -973,7 +973,7 @@ mod tests {
         let path = dir.path().join("raro.db");
         v4_library(&path);
         {
-            // Una base cuyo SQL no tiene la forma esperada (editada a mano, otra herramienta).
+            // A database whose SQL does not have the expected shape (hand-edited, another tool).
             let conn = Connection::open(&path).unwrap();
             conn.pragma_update(None, "writable_schema", "ON").unwrap();
             conn.execute("UPDATE sqlite_master SET sql = replace(sql, 'CHECK (kind IN (''import'', ''adjust'', ''release''))', '') WHERE name = 'batches'", [])
@@ -982,7 +982,7 @@ mod tests {
             conn.pragma_update(None, "schema_version", v + 1).unwrap();
         }
         assert!(matches!(Db::open(&path), Err(Error::Invalid(m)) if m.contains("batches")));
-        // No quedó a medias: sigue en v4.
+        // It was not left half-done: it is still at v4.
         let conn = Connection::open(&path).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
     }
@@ -1070,10 +1070,10 @@ mod tests {
         assert!(p.contains("excluded_batch_reason"), "{p}");
         let p = plan("SELECT 1 FROM ops WHERE src = 'x'");
         assert!(p.contains("ops_src"), "{p}");
-        // La salvaguarda de cada eliminación (`release::check_deletable`).
+        // The safeguard of each deletion (`release::check_deletable`).
         let p = plan("SELECT json_extract(data, '$.staging') FROM ops WHERE batch_id = 5 AND kind = 'stage' AND state = 'done' AND dst = 'x'");
         assert!(p.contains("ops_batch_kind_dst") && p.contains("dst=?"), "{p}");
-        // "¿Ya se eliminó?" por cada archivo preparado (`release_pending`, `staged_files`).
+        // "Was it already deleted?" for each staged file (`release_pending`, `staged_files`).
         let p = plan("SELECT o.id FROM ops o WHERE o.batch_id = 5 AND o.kind = 'stage' AND NOT EXISTS (SELECT 1 FROM ops d WHERE d.batch_id = o.batch_id AND d.kind = 'delete' AND d.state = 'done' AND d.src = o.dst)");
         assert!(p.contains("ops_batch_kind_src (batch_id=? AND kind=? AND src=?)"), "{p}");
     }
@@ -1128,7 +1128,7 @@ mod tests {
             DateSource::Manual,
         ] {
             assert_eq!(date_source_from_str(date_source_str(d)), Some(d));
-            // Coincide con la serialización serde que ve la interfaz.
+            // Matches the serde serialization the interface sees.
             assert_eq!(serde_json::to_string(&d).unwrap(), format!("\"{}\"", date_source_str(d)));
         }
         for k in [

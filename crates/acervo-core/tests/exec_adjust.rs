@@ -1,5 +1,5 @@
-//! Ajuste de fecha de punta a punta: renombre con compañeros y `.xmp`, ráfagas, colisiones,
-//! ítems sin fecha, XMP ajeno y deshacer.
+//! End-to-end date adjustment: rename with companions and `.xmp`, bursts, collisions,
+//! items without a date, foreign XMP and undo.
 
 mod exec_support;
 
@@ -28,12 +28,12 @@ fn shift_renames_item_companion_and_sidecar_and_undo_restores() {
     b.companion(companion(&xml, CompanionKind::SonyXml), v, CompanionKind::SonyXml, "2021/07/2021-07-01 23.30.00.xml");
     run(&env, &b, ImportMode::Copy, &StdFs);
     let id = id_of(&env, "2021/07/2021-07-01 23.30.00.mp4");
-    // Un .xmp propio previo (el usuario calificó la foto).
+    // A previous own .xmp (the user rated the photo).
     update_items(&env.lib, &[id], &ItemPatch { rating: Some(4), ..Default::default() }).unwrap();
     assert!(env.lib.abs("2021/07/2021-07-01 23.30.00.xmp").exists());
     let before = snapshot(env.lib.root());
 
-    // +1 hora cruza de mes: cambia también la carpeta.
+    // +1 hour crosses a month: the folder changes too.
     let rep = adjust_dates(&env.lib, &[id], &DateAdjustment::Shift { seconds: 3600 }, &StdFs).unwrap();
     assert_eq!(rep.renamed, 1, "{:?}", rep.problems);
     let new = "2021/07/2021-07-02 00.30.00";
@@ -57,8 +57,8 @@ fn shift_renames_item_companion_and_sidecar_and_undo_restores() {
     assert_eq!(d.date_source, Some(DateSource::Exif));
     assert_eq!(d.companions[0].rel_path, "2021/07/2021-07-01 23.30.00.xml");
     let after = snapshot(env.lib.root());
-    // Los medios y el compañero vuelven exactos; el `.xmp` vuelve a su nombre (su contenido
-    // ya registraba la fecha ajustada; se reescribe en la próxima edición).
+    // The media and the companion come back exactly; the `.xmp` returns to its name (its content
+    // already recorded the adjusted date; it is rewritten at the next edit).
     for k in ["2021/07/2021-07-01 23.30.00.mp4", "2021/07/2021-07-01 23.30.00.xml"] {
         assert_eq!(after[k], before[k]);
     }
@@ -85,7 +85,7 @@ fn shifting_a_burst_reuses_the_names_it_frees() {
         assert_eq!(rel_of(&env, *id), format!("2019/03/2019-03-12 10.00.0{}.jpg", i + 1));
         assert_eq!(std::fs::read(env.lib.abs(&rel_of(&env, *id))).unwrap(), format!("rafaga {i}").as_bytes());
     }
-    // Y deshacer recorre al revés sin choques.
+    // And undoing walks backwards without collisions.
     let undo = undo_batch(&env.lib, rep.batch_id, &StdFs, &no_progress).unwrap();
     assert!(undo.problems.is_empty(), "{:?}", undo.problems);
     for (i, id) in ids.iter().enumerate() {
@@ -205,8 +205,8 @@ fn source_of(env: &Env, id: i64) -> Option<String> {
 fn from_name_dates_undated_items_in_name_order_leaves_the_rest_and_undo_restores() {
     let env = Env::new();
     let mut b = PlanBuilder::default();
-    // Nombres de la biblioteca en orden inverso al del nombre original: el sufijo debe seguir
-    // al original (`WA0015` antes que `WA0016`), no a la ruta actual.
+    // Library names in reverse order to the original name: the suffix must follow
+    // the original (`WA0015` before `WA0016`), not the current path.
     let undated = [
         ("respaldo/IMG-20201120-WA0016.jpg", "Sin fecha/a.jpg"),
         ("otro/IMG-20201120-WA0015.jpg", "Sin fecha/b.jpg"),
@@ -251,7 +251,7 @@ fn from_name_dates_undated_items_in_name_order_leaves_the_rest_and_undo_restores
     }
     assert_eq!(item_detail(&env.lib, ids[3]).unwrap().date_source, Some(DateSource::FileName));
     assert_eq!(item_detail(&env.lib, ids[1]).unwrap().summary.capture.as_deref(), Some("2020-11-20 00:00:00"));
-    // Los que no traen fecha válida en el nombre no se tocan.
+    // Those without a valid date in the name are not touched.
     for k in 4..7 {
         assert_eq!(rel_of(&env, ids[k]), undated[k].1);
         assert_eq!(source_of(&env, ids[k]), None);
@@ -303,7 +303,7 @@ fn from_name_moves_a_family_with_the_master_date() {
     let raw_id = id_of(&env, "Sin fecha/20201120_101010.arw");
     let exp_id = id_of(&env, "Sin fecha/20201120_101010 (export).jpg");
 
-    // La exportación no trae fecha en su nombre: toma la del maestro, también en la vista previa.
+    // The export has no date in its name: it takes the master's, also in the preview.
     let p = preview(&env.lib, &[exp_id], &DateAdjustment::FromName).unwrap();
     assert_eq!(p[0].new_capture.as_deref(), Some("2020-11-20 10:10:10"));
 

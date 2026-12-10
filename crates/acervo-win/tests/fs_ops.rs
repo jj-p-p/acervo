@@ -1,4 +1,4 @@
-//! Operaciones de archivo seguras sobre el sistema real. Todo ocurre en carpetas temporales.
+//! Safe file operations on the real system. Everything happens in temporary folders.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -119,8 +119,8 @@ fn remove_file_refuses_symbolic_links() {
     let target = dir.path().join("original.jpg");
     write(&target, b"original");
     let link = dir.path().join("enlace.jpg");
-    // Crear enlaces simbólicos requiere el modo de desarrollador o privilegios; sin ellos
-    // la salvaguarda no se puede ejercitar aquí y se cubre en la verificación manual.
+    // Creating symbolic links requires developer mode or privileges; without them
+    // the safeguard cannot be exercised here and is covered in the manual verification.
     if std::os::windows::fs::symlink_file(&target, &link).is_err() {
         eprintln!("sin permiso para crear enlaces simbólicos: se omite esta comprobación");
         return;
@@ -143,7 +143,7 @@ fn volume_and_free_space() {
         .same_volume(dir.path(), &std::env::temp_dir())
         .unwrap());
     assert!(WinFs.free_space(&not_yet).unwrap() > 0);
-    // Un volumen distinto, si existe en esta máquina (unidad de otra letra).
+    // A different volume, if one exists on this machine (drive of another letter).
     let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
     for letter in b'D'..=b'Z' {
         let root = format!("{}:\\", letter as char);
@@ -167,9 +167,9 @@ fn volume_and_free_space() {
     }
 }
 
-/// Pone o quita en `path` un punto de reparación con una etiqueta propia (no de Microsoft,
-/// con GUID). A diferencia de un enlace simbólico, no requiere privilegios, y basta para
-/// ejercitar la salvaguarda de `remove_file` contra puntos de reparación.
+/// Sets or removes on `path` a reparse point with a custom tag (not Microsoft's,
+/// with GUID). Unlike a symbolic link, it requires no privileges, and it is enough to
+/// exercise the `remove_file` safeguard against reparse points.
 fn set_custom_reparse_point(path: &Path, set: bool) {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE};
@@ -180,10 +180,10 @@ fn set_custom_reparse_point(path: &Path, set: bool) {
     use windows::Win32::System::Ioctl::{FSCTL_DELETE_REPARSE_POINT, FSCTL_SET_REPARSE_POINT};
     use windows::Win32::System::IO::DeviceIoControl;
 
-    const TAG: u32 = 0x0000_7A11; // sin el bit de Microsoft: exige GUID
+    const TAG: u32 = 0x0000_7A11; // without the Microsoft bit: requires GUID
     const GUID: [u8; 16] = *b"AcervoPruebaRP01";
     let payload: &[u8] = if set { b"datos de prueba" } else { b"" };
-    // REPARSE_GUID_DATA_BUFFER: etiqueta, largo de datos, reservado, GUID, datos.
+    // REPARSE_GUID_DATA_BUFFER: tag, data length, reserved, GUID, data.
     let mut buf = Vec::new();
     buf.extend_from_slice(&TAG.to_le_bytes());
     buf.extend_from_slice(&(payload.len() as u16).to_le_bytes());
@@ -235,16 +235,16 @@ fn remove_file_refuses_reparse_points() {
     let err = WinFs.remove_file(&p).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
     assert!(WinFs.exists(&p));
-    // Limpieza: se quita el punto de reparación y el archivo vuelve a ser normal.
+    // Cleanup: the reparse point is removed and the file becomes normal again.
     set_custom_reparse_point(&p, false);
     WinFs.remove_file(&p).unwrap();
 }
 
 #[test]
 fn copy_of_a_read_only_source_can_be_flushed_and_checked_without_cache() {
-    // Las cámaras marcan como solo lectura las fotos protegidas. La copia propia (ADR-0018)
-    // no hereda ese atributo, así que se puede llevar al disco; la relectura sin caché ve el
-    // mismo contenido y la comparación detecta cualquier diferencia con el original.
+    // Cameras mark protected photos as read-only. The own copy (ADR-0018)
+    // does not inherit that attribute, so it can be brought to disk; the uncached reread sees the
+    // same content and the comparison detects any difference from the original.
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("DSC00001.ARW");
     let data: Vec<u8> = (0..9_000_001u32).map(|i| (i % 251) as u8).collect();

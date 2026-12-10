@@ -1,4 +1,4 @@
-//! Despacho al parser de cada formato.
+//! Dispatch to each format's parser.
 
 use std::io::{Read, Seek};
 
@@ -6,8 +6,8 @@ use crate::reader::{read_upto, Src, StreamSrc};
 use crate::tiff::{Opts, Role};
 use crate::{detect, Format, MediaMeta, MetaError, RawKind};
 
-/// Bytes de cabecera que se leen para detectar el formato (alcanza para ver tres paquetes
-/// TS y las marcas compatibles de `ftyp`).
+/// Header bytes read to detect the format (enough to see three TS packets
+/// and the compatible brands of `ftyp`).
 const HEADER: u64 = 1024;
 
 pub(crate) fn read<R: Read + Seek>(reader: R, ext: &str) -> Result<MediaMeta, MetaError> {
@@ -35,7 +35,7 @@ pub(crate) fn read_src(src: &mut dyn Src, ext: &str) -> Result<MediaMeta, MetaEr
         Format::Mp4 => crate::bmff::mp4(src, &mut meta)?,
         Format::Mts => crate::mts::parse(src, &mut meta)?,
         Format::Avi => crate::avi::parse(src, &mut meta)?,
-        // Formatos reconocidos sin lector de metadatos: se importan igual, sin fecha interna.
+        // Recognized formats without a metadata reader: they are imported anyway, without an internal date.
         Format::Raw(RawKind::Other) | Format::Jxl | Format::Mkv | Format::Wmv | Format::Mpeg => {}
         Format::Unknown => return Err(MetaError::UnknownFormat),
     }
@@ -112,14 +112,14 @@ mod tests {
     fn unknown_and_corrupt_are_errors() {
         assert!(matches!(read_meta_from(Cursor::new(b"hello".to_vec()), "jpg"), Err(MetaError::UnknownFormat)));
         assert!(matches!(read_meta_from(Cursor::new(Vec::new()), "jpg"), Err(MetaError::UnknownFormat)));
-        // Firma de MP4 sin caja moov.
+        // MP4 signature without a moov box.
         let f = bm::ftyp(b"isom", &[]);
         assert!(matches!(read_meta_from(Cursor::new(f), "mp4"), Err(MetaError::Corrupt(_))));
     }
 
     #[test]
     fn content_wins_over_extension() {
-        // Un PNG renombrado a .jpg sigue siendo PNG.
+        // A PNG renamed to .jpg is still a PNG.
         let m = meta(crate::simple::build::png(3, 4, None), "jpg");
         assert_eq!(m.format, Format::Png);
     }

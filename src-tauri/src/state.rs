@@ -1,4 +1,4 @@
-//! Estado compartido de la aplicación.
+//! Shared state of the application.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -19,7 +19,7 @@ use crate::power::KeepAwake;
 use crate::taskbar;
 use crate::session::ImportSession;
 
-/// Evento `job-progress` (contrato `JobProgress`).
+/// `job-progress` event (`JobProgress` contract).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobProgress {
@@ -28,10 +28,10 @@ pub struct JobProgress {
     pub done: u64,
     pub total: u64,
     pub detail: Option<String>,
-    /// Bytes procesados y totales de la etapa (0 y 0 si no aplica).
+    /// Bytes processed and total of the stage (0 and 0 if not applicable).
     pub bytes_done: u64,
     pub bytes_total: u64,
-    /// El trabajo está en pausa (ADR-0017). Lo completa `AppState::emit_progress`.
+    /// The job is paused (ADR-0017). Completed by `AppState::emit_progress`.
     pub paused: bool,
 }
 
@@ -54,8 +54,8 @@ impl JobProgress {
     }
 }
 
-/// Motor de caras: se crea la primera vez que hace falta. Si falla, el error queda guardado
-/// y las caras se deshabilitan sin afectar al resto.
+/// Face engine: created the first time it is needed. If it fails, the error is stored
+/// and faces are disabled without affecting the rest.
 #[derive(Default)]
 pub struct FaceSlot {
     pub engine: Option<Arc<WinFaceEngine>>,
@@ -69,44 +69,44 @@ pub struct AppState {
     pub cache: PathBuf,
     pub resources: OnceLock<PathBuf>,
     library: RwLock<Option<Arc<Library>>>,
-    /// Cambia cada vez que se abre o cierra una biblioteca (detiene el trabajo en curso).
+    /// Changes every time a library is opened or closed (stops the job in progress).
     pub generation: AtomicU64,
     pub session: Mutex<Option<ImportSession>>,
-    /// Control del trabajo largo en curso (análisis, ejecución, deshacer, liberar): cancelar,
-    /// pausar y registro de actividad (ADR-0017).
+    /// Control of the long job in progress (analysis, execution, undo, release): cancel,
+    /// pause and activity log (ADR-0017).
     pub cancel: Arc<JobControl>,
-    /// Último avance emitido, para volver a emitirlo al pausar o reanudar.
+    /// Last progress emitted, to emit it again on pause or resume.
     last_progress: Mutex<Option<JobProgress>>,
-    /// Limitador de eventos de avance (ADR-0024).
+    /// Progress event limiter (ADR-0024).
     throttle: Mutex<ProgressThrottle>,
-    /// Espacio libre del disco de la biblioteca, consultado hace poco (un disco dormido o de
-    /// red puede tardar segundos en responder).
+    /// Free space of the library's disk, queried recently (a sleeping or network
+    /// disk can take seconds to respond).
     free_space: Mutex<Option<(PathBuf, u64, Instant)>>,
-    /// Registro de actividad del trabajo en curso.
+    /// Activity log of the job in progress.
     job_log: Mutex<Option<Arc<JobLog>>>,
     busy: AtomicBool,
-    /// Último estado mostrado en la barra de tareas (porcentaje, pausa, título), para no
-    /// tocar la ventana en cada evento.
+    /// Last state shown in the taskbar (percentage, pause, title), so as not to
+    /// touch the window on every event.
     taskbar_shown: Mutex<Option<(Option<u8>, bool, String)>>,
     pub platform: WinPlatform,
     pub fs: WinFs,
     pub faces: Mutex<FaceSlot>,
-    /// Serializa la creación del motor de caras sin tomar `faces` (que consulta el estado).
+    /// Serializes the creation of the face engine without taking `faces` (which queries the state).
     faces_init: Mutex<()>,
     pub faces_paused: AtomicBool,
     pub faces_running: AtomicBool,
-    /// Reproducción de videos: decisiones y copias compatibles (ADR-0021).
+    /// Video playback: decisions and compatible copies (ADR-0021).
     pub videos: Arc<crate::video::Videos>,
-    /// Capacidades del equipo para mejorar videos (ADR-0022), sondeadas una vez.
+    /// Machine capabilities for enhancing videos (ADR-0022), probed once.
     pub enhance_caps: crate::enhance::CapsCache,
     geo: OnceLock<Option<GeoIndex>>,
     pub app: OnceLock<AppHandle>,
-    /// Envío de `job-progress` a la interfaz. Se instala al arrancar (`lib.rs`); así el
-    /// código que reserva trabajos no arrastra la ventana a las pruebas.
+    /// Sending of `job-progress` to the interface. It is installed at startup (`lib.rs`); this way the
+    /// code that reserves jobs does not drag the window into the tests.
     pub progress_sink: OnceLock<Box<dyn Fn(JobProgress) + Send + Sync>>,
 }
 
-/// Cierra el registro de actividad del trabajo al salir del alcance.
+/// Closes the job's activity log on leaving scope.
 pub struct LogGuard<'a>(&'a AppState);
 
 impl Drop for LogGuard<'_> {
@@ -119,10 +119,10 @@ impl Drop for LogGuard<'_> {
     }
 }
 
-/// Marca un trabajo largo en curso; lo libera al salir del alcance (también si el trabajo
-/// entra en pánico) y emite el último avance si el limitador lo había retenido. Mientras
-/// existe, el equipo no entra en suspensión y la barra de tareas muestra el avance; al soltarlo
-/// todo vuelve a la normalidad.
+/// Marks a long job in progress; releases it on leaving scope (also if the job
+/// panics) and emits the last progress if the limiter had held it back. While it
+/// exists, the machine does not go to sleep and the taskbar shows progress; when dropped
+/// everything returns to normal.
 pub struct BusyGuard<'a> {
     state: &'a AppState,
     _awake: KeepAwake,
@@ -136,15 +136,15 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
-/// Intervalo mínimo entre eventos `job-progress` de una misma etapa (unos 10 por segundo).
+/// Minimum interval between `job-progress` events of the same stage (about 10 per second).
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Decide qué avances se emiten: siempre el primero, los cambios de trabajo, etapa o pausa, y
-/// el final de la etapa (`done >= total`); el resto, como mucho uno cada [`PROGRESS_INTERVAL`].
+/// Decides which progress updates are emitted: always the first, changes of job, stage or pause, and
+/// the end of the stage (`done >= total`); the rest, at most one every [`PROGRESS_INTERVAL`].
 #[derive(Default)]
 pub struct ProgressThrottle {
     last: Option<(&'static str, &'static str, bool, Instant)>,
-    /// Hay un avance retenido que todavía no se emitió.
+    /// There is a held-back progress update that has not been emitted yet.
     pub held: bool,
 }
 
@@ -216,17 +216,17 @@ impl AppState {
         self.cache.join("faces")
     }
 
-    /// Copias compatibles de videos y decisiones de reproducción (ADR-0021).
+    /// Compatible copies of videos and playback decisions (ADR-0021).
     pub fn videos_dir(&self) -> PathBuf {
         self.cache.join("videos")
     }
 
-    /// Hay un trabajo largo en curso (análisis, importación, deshacer, liberar).
+    /// There is a long job in progress (analysis, import, undo, release).
     pub fn is_busy(&self) -> bool {
         self.busy.load(Ordering::SeqCst)
     }
 
-    /// Caché persistente del análisis (ADR-0017).
+    /// Persistent analysis cache (ADR-0017).
     pub fn analysis_cache_path(&self) -> PathBuf {
         self.cache.join("analisis.db")
     }
@@ -266,7 +266,7 @@ impl AppState {
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Reserva el único trabajo largo permitido a la vez.
+    /// Reserves the only long job allowed at a time.
     pub fn begin_job(&self) -> Result<BusyGuard<'_>, String> {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err("hay otro trabajo en curso; espera a que termine o cancélalo".into());
@@ -278,8 +278,8 @@ impl AppState {
         Ok(BusyGuard { state: self, _awake: KeepAwake::new() })
     }
 
-    /// Avance del trabajo en curso, si hay uno (para que la interfaz lo retome tras
-    /// recargarse).
+    /// Progress of the job in progress, if there is one (so the interface resumes it after
+    /// reloading).
     pub fn current_job(&self) -> Option<JobProgress> {
         if !self.is_busy() {
             return None;
@@ -287,8 +287,8 @@ impl AppState {
         self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Emite un avance, limitado a unos 10 por segundo (ADR-0024). El último siempre queda
-    /// guardado para pausar, reanudar o retomar.
+    /// Emits a progress update, limited to about 10 per second (ADR-0024). The last one is always
+    /// stored for pausing, resuming or resuming after reload.
     pub fn emit_progress(&self, mut p: JobProgress) {
         p.paused = self.cancel.is_paused();
         *self.last_progress.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
@@ -303,7 +303,7 @@ impl AppState {
         }
     }
 
-    /// Emite el último avance si el limitador lo había retenido (al terminar el trabajo).
+    /// Emits the last progress if the limiter had held it back (when the job ends).
     fn flush_progress(&self) {
         let held = std::mem::take(&mut self.throttle.lock().unwrap_or_else(|e| e.into_inner()).held);
         if !held {
@@ -315,7 +315,7 @@ impl AppState {
         }
     }
 
-    /// Espacio libre del disco de `root`, consultado como mucho cada 30 s.
+    /// Free space of the disk of `root`, queried at most every 30 s.
     pub fn free_space_cached(&self, root: &std::path::Path) -> u64 {
         const FRESH: Duration = Duration::from_secs(30);
         if let Some((r, free, at)) = self.free_space.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -328,13 +328,13 @@ impl AppState {
         free
     }
 
-    /// Olvida el espacio libre guardado (tras una importación o al cambiar de biblioteca).
+    /// Forgets the stored free space (after an import or when changing library).
     pub fn forget_free_space(&self) {
         *self.free_space.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// Porcentaje en el botón de la barra de tareas y en el título de la ventana. Solo toca la
-    /// ventana cuando cambia lo que se ve.
+    /// Percentage on the taskbar button and in the window title. It only touches the
+    /// window when what is visible changes.
     fn show_taskbar(&self, p: &JobProgress) {
         let pct = taskbar::percent(p);
         let title = taskbar::title(p);
@@ -369,8 +369,8 @@ impl AppState {
         }
     }
 
-    /// Pausa o reanuda el trabajo en curso; lo anota en el registro y vuelve a emitir el
-    /// último avance con el estado nuevo para que la interfaz lo muestre enseguida.
+    /// Pauses or resumes the job in progress; notes it in the log and emits the
+    /// last progress again with the new state so the interface shows it right away.
     pub fn set_paused(&self, paused: bool) {
         if !self.busy.load(Ordering::SeqCst) || !self.cancel.set_paused(paused) {
             return;
@@ -386,8 +386,8 @@ impl AppState {
         }
     }
 
-    /// Empieza el registro de actividad de un trabajo: archivo propio y envío a la interfaz.
-    /// Se cierra al soltar el guardián.
+    /// Starts a job's activity log: its own file and sending to the interface.
+    /// It is closed when the guard is dropped.
     pub fn start_log(&self, job: &'static str) -> LogGuard<'_> {
         let app = self.app.get().cloned();
         let emit = Box::new(move |b: LogBatch| {
@@ -403,7 +403,7 @@ impl AppState {
         LogGuard(self)
     }
 
-    /// Índice geográfico de los recursos (se carga una vez; `None` si faltan los datos).
+    /// Geographic index of the resources (loaded once; `None` if the data is missing).
     pub fn geo(&self) -> Option<&GeoIndex> {
         self.geo
             .get_or_init(|| {
@@ -419,8 +419,8 @@ impl AppState {
         self.resources.get().map(|r| r.join("models"))
     }
 
-    /// Motor de caras compartido, creado la primera vez (o de nuevo si cambió el uso de GPU).
-    /// Se crea sin tomar `faces`: cargar los modelos tarda y `faces_status` no debe esperar.
+    /// Shared face engine, created the first time (or again if GPU use changed).
+    /// It is created without taking `faces`: loading the models takes time and `faces_status` must not wait.
     pub fn face_engine(&self, prefer_gpu: bool) -> Option<Arc<WinFaceEngine>> {
         let slot = || self.faces.lock().unwrap_or_else(|e| e.into_inner());
         {
@@ -431,7 +431,7 @@ impl AppState {
         }
         let _init = self.faces_init.lock().unwrap_or_else(|e| e.into_inner());
         {
-            // Otro hilo pudo crearlo mientras se esperaba el turno.
+            // Another thread may have created it while waiting for the turn.
             let g = slot();
             if g.tried_gpu == Some(prefer_gpu) {
                 return g.engine.clone();

@@ -1,4 +1,4 @@
-//! AVI (RIFF): fecha `IDIT` y dimensiones/duración de `avih`.
+//! AVI (RIFF): `IDIT` date and `avih` dimensions/duration.
 
 use crate::dates::parse_avi;
 use crate::reader::{clean_text, le32, read_upto, read_vec, Src};
@@ -23,7 +23,7 @@ fn walk(src: &mut dyn Src, start: u64, end: u64, depth: u32, meta: &mut MediaMet
         match &h[0..4] {
             b"LIST" if len >= 4 => {
                 let kind = read_vec(src, data, 4, 4).unwrap_or_default();
-                // Solo las listas de encabezado: `movi` (los cuadros) se salta entera.
+                // Header lists only: `movi` (the frames) is skipped entirely.
                 if kind == b"hdrl" || kind == b"INFO" {
                     walk(src, data + 4, data + len, depth + 1, meta, budget);
                 }

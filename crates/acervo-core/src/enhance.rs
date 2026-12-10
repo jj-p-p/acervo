@@ -1,45 +1,45 @@
-//! Mejora de calidad de videos (ADR-0022): qué se le hace a cada video (desentrelazar,
-//! reducir ruido, superresolución), a qué tamaño sale, con qué códec y cuánto ocupará.
-//! Lógica pura: la lectura del archivo, la GPU y la codificación viven en
-//! `acervo-win::enhance`, y la escritura en la biblioteca en [`crate::derived`].
+//! Video quality enhancement (ADR-0022): what is done to each video (deinterlace,
+//! reduce noise, super resolution), what size it comes out at, with which codec and how much space it will take.
+//! Pure logic: file reading, the GPU and encoding live in
+//! `acervo-win::enhance`, and writing into the library in [`crate::derived`].
 //!
-//! La cadena de mejora es una lista de etapas ([`Stage`]). Hoy hay dos clases de etapa: el
-//! procesador de video del controlador (desentrelazado, reducción de ruido y escalado, con la
-//! superresolución RTX o Intel si está) y un modelo de superresolución por ONNX (Windows ML),
-//! que tiene su lugar en el contrato ([`Upscaler::Model`]) pero todavía no se ofrece.
+//! The enhancement chain is a list of stages ([`Stage`]). Today there are two kinds of stage: the
+//! driver's video processor (deinterlacing, noise reduction and scaling, with
+//! RTX or Intel super resolution if present) and an ONNX super-resolution model (Windows ML),
+//! which has its place in the contract ([`Upscaler::Model`]) but is not offered yet.
 
 use serde::{Deserialize, Serialize};
 
-/// Etiqueta de la versión mejorada en su nombre (ADR-0016): `AAAA-MM-DD hh.mm.ss (mejorada).mp4`.
+/// Label of the enhanced version in its name (ADR-0016): `YYYY-MM-DD hh.mm.ss (mejorada).mp4`.
 pub const ENHANCED_LABEL: &str = "mejorada";
 
-/// Caja máxima de la salida: 4K UHD (lado mayor 3840 y menor 2160).
+/// Maximum output box: 4K UHD (long side 3840 and short side 2160).
 pub const MAX_LONG: u32 = 3840;
 pub const MAX_SHORT: u32 = 2160;
 
-/// Tamaño de salida pedido.
+/// Requested output size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputSize {
-    /// El doble del tamaño de presentación (con tope en 4K).
+    /// Double the display size (capped at 4K).
     Double,
-    /// Llenar 1920x1080 (1080x1920 si es vertical) conservando la proporción.
+    /// Fill 1920x1080 (1080x1920 if vertical) keeping the aspect ratio.
     Hd1080,
-    /// Llenar 3840x2160 (2160x3840 si es vertical).
+    /// Fill 3840x2160 (2160x3840 if vertical).
     Uhd2160,
 }
 
-/// Códec de la versión mejorada.
+/// Codec of the enhanced version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputCodec {
-    /// Se reproduce en todas partes (también dentro de la app sin copia compatible).
+    /// Plays everywhere (also inside the app without a compatible copy).
     H264,
-    /// Ocupa un tercio menos a igual calidad; Windows necesita la extensión HEVC para verlo.
+    /// Takes a third less at equal quality; Windows needs the HEVC extension to play it.
     Hevc,
 }
 
-/// Intensidad de la reducción de ruido del controlador.
+/// Strength of the driver's noise reduction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Denoise {
@@ -48,16 +48,16 @@ pub enum Denoise {
     High,
 }
 
-/// Lo que pide el usuario.
+/// What the user asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnhanceOptions {
     pub size: OutputSize,
     pub codec: OutputCodec,
-    /// Desentrelazar si el video es entrelazado (cámaras de cinta, AVCHD 1080i).
+    /// Deinterlace if the video is interlaced (tape cameras, AVCHD 1080i).
     pub deinterlace: bool,
     pub denoise: Denoise,
-    /// Usar la superresolución del controlador (RTX o Intel) si está disponible.
+    /// Use the driver's super resolution (RTX or Intel) if available.
     pub super_resolution: bool,
 }
 
@@ -67,34 +67,34 @@ impl Default for EnhanceOptions {
     }
 }
 
-/// Cómo se agranda la imagen.
+/// How the image is enlarged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Upscaler {
-    /// NVIDIA RTX Video Super Resolution (extensión del procesador de video D3D11).
+    /// NVIDIA RTX Video Super Resolution (D3D11 video processor extension).
     RtxVsr,
-    /// Superresolución de Intel (extensión VPE del procesador de video D3D11).
+    /// Intel super resolution (VPE extension of the D3D11 video processor).
     IntelVsr,
-    /// Escalado del procesador de video del controlador (filtro de alta calidad, sin IA).
+    /// Scaling by the driver's video processor (high-quality filter, no AI).
     Standard,
-    /// Modelo de superresolución por ONNX con Windows ML (p. ej. Real-ESRGAN
-    /// realesr-general-x4v3, factor 4). Lugar reservado: todavía no se ofrece (ADR-0022).
+    /// ONNX super-resolution model with Windows ML (e.g. Real-ESRGAN
+    /// realesr-general-x4v3, factor 4). Reserved place: not offered yet (ADR-0022).
     Model { name: String, factor: u32 },
-    /// No se agranda (la salida tiene el tamaño de presentación del original).
+    /// Not enlarged (the output has the original's display size).
     None,
 }
 
-/// Una etapa de la cadena de mejora, en orden.
+/// A stage of the enhancement chain, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Stage {
-    /// Procesador de video del controlador (D3D11): desentrelaza, reduce ruido y escala.
+    /// Driver video processor (D3D11): deinterlaces, reduces noise and scales.
     VideoProcessor { deinterlace: bool, denoise: Denoise, upscaler: Upscaler, width: u32, height: u32 },
-    /// Modelo ONNX que multiplica el tamaño por `factor` (lugar reservado, ADR-0022).
+    /// ONNX model that multiplies the size by `factor` (reserved place, ADR-0022).
     Model { name: String, factor: u32 },
 }
 
-/// Fabricante de la GPU, por su identificador PCI.
+/// GPU vendor, by PCI identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GpuVendor {
@@ -113,63 +113,63 @@ pub fn vendor_of(pci_vendor_id: u32) -> GpuVendor {
     }
 }
 
-/// Lo que puede hacer este equipo (sondeo de `acervo-win::enhance::capabilities`).
+/// What this machine can do (probe of `acervo-win::enhance::capabilities`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnhanceCaps {
-    /// Nombre de la GPU que se usa (vacío si no hay procesador de video).
+    /// Name of the GPU in use (empty if there is no video processor).
     pub gpu: String,
     pub vendor: Option<GpuVendor>,
-    /// El procesador de video D3D11 está disponible (sin él no se puede mejorar).
+    /// The D3D11 video processor is available (without it nothing can be enhanced).
     pub video_processor: bool,
-    /// El controlador aceptó la extensión de superresolución RTX.
+    /// The driver accepted the RTX super-resolution extension.
     pub rtx_vsr: bool,
-    /// El controlador aceptó la extensión de superresolución de Intel.
+    /// The driver accepted the Intel super-resolution extension.
     pub intel_vsr: bool,
-    /// Desentrelazado adaptativo o con compensación de movimiento (si no, por duplicación de
-    /// líneas, "bob").
+    /// Adaptive or motion-compensated deinterlacing (otherwise by line
+    /// duplication, "bob").
     pub deinterlace_adaptive: bool,
-    /// Desentrelazado de algún tipo (bob como mínimo).
+    /// Deinterlacing of some kind (bob at minimum).
     pub deinterlace: bool,
-    /// Filtro de reducción de ruido del controlador.
+    /// Driver noise-reduction filter.
     pub denoise: bool,
-    /// Hay codificador HEVC (por hardware o del sistema).
+    /// An HEVC encoder is present (hardware or system).
     pub hevc_encoder: bool,
-    /// Modelos ONNX de superresolución disponibles (vacío por ahora, ADR-0022).
+    /// ONNX super-resolution models available (empty for now, ADR-0022).
     pub models: Vec<String>,
 }
 
-/// Modo de entrelazado del original según Media Foundation.
+/// Interlacing mode of the original according to Media Foundation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Interlace {
     #[default]
     Progressive,
-    /// Campos entrelazados, el superior primero.
+    /// Interlaced fields, top field first.
     TopFirst,
     BottomFirst,
-    /// Puede traer cuadros entrelazados y progresivos (AVCHD, MPEG-2): manda cada cuadro.
+    /// It may carry both interlaced and progressive frames (AVCHD, MPEG-2): each frame decides.
     Mixed,
     Unknown,
 }
 
 impl Interlace {
-    /// `true` si conviene desentrelazar.
+    /// `true` if deinterlacing is advisable.
     pub fn may_be_interlaced(self) -> bool {
         !matches!(self, Interlace::Progressive)
     }
 }
 
-/// Lo que se sabe del original para mejorarlo.
+/// What is known about the original in order to enhance it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnhanceSource {
-    /// Tamaño codificado (antes de rotar).
+    /// Encoded size (before rotating).
     pub width: u32,
     pub height: u32,
     pub par_num: u32,
     pub par_den: u32,
-    /// Rotación para mostrarlo derecho (0, 90, 180, 270).
+    /// Rotation to display it upright (0, 90, 180, 270).
     pub rotation: u32,
     pub fps_num: u32,
     pub fps_den: u32,
@@ -188,12 +188,12 @@ impl EnhanceSource {
     }
 }
 
-/// Plan para un video: qué se hace y qué sale.
+/// Plan for a video: what is done and what comes out.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnhancePlan {
-    /// Tamaño de presentación del original (ya rotado y con la relación de aspecto del
-    /// píxel aplicada).
+    /// Display size of the original (already rotated and with the pixel aspect
+    /// ratio applied).
     pub source_width: u32,
     pub source_height: u32,
     pub width: u32,
@@ -203,10 +203,10 @@ pub struct EnhancePlan {
     pub deinterlace: bool,
     pub denoise: Denoise,
     pub codec: OutputCodec,
-    /// Tasa de bits del video (bits/s).
+    /// Video bit rate (bits/s).
     pub bitrate: u32,
     pub estimated_bytes: u64,
-    /// Explicaciones para el usuario (por qué no se agranda, por qué no hay RTX...).
+    /// Explanations for the user (why it is not enlarged, why there is no RTX...).
     pub notes: Vec<String>,
 }
 
@@ -214,8 +214,8 @@ fn even(v: f64) -> u32 {
     ((v.round() as u32) / 2 * 2).max(2)
 }
 
-/// Tamaño de presentación: el codificado con la relación de aspecto del píxel aplicada (al
-/// ancho) y rotado. Relaciones absurdas se ignoran.
+/// Display size: the encoded one with the pixel aspect ratio applied (to the
+/// width) and rotated. Absurd ratios are ignored.
 pub fn display_size(width: u32, height: u32, par_num: u32, par_den: u32, rotation: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (2, 2);
@@ -230,7 +230,7 @@ pub fn display_size(width: u32, height: u32, par_num: u32, par_den: u32, rotatio
     }
 }
 
-/// Caja de un tamaño de salida, en la orientación del video.
+/// Box of an output size, in the video's orientation.
 fn box_for(size: OutputSize, landscape: bool) -> (u32, u32) {
     let (l, s) = match size {
         OutputSize::Hd1080 => (1920, 1080),
@@ -243,8 +243,8 @@ fn box_for(size: OutputSize, landscape: bool) -> (u32, u32) {
     }
 }
 
-/// Tamaño de salida para un tamaño de presentación `dw`x`dh`: conserva la proporción, lados
-/// pares, nunca más chico que el original ni más grande que 4K.
+/// Output size for a display size `dw`x`dh`: keeps the aspect ratio, even sides,
+/// never smaller than the original nor larger than 4K.
 pub fn target_size(dw: u32, dh: u32, size: OutputSize) -> (u32, u32) {
     if dw == 0 || dh == 0 {
         return (2, 2);
@@ -256,21 +256,21 @@ pub fn target_size(dw: u32, dh: u32, size: OutputSize) -> (u32, u32) {
         OutputSize::Double => 2.0f64.min(fit),
         _ => fit,
     };
-    // Nunca reducir: un original más grande que la caja queda de su tamaño (salvo que pase
-    // de 4K, que se reduce a 4K para que el codificador lo acepte).
+    // Never shrink: an original larger than the box keeps its size (unless it exceeds
+    // 4K, in which case it is reduced to 4K so that the encoder accepts it).
     let cap = (MAX_LONG as f64 / fw.max(fh)).min(MAX_SHORT as f64 / fw.min(fh));
     let scale = scale.max(1.0).min(cap);
     (even(fw * scale), even(fh * scale))
 }
 
-/// `true` si la salida agranda en ambos lados (la superresolución solo actúa al agrandar).
+/// `true` if the output enlarges on both sides (super resolution only acts when enlarging).
 pub fn upscales(src: (u32, u32), dst: (u32, u32)) -> bool {
     dst.0 > src.0 && dst.1 > src.1
 }
 
-/// Tasa de bits de la versión mejorada (bits/s): unos 0,12 bits por píxel y cuadro en H.264
-/// (1080p30 ≈ 7,5 Mb/s) y dos tercios de eso en HEVC, entre 2 y 40 Mb/s. Es un archivo para
-/// conservar: prima la calidad sobre el tamaño, a diferencia de la copia compatible.
+/// Bit rate of the enhanced version (bits/s): about 0.12 bits per pixel and frame in H.264
+/// (1080p30 ≈ 7.5 Mb/s) and two thirds of that in HEVC, between 2 and 40 Mb/s. It is a file to
+/// keep: quality takes priority over size, unlike the compatible copy.
 pub fn enhance_bitrate(width: u32, height: u32, fps: f64, codec: OutputCodec) -> u32 {
     let fps = if fps.is_finite() && fps > 0.0 { fps.min(60.0) } else { 30.0 };
     let bpp = match codec {
@@ -280,18 +280,18 @@ pub fn enhance_bitrate(width: u32, height: u32, fps: f64, codec: OutputCodec) ->
     (width as f64 * height as f64 * fps * bpp).clamp(2_000_000.0, 40_000_000.0) as u32
 }
 
-/// Audio AAC de la versión mejorada (bits/s).
+/// AAC audio of the enhanced version (bits/s).
 pub const AUDIO_BITRATE: u32 = 128_000;
 
-/// Tamaño estimado del archivo: video + audio + 1 % de contenedor.
+/// Estimated file size: video + audio + 1 % container.
 pub fn estimate_bytes(bitrate: u32, duration_100ns: u64, has_audio: bool) -> u64 {
     let secs = duration_100ns as f64 / 10_000_000.0;
     let bits = (bitrate as f64 + if has_audio { AUDIO_BITRATE as f64 } else { 0.0 }) * secs;
     (bits / 8.0 * 1.01).round() as u64
 }
 
-/// Qué escalador usar: la superresolución del fabricante si se pidió, el equipo la tiene y la
-/// salida agranda; si no, el escalado del procesador de video.
+/// Which scaler to use: the vendor's super resolution if requested, the machine has it and the
+/// output enlarges; otherwise, the video processor's scaling.
 pub fn choose_upscaler(caps: &EnhanceCaps, opts: &EnhanceOptions, src: (u32, u32), dst: (u32, u32)) -> Upscaler {
     if !upscales(src, dst) {
         return Upscaler::None;
@@ -308,25 +308,25 @@ pub fn choose_upscaler(caps: &EnhanceCaps, opts: &EnhanceOptions, src: (u32, u32
 }
 
 
-/// Área mínima de entrada (en píxeles) con la que la superresolución RTX actúa. Medida en una
-/// RTX 5060 con el controlador 32.0.16.2101: 480x360 (172 800) y 640x352 actúan; 480x352,
-/// 640x240, 352x288 y 320x240 salen idénticos al escalado común. NVIDIA no lo documenta.
+/// Minimum input area (in pixels) at which RTX super resolution acts. Measured on an
+/// RTX 5060 with driver 32.0.16.2101: 480x360 (172,800) and 640x352 act; 480x352,
+/// 640x240, 352x288 and 320x240 come out identical to common scaling. NVIDIA does not document it.
 pub const RTX_VSR_MIN_PIXELS: u64 = 172_800;
 
-/// Si la entrada es muy chica para la superresolución RTX, a qué tamaño agrandarla antes.
+/// If the input is too small for RTX super resolution, what size to enlarge it to first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreScale {
-    /// La entrada ya alcanza.
+    /// The input is already enough.
     NotNeeded,
-    /// Agrandar primero a este tamaño (misma proporción) con el escalado común.
+    /// Enlarge first to this size (same aspect ratio) with common scaling.
     Needed(u32, u32),
-    /// Ni agrandando antes se llega con margen al tamaño de salida.
+    /// Even enlarging first it does not reach the output size with margin.
     Impossible,
 }
 
-/// Tamaño intermedio para que la superresolución RTX actúe sobre `src` (tamaño de
-/// presentación) rumbo a `dst`: el menor con al menos [`RTX_VSR_MIN_PIXELS`], misma
-/// proporción y lados pares, que siga siendo más chico que `dst` en ambos lados.
+/// Intermediate size so that RTX super resolution acts on `src` (display
+/// size) heading to `dst`: the smallest with at least [`RTX_VSR_MIN_PIXELS`], same
+/// aspect ratio and even sides, that is still smaller than `dst` on both sides.
 pub fn vsr_input_size(src: (u32, u32), dst: (u32, u32)) -> PreScale {
     let area = src.0 as u64 * src.1 as u64;
     if area >= RTX_VSR_MIN_PIXELS {
@@ -355,7 +355,7 @@ pub fn upscaler_label(u: &Upscaler) -> String {
     }
 }
 
-/// Arma el plan de un video. `Err` con el motivo si no se puede mejorar en este equipo.
+/// Builds the plan of a video. `Err` with the reason if it cannot be enhanced on this machine.
 pub fn plan(source: &EnhanceSource, caps: &EnhanceCaps, opts: &EnhanceOptions) -> Result<EnhancePlan, String> {
     if !caps.video_processor {
         return Err("este equipo no tiene un procesador de video D3D11 (hace falta una GPU con controlador de video)".into());
@@ -425,8 +425,8 @@ pub fn plan(source: &EnhanceSource, caps: &EnhanceCaps, opts: &EnhanceOptions) -
     })
 }
 
-/// Nivel del filtro de reducción de ruido dentro del rango que declara el controlador:
-/// `Low` es el valor por defecto del controlador y `High` el punto medio entre ese y el máximo.
+/// Level of the noise-reduction filter within the range the driver declares:
+/// `Low` is the driver's default value and `High` the midpoint between that and the maximum.
 pub fn filter_level(min: i32, max: i32, default: i32, d: Denoise) -> Option<i32> {
     if max < min {
         return None;
@@ -439,8 +439,8 @@ pub fn filter_level(min: i32, max: i32, default: i32, d: Denoise) -> Option<i32>
     }
 }
 
-/// Diferencia media absoluta entre dos planos de luma del mismo tamaño (0..255). Sirve para
-/// saber si la superresolución actuó: con ella el cuadro sale distinto del escalado común.
+/// Mean absolute difference between two luma planes of the same size (0..255). Used to
+/// know whether super resolution acted: with it the frame comes out different from common scaling.
 pub fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {
     let n = a.len().min(b.len());
     if n == 0 {
@@ -450,12 +450,12 @@ pub fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {
     sum as f64 / n as f64
 }
 
-/// Umbral de [`mean_abs_diff`] por encima del cual se considera que la superresolución actuó.
-/// Dos escalados comunes del mismo cuadro dan 0; la de RTX cambia bordes y texturas.
+/// Threshold of [`mean_abs_diff`] above which super resolution is considered to have acted.
+/// Two common scalings of the same frame give 0; RTX changes edges and textures.
 pub const ENGAGED_DIFF: f64 = 0.05;
 
-/// Nombre (raíz) de la versión mejorada junto a la raíz del maestro: `<raíz> (mejorada)`,
-/// `<raíz> (mejorada 2)`… evitando las raíces ocupadas (en minúsculas).
+/// Name (stem) of the enhanced version next to the master's stem: `<stem> (mejorada)`,
+/// `<stem> (mejorada 2)`... avoiding occupied stems (lowercase).
 pub fn enhanced_stem(master_stem: &str, taken: &std::collections::HashSet<String>) -> String {
     (1u32..)
         .map(|n| {
@@ -518,17 +518,17 @@ mod tests {
 
     #[test]
     fn target_size_fills_the_box_keeping_aspect() {
-        // 4:3 SD a 1080p: 1440x1080, no 1920 de ancho.
+        // 4:3 SD to 1080p: 1440x1080, not 1920 wide.
         assert_eq!(target_size(640, 480, OutputSize::Hd1080), (1440, 1080));
         assert_eq!(target_size(1024, 576, OutputSize::Hd1080), (1920, 1080));
         assert_eq!(target_size(320, 240, OutputSize::Uhd2160), (2880, 2160));
         // Vertical.
         assert_eq!(target_size(480, 640, OutputSize::Hd1080), (1080, 1440));
         assert_eq!(target_size(1080, 1920, OutputSize::Uhd2160), (2160, 3840));
-        // El doble.
+        // Double.
         assert_eq!(target_size(640, 480, OutputSize::Double), (1280, 960));
         assert_eq!(target_size(176, 144, OutputSize::Double), (352, 288));
-        // El doble con tope en 4K.
+        // Double, capped at 4K.
         assert_eq!(target_size(2560, 1440, OutputSize::Double), (3840, 2160));
     }
 
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(target_size(3840, 2160, OutputSize::Double), (3840, 2160));
         assert_eq!(target_size(7680, 4320, OutputSize::Uhd2160), (3840, 2160));
         assert_eq!(target_size(0, 10, OutputSize::Hd1080), (2, 2));
-        // Ultra ancho: lo limita el ancho.
+        // Ultra wide: limited by the width.
         assert_eq!(target_size(1000, 250, OutputSize::Hd1080), (1920, 480));
     }
 
@@ -548,9 +548,9 @@ mod tests {
         let opts = EnhanceOptions::default();
         let c = caps();
         assert_eq!(choose_upscaler(&c, &opts, (640, 480), (1440, 1080)), Upscaler::RtxVsr);
-        // Sin agrandar no hay superresolución.
+        // Without enlarging there is no super resolution.
         assert_eq!(choose_upscaler(&c, &opts, (1920, 1080), (1920, 1080)), Upscaler::None);
-        // Agrandar solo un lado no cuenta.
+        // Enlarging only one side does not count.
         assert_eq!(choose_upscaler(&c, &opts, (1920, 1080), (1920, 1200)), Upscaler::None);
         let intel = EnhanceCaps { rtx_vsr: false, intel_vsr: true, ..caps() };
         assert_eq!(choose_upscaler(&intel, &opts, (640, 480), (1440, 1080)), Upscaler::IntelVsr);
@@ -581,10 +581,10 @@ mod tests {
 
     #[test]
     fn plan_falls_back_and_explains() {
-        // Progresivo: no se desentrelaza aunque se pida.
+        // Progressive: it is not deinterlaced even if requested.
         let p = plan(&src(640, 480), &caps(), &EnhanceOptions::default()).unwrap();
         assert!(!p.deinterlace);
-        // Sin superresolución ni desentrelazado ni ruido ni HEVC.
+        // No super resolution, nor deinterlacing, nor noise, nor HEVC.
         let poor = EnhanceCaps {
             rtx_vsr: false,
             deinterlace: false,
@@ -604,11 +604,11 @@ mod tests {
         for needle in ["desentrelazado", "ruido", "superresolución", "HEVC"] {
             assert!(text.contains(needle), "{needle}: {text}");
         }
-        // Solo bob.
+        // Bob only.
         let bob = EnhanceCaps { deinterlace_adaptive: false, ..caps() };
         let p = plan(&s, &bob, &EnhanceOptions::default()).unwrap();
         assert!(p.deinterlace && p.notes.iter().any(|n| n.contains("bob")));
-        // Ya en 1080p: se explica que no se agranda.
+        // Already at 1080p: it explains that it is not enlarged.
         let p = plan(&src(1920, 1080), &caps(), &EnhanceOptions::default()).unwrap();
         assert_eq!(p.upscaler, Upscaler::None);
         assert!(p.notes.iter().any(|n| n.contains("no se agranda")));
@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(enhance_bitrate(320, 240, 30.0, OutputCodec::H264), 2_000_000);
         assert_eq!(enhance_bitrate(3840, 2160, 60.0, OutputCodec::H264), 40_000_000);
         assert_eq!(enhance_bitrate(1280, 720, f64::NAN, OutputCodec::H264), enhance_bitrate(1280, 720, 30.0, OutputCodec::H264));
-        // 10 s a 8 Mb/s sin audio: 10 MB + 1 %.
+        // 10 s at 8 Mb/s without audio: 10 MB + 1 %.
         assert_eq!(estimate_bytes(8_000_000, 100_000_000, false), 10_100_000);
         assert!(estimate_bytes(8_000_000, 100_000_000, true) > 10_100_000);
         assert_eq!(estimate_bytes(8_000_000, 0, true), 0);
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(filter_level(0, 100, 50, Denoise::Low), Some(50));
         assert_eq!(filter_level(0, 100, 50, Denoise::High), Some(75));
         assert_eq!(filter_level(0, 64, 0, Denoise::High), Some(32));
-        // Por defecto fuera del rango: se acota.
+        // Default outside the range: it is clamped.
         assert_eq!(filter_level(0, 10, 99, Denoise::Low), Some(10));
         assert_eq!(filter_level(5, 1, 3, Denoise::Low), None);
     }
@@ -667,9 +667,9 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        // Al doble, 320x240 → 640x480: el intermedio (480x360) cabe.
+        // At double, 320x240 → 640x480: the intermediate (480x360) fits.
         assert!(matches!(vsr_input_size((320, 240), (640, 480)), PreScale::Needed(..)));
-        // 176x144 al doble (352x288): no hay intermedio posible.
+        // 176x144 at double (352x288): no intermediate is possible.
         assert_eq!(vsr_input_size((176, 144), (352, 288)), PreScale::Impossible);
         assert_eq!(vsr_input_size((0, 0), (352, 288)), PreScale::Impossible);
     }
@@ -692,7 +692,7 @@ mod tests {
         assert_eq!(p.upscaler, Upscaler::Standard);
         assert_eq!(p.stages.len(), 1);
         assert!(p.notes.iter().any(|n| n.contains("demasiado chico")));
-        // Intel no tiene el mínimo medido: una sola etapa.
+        // Intel has no measured minimum: a single stage.
         let intel = EnhanceCaps { rtx_vsr: false, intel_vsr: true, ..caps() };
         assert_eq!(plan(&src(320, 240), &intel, &EnhanceOptions::default()).unwrap().stages.len(), 1);
     }
@@ -702,7 +702,7 @@ mod tests {
         assert_eq!(enhanced_stem("2019/03/2019-03-12 18.42.07", &taken), "2019/03/2019-03-12 18.42.07 (mejorada)");
         taken.insert("2019/03/2019-03-12 18.42.07 (mejorada)".to_string());
         assert_eq!(enhanced_stem("2019/03/2019-03-12 18.42.07", &taken), "2019/03/2019-03-12 18.42.07 (mejorada 2)");
-        // Sin distinguir mayúsculas.
+        // Case-insensitive.
         taken.insert("2019/03/2019-03-12 18.42.07 (mejorada 2)".to_string());
         assert_eq!(enhanced_stem("2019/03/2019-03-12 18.42.07", &taken), "2019/03/2019-03-12 18.42.07 (mejorada 3)");
     }

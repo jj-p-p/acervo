@@ -1,4 +1,4 @@
-// Verificar biblioteca (ADR-0019): textos del resultado.
+// Verify library (ADR-0019): result texts.
 
 import type { VerifyIssue, VerifyProblem, VerifyReport } from "../api/types.ts";
 import { formatCount, plural } from "./format.ts";
@@ -9,13 +9,13 @@ const ISSUE: Record<VerifyIssue, string> = {
   unreadable: "No se pudo leer",
 };
 
-/** Descripción de un problema para la lista final. */
+/** Description of a problem for the final list. */
 export function issueText(p: VerifyProblem): string {
   const base = ISSUE[p.issue];
   return p.issue === "unreadable" && p.detail ? `${base}: ${p.detail}` : base;
 }
 
-/** Problemas agrupados por tipo, en el orden en que conviene leerlos. */
+/** Problems grouped by kind, in the order in which it is best to read them. */
 export function groupProblems(problems: VerifyProblem[]): { issue: VerifyIssue; label: string; items: VerifyProblem[] }[] {
   const order: VerifyIssue[] = ["missing", "mismatch", "unreadable"];
   return order
@@ -23,7 +23,7 @@ export function groupProblems(problems: VerifyProblem[]): { issue: VerifyIssue; 
     .filter((g) => g.items.length > 0);
 }
 
-/** Titular del resultado: correcto solo si se revisó todo y no hubo problemas. */
+/** Headline of the result: correct only if everything was checked and there were no problems. */
 export function verifySummary(r: VerifyReport): { kind: "ok" | "warn"; title: string } {
   const problems = r.problems.length;
   if (r.cancelled) {
@@ -41,9 +41,9 @@ export function verifySummary(r: VerifyReport): { kind: "ok" | "warn"; title: st
   };
 }
 
-/** Resumen de la última verificación que se guarda entre sesiones. */
+/** Summary of the last verification that is kept between sessions. */
 export interface LastVerify {
-  /** Instante local en milisegundos. */
+  /** Local instant in milliseconds. */
   at: number;
   total: number;
   checked: number;
@@ -57,7 +57,7 @@ export function lastVerifyOf(r: VerifyReport, at: number): LastVerify {
   return { at, total: r.total, checked: r.checked, problems: r.problems.length, cancelled: r.cancelled };
 }
 
-/** Lee el resumen guardado; lo que no tenga la forma esperada se ignora. */
+/** Reads the stored summary; what does not have the expected shape is ignored. */
 export function parseLastVerify(raw: string | null): LastVerify | null {
   if (!raw) return null;
   try {
@@ -72,8 +72,8 @@ export function parseLastVerify(raw: string | null): LastVerify | null {
 }
 
 /**
- * "Última verificación: 12 de octubre, sin problemas (60.112 archivos)". El año se agrega si no
- * es el actual. `offsetMinutes` como en `Date.getTimezoneOffset()` (inyectable para probar).
+ * "Última verificación: 12 de octubre, sin problemas (60.112 archivos)". The year is added if it
+ * is not the current one. `offsetMinutes` as in `Date.getTimezoneOffset()` (injectable to test).
  */
 export function lastVerifyText(v: LastVerify, nowMs: number, offsetMinutes = new Date(v.at).getTimezoneOffset()): string {
   const d = new Date(v.at - offsetMinutes * 60_000);

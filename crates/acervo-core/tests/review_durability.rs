@@ -1,6 +1,6 @@
-//! Regresiones de la revisión independiente sobre durabilidad (hallazgo 2): un origen solo se
-//! elimina cuando su copia está en el disco físico y verificada sin caché; la recuperación no
-//! da por buena la eliminación de un origen si su copia falta. Solo carpetas temporales.
+//! Regressions from the independent review on durability (finding 2): a source is only
+//! deleted when its copy is on the physical disk and verified without cache; recovery does not
+//! accept the deletion of a source as good if its copy is missing. Temporary folders only.
 
 mod exec_support;
 
@@ -57,7 +57,7 @@ fn recovery_raises_an_alert_and_touches_nothing_when_the_copy_is_missing() {
     let fs = TestFs { other_volumes: vec![env.src.clone()], ..Default::default() };
     let report = run(&env, &b, ImportMode::Move, &fs);
     assert_eq!(report.sources_removed, 1);
-    // Simula un corte: la eliminación del origen quedó pendiente y la copia quedó dañada.
+    // Simulates a cut: the deletion of the source was left pending and the copy was left damaged.
     reset_remove_source_to_pending(&env);
     std::fs::write(env.lib.abs(A), b"foto ?").unwrap();
 
@@ -86,9 +86,9 @@ fn recovery_accepts_the_removal_when_the_copy_is_intact() {
     assert_eq!(rec.completed, 1);
 }
 
-// ------------------------------------------------------------------ hallazgo 8
+// ------------------------------------------------------------------ finding 8
 
-/// Una letra de unidad que no existe en esta máquina.
+/// A drive letter that does not exist on this machine.
 fn absent_drive() -> String {
     for c in ('F'..='Z').rev() {
         let root = format!("{c}:\\");

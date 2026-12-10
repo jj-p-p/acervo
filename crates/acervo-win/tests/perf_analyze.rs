@@ -1,15 +1,15 @@
-//! Medición del análisis completo (`pipeline::analyze`) con WIC y Win32 reales, en disco y
-//! no en la caché del sistema. No es una prueba de corrección; se ejecuta a mano:
+//! Measurement of the full analysis (`pipeline::analyze`) with real WIC and Win32, on disk and
+//! not in the system cache. It is not a correctness test; it is run by hand:
 //!
 //! ```text
-//! $env:ACERVO_PERF_DIRS = "E:\;G:\"   # opcional: discos donde crear carpetas temporales
+//! $env:ACERVO_PERF_DIRS = "E:\;G:\"   # optional: disks where temporary folders are created
 //! cargo test -p acervo-win --release --test perf_analyze -- --ignored --nocapture
 //! ```
 //!
-//! En cada base de `ACERVO_PERF_DIRS` (por defecto, solo la carpeta temporal del sistema) se
-//! crea una carpeta nueva `acervo-perf-tmp-<aleatorio>`, se llena con JPEG generados, se
-//! sacan de la caché del sistema y se analiza. Al final se elimina exactamente esa carpeta:
-//! nunca se lee ni se toca nada más de esos discos.
+//! In each base of `ACERVO_PERF_DIRS` (by default, only the system's temp folder) a
+//! new folder `acervo-perf-tmp-<random>` is created, filled with generated JPEGs, taken
+//! out of the system cache and analyzed. At the end exactly that folder is deleted:
+//! nothing else on those disks is ever read or touched.
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ use windows::Win32::Storage::FileSystem::{
 
 const PREFIX: &str = "acervo-perf-tmp-";
 
-/// Imagen de prueba con detalle (para que el JPEG pese como una foto real).
+/// Test image with detail (so that the JPEG weighs like a real photo).
 fn base_jpeg(dir: &Path) -> Vec<u8> {
     let (w, h) = (4000u32, 3000u32);
     let mut data = Vec::with_capacity((w * h * 3) as usize);
@@ -46,8 +46,8 @@ fn base_jpeg(dir: &Path) -> Vec<u8> {
     std::fs::read(&p).unwrap()
 }
 
-/// Reescribe el archivo con E/S sin caché: el sistema descarta las páginas que tenía en
-/// memoria, así la lectura siguiente va al disco de verdad. El contenido no cambia.
+/// Rewrites the file with uncached I/O: the system discards the pages it had in
+/// memory, so the next read goes to the real disk. The content does not change.
 fn purge_from_cache(path: &Path) {
     let bytes = std::fs::read(path).unwrap();
     let aligned_len = bytes.len() / 4096 * 4096;
@@ -87,7 +87,7 @@ fn per_disk() -> usize {
     std::env::var("ACERVO_PERF_FILES").ok().and_then(|v| v.parse().ok()).unwrap_or(80)
 }
 
-/// Borra la carpeta creada por esta medición, y solo esa.
+/// Deletes the folder created by this measurement, and only that one.
 fn remove_own(dir: &Path) {
     let name = dir.file_name().unwrap().to_string_lossy();
     assert!(name.starts_with(PREFIX), "negarse a borrar {dir:?}");
@@ -109,7 +109,7 @@ fn analyze_throughput() {
         created.push(dir.clone());
         for i in 0..n {
             let p = dir.join(format!("DSC{i:05}.JPG"));
-            // Bytes finales distintos tras el EOI: contenido único, misma imagen.
+            // Different final bytes after the EOI: unique content, same image.
             let mut data = base.clone();
             data.extend_from_slice(format!("acervo-perf-{i}-{}", dir.display()).as_bytes());
             std::fs::write(&p, &data).unwrap();

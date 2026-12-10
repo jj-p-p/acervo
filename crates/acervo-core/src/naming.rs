@@ -1,10 +1,10 @@
-//! Nombres y carpetas de destino dentro de la biblioteca (ADR-0003).
+//! Destination names and folders inside the library (ADR-0003).
 
 use std::collections::HashSet;
 
 use crate::model::{Category, DateTime, MediaMeta};
 
-/// Extensión de destino: minúsculas, `.jpeg/.jpe/.jfif → .jpg`, `.tif → .tiff`.
+/// Destination extension: lowercase, `.jpeg/.jpe/.jfif → .jpg`, `.tif → .tiff`.
 pub fn normalize_ext(ext: &str) -> String {
     let e = ext.trim_start_matches('.').to_ascii_lowercase();
     match e.as_str() {
@@ -14,7 +14,7 @@ pub fn normalize_ext(ext: &str) -> String {
     }
 }
 
-/// Raíz de nombre por fecha: `AAAA-MM-DD hh.mm.ss`.
+/// Name stem by date: `YYYY-MM-DD hh.mm.ss`.
 pub fn base_stem(dt: &DateTime) -> String {
     format!(
         "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
@@ -25,8 +25,8 @@ pub fn base_stem(dt: &DateTime) -> String {
 pub const SCREENSHOTS_DIR: &str = "Capturas";
 pub const UNDATED_DIR: &str = "Sin fecha";
 
-/// Carpeta relativa (separador `/`) de una categoría. `Dated` y `Screenshot` requieren fecha;
-/// sin fecha caen en `Sin fecha`.
+/// Relative folder (separator `/`) for a category. `Dated` and `Screenshot` require a date;
+/// without a date they fall into `Sin fecha`.
 pub fn category_dir(category: Category, date: Option<&DateTime>) -> String {
     match (category, date) {
         (Category::Dated, Some(d)) => format!("{:04}/{:02}", d.year, d.month),
@@ -48,7 +48,7 @@ const SCREENSHOT_MARKERS: &[&str] = &[
     "grabacion de pantalla",
 ];
 
-/// Captura de pantalla por nombre o por `UserComment = Screenshot` (iOS).
+/// Screenshot by name or by `UserComment = Screenshot` (iOS).
 pub fn is_screenshot(file_name: &str, meta: Option<&MediaMeta>) -> bool {
     let n = file_name.to_lowercase();
     if SCREENSHOT_MARKERS.iter().any(|m| n.contains(m)) {
@@ -64,12 +64,12 @@ const RESERVED: &[&str] = &[
     "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-/// Largo máximo de una raíz saneada, en caracteres.
+/// Maximum length of a sanitized stem, in characters.
 pub const MAX_STEM_CHARS: usize = 120;
 
-/// Raíz segura para Windows a partir de un nombre original (para `Sin fecha/`): reemplaza
-/// caracteres inválidos y de control por `_`, quita puntos y espacios finales, evita nombres
-/// reservados y limita el largo.
+/// Windows-safe stem from an original name (for `Sin fecha/`): replaces
+/// invalid and control characters with `_`, strips trailing dots and spaces, avoids reserved
+/// names and limits the length.
 pub fn sanitize_stem(stem: &str) -> String {
     let mut s: String = stem
         .chars()
@@ -83,8 +83,8 @@ pub fn sanitize_stem(stem: &str) -> String {
     if s.is_empty() {
         return "sin nombre".into();
     }
-    // Windows reserva el nombre aunque lleve extensión (`lpt1.backup`): el sufijo va antes
-    // del primer punto.
+    // Windows reserves the name even with an extension (`lpt1.backup`): the suffix goes before
+    // the first dot.
     let head_len = s.find('.').unwrap_or(s.len());
     let head = s[..head_len].trim_end().to_ascii_lowercase();
     if RESERVED.contains(&head.as_str()) {
@@ -93,7 +93,7 @@ pub fn sanitize_stem(stem: &str) -> String {
     s
 }
 
-/// Ruta relativa final: `dir/raiz.ext` (sin punto si no hay extensión).
+/// Final relative path: `dir/stem.ext` (no dot if there is no extension).
 pub fn join_rel(dir: &str, stem: &str, ext: &str) -> String {
     if ext.is_empty() {
         format!("{dir}/{stem}")
@@ -106,21 +106,21 @@ fn stem_key(dir: &str, stem: &str) -> String {
     format!("{dir}/{stem}").to_lowercase()
 }
 
-/// Reparte raíces únicas por carpeta, sin distinguir mayúsculas, contra las ya tomadas en la
-/// biblioteca y en el lote. El orden de llamada define quién se queda con la raíz base: el
-/// plan llama en el orden determinista de ADR-0003.
+/// Assigns unique stems per folder, case-insensitively, against those already taken in the
+/// library and in the batch. The call order decides who keeps the base stem: the
+/// plan calls in the deterministic order of ADR-0003.
 #[derive(Clone, Debug, Default)]
 pub struct NameAllocator {
     taken: HashSet<String>,
 }
 
 impl NameAllocator {
-    /// `taken` son claves `"dir/raiz"` en minúsculas (`LibraryIndex::taken_stems`).
+    /// `taken` are lowercase `"dir/stem"` keys (`LibraryIndex::taken_stems`).
     pub fn new(taken: &HashSet<String>) -> Self {
         Self { taken: taken.iter().map(|k| k.to_lowercase()).collect() }
     }
 
-    /// Devuelve `base` o `base_2`, `base_3`… la primera libre, y la marca como tomada.
+    /// Returns `base` or `base_2`, `base_3`... the first free one, and marks it as taken.
     pub fn allocate(&mut self, dir: &str, base: &str) -> String {
         if self.taken.insert(stem_key(dir, base)) {
             return base.to_string();

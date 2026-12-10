@@ -1,6 +1,6 @@
-//! Regresiones de la revisión independiente sobre "Eliminar clones" (hallazgos 3 y 5): un
-//! compañero nunca es candidato, y los RAW descartados tienen su propia clase. Solo carpetas
-//! temporales.
+//! Regressions from the independent review on "Eliminar clones" (findings 3 and 5): a
+//! companion is never a candidate, and discarded RAWs have their own class. Temporary
+//! folders only.
 
 mod exec_support;
 
@@ -21,8 +21,8 @@ fn companions_are_never_release_candidates_in_any_class() {
     let d = Some(dt(2019, 3, 12, 18, 42, 7));
     let r = b.import(analyzed(&raw, MediaKind::Raw, Some(raw_meta(d))), "2019/03/2019-03-12 18.42.07.arw", Category::Dated, d);
     b.exclude(analyzed(&twin, MediaKind::Image, None), ExclusionReason::RawTwin, Some(r));
-    // Un registro con la clase y el conservado del principal (como hacía el plan antes de la
-    // corrección): aun así no debe proponerse.
+    // A record with the class and the kept file of the primary (as the plan did before the
+    // fix): it must still not be proposed.
     b.exclude(companion(&twin_xmp, CompanionKind::Xmp), ExclusionReason::RawTwin, Some(r));
     let v = b.import(analyzed(&video, MediaKind::Video, None), "2021/07/2021-07-01 09.00.00.mp4", Category::Dated, Some(dt(2021, 7, 1, 9, 0, 0)));
     b.companion(companion(&xml, CompanionKind::SonyXml), v, CompanionKind::SonyXml, "2021/07/2021-07-01 09.00.00.xml");
@@ -32,7 +32,7 @@ fn companions_are_never_release_candidates_in_any_class() {
     let paths: Vec<&str> = all.iter().map(|c| c.original.as_str()).collect();
     assert!(!paths.iter().any(|p| p.ends_with(".xmp")), "{paths:?}");
     assert!(!paths.iter().any(|p| p.ends_with(".XML")), "{paths:?}");
-    // Los medios sí: el gemelo y los dos originales copiados.
+    // The media do: the twin and the two copied originals.
     assert_eq!(all.len(), 3, "{paths:?}");
 }
 

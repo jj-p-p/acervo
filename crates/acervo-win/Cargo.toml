@@ -40,7 +40,7 @@ windows-core = "=0.61.2"
 [dev-dependencies]
 tempfile = "=3.27.0"
 
-# Solo para las pruebas: generar un MP4 real con Media Foundation.
+# Tests only: generate a real MP4 with Media Foundation.
 [dev-dependencies.windows]
 version = "=0.61.3"
 features = [

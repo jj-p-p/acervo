@@ -1,12 +1,12 @@
-// Textos y reglas de los trabajos largos que se muestran fuera de su pantalla: indicador en la
-// barra lateral, confirmación al cancelar, etapa "N de M" y archivo en curso. Lógica pura.
+// Texts and rules of long jobs shown outside their screen: indicator in the
+// sidebar, confirmation on cancel, "N of M" stage and current file. Pure logic.
 
 import type { JobProgress } from "../api/types.ts";
 import { JOB_STAGES } from "./eta.ts";
 
 export type JobKind = JobProgress["job"];
 
-/** Sección de la barra lateral donde vive cada trabajo (los de fondo no se indican). */
+/** Sidebar section where each job lives (background ones are not indicated). */
 export type NavView = "library" | "import" | "people" | "history" | "settings";
 
 export function navForJob(job: JobKind): NavView | null {
@@ -27,7 +27,7 @@ export function navForJob(job: JobKind): NavView | null {
   }
 }
 
-/** Verbo del trabajo para el indicador y el título de la ventana. */
+/** Job verb for the indicator and the window title. */
 export function jobVerb(p: Pick<JobProgress, "job" | "stage">): string {
   switch (p.job) {
     case "analyze":
@@ -52,8 +52,8 @@ export function jobVerb(p: Pick<JobProgress, "job" | "stage">): string {
 }
 
 /**
- * Texto del indicador: "Importando: 42 % · quedan unas 3 h". `remainingText` es el de la
- * estimación ("Quedan unas 3 h", "Calculando…", "En pausa").
+ * Indicator text: "Importando: 42 % · quedan unas 3 h". `remainingText` is that of the
+ * estimate ("Quedan unas 3 h", "Calculando…", "En pausa").
  */
 export function jobTooltip(p: Pick<JobProgress, "job" | "stage">, percent: number | null, remainingText: string | null): string {
   const parts = [`${jobVerb(p)}: ${percent === null ? "…" : `${percent} %`}`];
@@ -61,7 +61,7 @@ export function jobTooltip(p: Pick<JobProgress, "job" | "stage">, percent: numbe
   return parts.join(" · ");
 }
 
-/** Etapa actual dentro del trabajo ("Etapa 2 de 5"), o null si el trabajo tiene una sola. */
+/** Current stage within the job ("Etapa 2 de 5"), or null if the job has only one. */
 export function stageStep(p: Pick<JobProgress, "job" | "stage">): { index: number; count: number } | null {
   const stages = JOB_STAGES[p.job] ?? [];
   if (stages.length < 2) return null;
@@ -70,7 +70,7 @@ export function stageStep(p: Pick<JobProgress, "job" | "stage">): { index: numbe
   return { index: i + 1, count: stages.length };
 }
 
-/** Nombre del archivo en curso (solo el nombre, sin carpeta), o null si no hay. */
+/** Name of the current file (only the name, without folder), or null if there is none. */
 export function currentFile(detail: string | null): string | null {
   if (!detail) return null;
   const t = detail.trim();
@@ -79,14 +79,14 @@ export function currentFile(detail: string | null): string | null {
   return parts.length ? parts[parts.length - 1] : null;
 }
 
-/** Desde cuánto trabajo se pide confirmar antes de cancelar. */
+/** After how much work confirmation is requested before cancelling. */
 export const CONFIRM_CANCEL_AFTER_MS = 60_000;
 
 export function needsCancelConfirm(elapsedMs: number | null): boolean {
   return elapsedMs !== null && elapsedMs >= CONFIRM_CANCEL_AFTER_MS;
 }
 
-/** Título y explicación del diálogo "¿Cancelar…?" según el trabajo. */
+/** Title and explanation of the "¿Cancelar…?" dialog according to the job. */
 export function cancelCopy(p: Pick<JobProgress, "job" | "stage">): { title: string; text: string } {
   switch (p.job) {
     case "analyze":

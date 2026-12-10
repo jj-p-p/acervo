@@ -49,7 +49,7 @@ test("flujo completo: analizar, revisar, ejecutar, informe", () => {
   s = importReducer(s, { type: "analyzed", plan: plan() });
   assert.equal(s.step, "review");
   assert.equal(s.progress, null);
-  // Mover (por defecto) exige confirmar antes de ejecutar.
+  // Move (the default) requires confirming before executing.
   assert.equal(importReducer(s, { type: "execute" }).step, "review");
   s = importReducer(s, { type: "confirmMove", value: true });
   s = importReducer(s, { type: "execute" });
@@ -177,7 +177,7 @@ test("retomar un análisis reemplaza origen y modo y empieza a analizar", () => 
   assert.equal(s.step, "analyzing");
   assert.deepEqual(s.sources, ["D:\Fotos", "E:\\"]);
   assert.equal(s.mode, "copy");
-  // Sin carpetas o fuera del paso 1 no hace nada.
+  // Without folders or outside step 1 it does nothing.
   assert.equal(importReducer(INITIAL_IMPORT, { type: "resume", sources: [], mode: "move" }), INITIAL_IMPORT);
   assert.equal(importReducer(s, { type: "resume", sources: ["F:\\"], mode: "move" }), s);
 });

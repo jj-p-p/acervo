@@ -1,5 +1,5 @@
-# Mutaciones de la lógica de la interfaz (src/lib). Node 24 no ejecuta los .ts con
-# `node --test src/`: necesita el patrón explícito, por eso se redefine $TS aquí.
+# Mutations of the interface logic (src/lib). Node 24 does not run `.ts` files with
+# `node --test src/`: it needs the explicit pattern, hence $TS is redefined here.
 TS='node --test "src/**/*.test.ts"'
 
 # --- datetime.ts
@@ -58,7 +58,7 @@ run_mutation "copiar es el modo por defecto" src/lib/importFlow.ts \
 run_mutation "error en el análisis no vuelve a origen" src/lib/importFlow.ts \
   'const back: Step = s.step === "analyzing" ? "select"' 'const back: Step = s.step === "analyzing" ? "review"' "$TS"
 
-# --- release.ts (eliminar clones)
+# --- release.ts (delete clones)
 run_mutation "eliminar sin cantidad exacta" src/lib/release.ts \
   'return parseConfirmCount(text) === staged;' 'return parseConfirmCount(text) !== null;' "$TS"
 run_mutation "eliminar con cero preparados" src/lib/release.ts \
@@ -72,7 +72,7 @@ run_mutation "originales copiados disponibles en modo mover" src/lib/release.ts 
 run_mutation "volumen de red mal recortado" src/lib/release.ts \
   'return `\\\\${unc[1]}\\${unc[2]}\\`;' 'return `\\\\${unc[1]}\\`;' "$TS"
 
-# --- retention.ts (política de conservación)
+# --- retention.ts (retention policy)
 run_mutation "max_extras ignorado" src/lib/retention.ts \
   'if (p.maxExtras !== null && extras >= p.maxExtras) break;' '' "$TS"
 run_mutation "always no cuenta en los extras" src/lib/retention.ts \
@@ -108,7 +108,7 @@ run_mutation "cámara repite la marca" src/lib/format.ts \
 run_mutation "instante sin pasar a hora local" src/lib/format.ts \
   'const d = new Date(utc - offsetMinutes * 60_000);' 'const d = new Date(utc);' "$TS"
 
-# --- eta.ts (porcentaje global y tiempo restante)
+# --- eta.ts (global percentage and remaining time)
 run_mutation "eta: ignora los bytes y mide por cantidad" src/lib/eta.ts \
   'if (p.bytesTotal > 0) return clamp01(p.bytesDone / p.bytesTotal);' '' "$TS"
 run_mutation "eta: no suma el peso de las etapas previas" src/lib/eta.ts \

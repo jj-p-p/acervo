@@ -1,5 +1,5 @@
-# Mutaciones del flujo completo (pista G2). Cada una debe detectarla alguna prueba de punta
-# a punta POR SÍ SOLA: el comando ejecuta solo las suites e2e, no las unitarias.
+# Mutations of the full flow (track G2). Each one must be detected by some end-to-end
+# test BY ITSELF: the command runs only the e2e suites, not the unit ones.
 E2E="cargo test -q -p acervo-core --test e2e_world --test e2e_safety --test e2e_release --test e2e_recover --test e2e_random"
 E2E_WIN="cargo test -q -p acervo-win --test e2e_win"
 
@@ -16,8 +16,8 @@ run_mutation "e2e: eliminar clones no verifica que el maestro siga igual" crates
 run_mutation "e2e: eliminar clones acepta cualquier cantidad confirmada" crates/acervo-core/src/release.rs \
   'if confirm_count != staged.len() as u64 {' 'if confirm_count == u64::MAX {' "$E2E"
 
-# (Volver a hashear el preparado justo antes de eliminar es redundante con `verify`, que ya
-# compara byte a byte o contra el hash del lote: mutarlo es equivalente.)
+# (Rehashing the staged file right before deleting is redundant with `verify`, which already
+# compares byte by byte or against the batch hash: mutating it is equivalent.)
 
 run_mutation "e2e: una familia puede quedar sin versiones" crates/acervo-core/src/plan.rs \
   'if force_clone.contains(&content(ci)) && kept.len() > 1 && !lib_anchor {' \
@@ -35,8 +35,8 @@ run_mutation "e2e: el video de Live Photo no se reconoce" crates/acervo-core/src
 run_mutation "e2e: los sufijos de colisión empiezan en _1" crates/acervo-core/src/naming.rs \
   'let mut n = 2u32;' 'let mut n = 1u32;' "$E2E"
 
-# El maestro del escenario tiene fecha EXIF: el umbral que aplica es el estricto (revisión,
-# hallazgo 6).
+# The scenario's master has an EXIF date: the threshold that applies is the strict one (review,
+# finding 6).
 run_mutation "e2e: la reescalada exige igualdad exacta de dHash" crates/acervo-core/src/plan.rs \
   'pub const RESIZED_MAX_DISTANCE_DATED_MASTER: u32 = 3;' 'pub const RESIZED_MAX_DISTANCE_DATED_MASTER: u32 = 0;' "$E2E_WIN"
 

@@ -1,46 +1,46 @@
-//! Reproducción de videos en el visor (ADR-0021): qué formatos reproduce `<video>` de
-//! WebView2 tal cual y cuáles necesitan una copia compatible (H.264 + AAC en MP4), el tamaño
-//! y la tasa de bits de esa copia y su nombre en la caché. Lógica pura: la lectura del
-//! archivo con Media Foundation vive en `acervo-win::transcode`.
+//! Video playback in the viewer (ADR-0021): which formats WebView2's `<video>` plays
+//! as is and which need a compatible copy (H.264 + AAC in MP4), the size
+//! and bit rate of that copy and its name in the cache. Pure logic: reading the
+//! file with Media Foundation lives in `acervo-win::transcode`.
 
 use crate::model::Hash32;
 
-/// Versión del formato de las copias compatibles. Subirla invalida las anteriores (cambia el
-/// nombre del archivo en la caché).
+/// Version of the compatible-copy format. Raising it invalidates the previous ones (changes the
+/// file name in the cache).
 pub const PROXY_VERSION: u32 = 1;
 
-/// Tope de las copias compatibles: 1080p (lado mayor 1920 y menor 1080).
+/// Cap of the compatible copies: 1080p (long side 1920 and short side 1080).
 pub const PROXY_MAX_LONG: u32 = 1920;
 pub const PROXY_MAX_SHORT: u32 = 1080;
 
-/// Códec de video según Media Foundation.
+/// Video codec according to Media Foundation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VideoCodec {
     H264,
     Hevc,
     Mpeg1,
     Mpeg2,
-    /// MPEG-4 parte 2 (DivX, Xvid, MP4V).
+    /// MPEG-4 part 2 (DivX, Xvid, MP4V).
     Mpeg4Part2,
     H263,
     Mjpeg,
-    /// Windows Media Video y VC-1.
+    /// Windows Media Video and VC-1.
     Wmv,
     Vp8,
     Vp9,
     Av1,
-    /// DV de cámaras de cinta.
+    /// DV from tape cameras.
     Dv,
-    /// Otro: el FourCC o el GUID, para mostrarlo.
+    /// Other: the FourCC or the GUID, to display it.
     Other(String),
 }
 
-/// Códec de audio según Media Foundation.
+/// Audio codec according to Media Foundation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AudioCodec {
     Aac,
     Mp3,
-    /// MPEG-1 capa I/II (MP2, típico de MPG y de algunas cámaras).
+    /// MPEG-1 layer I/II (MP2, typical of MPG and of some cameras).
     Mpeg,
     Pcm,
     Ac3,
@@ -54,27 +54,27 @@ pub enum AudioCodec {
     Other(String),
 }
 
-/// Lo que se sabe de un video tras abrirlo con Media Foundation.
+/// What is known about a video after opening it with Media Foundation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VideoProbe {
     pub video: Option<VideoCodec>,
     pub audio: Option<AudioCodec>,
-    /// Tamaño codificado (antes de rotar).
+    /// Encoded size (before rotating).
     pub width: u32,
     pub height: u32,
-    /// Rotación para mostrarlo derecho, en grados en sentido horario (0, 90, 180, 270).
+    /// Rotation to display it upright, in degrees clockwise (0, 90, 180, 270).
     pub rotation: u32,
-    /// Duración en unidades de 100 ns (0 si no se conoce).
+    /// Duration in units of 100 ns (0 if unknown).
     pub duration_100ns: u64,
 }
 
-/// Familia de contenedor por extensión.
+/// Container family by extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Container {
-    /// MP4, M4V, MOV, 3GP: ISO BMFF, que el demultiplexor de Chromium lee.
+    /// MP4, M4V, MOV, 3GP: ISO BMFF, which Chromium's demuxer reads.
     Mp4,
     WebM,
-    /// MTS, AVI, MPG, WMV, MKV, etc.: `<video>` no los abre.
+    /// MTS, AVI, MPG, WMV, MKV, etc.: `<video>` does not open them.
     Other,
 }
 
@@ -86,21 +86,21 @@ pub fn container_of(ext: &str) -> Container {
     }
 }
 
-/// Cómo se reproduce un video en el visor.
+/// How a video is played in the viewer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Playback {
-    /// El original tal cual. Si `<video>` igual falla (HEVC sin la extensión o sin hardware,
-    /// un perfil raro), la interfaz pide la copia compatible.
+    /// The original as is. If `<video>` still fails (HEVC without the extension or hardware,
+    /// an odd profile), the interface asks for the compatible copy.
     Direct,
-    /// Hace falta la copia compatible; `reason` explica por qué, para el usuario.
+    /// The compatible copy is needed; `reason` explains why, for the user.
     Proxy { reason: String },
-    /// No se puede reproducir ni convertir (archivo dañado o incompleto).
+    /// It can be neither played nor converted (damaged or incomplete file).
     Unsupported { reason: String },
 }
 
 fn video_ok_in_mp4(v: &VideoCodec) -> bool {
-    // HEVC se intenta directo: WebView2 lo reproduce con la extensión HEVC y hardware, y si
-    // no, la interfaz cae a la copia. AV1 y VP9 en MP4 también los lee Chromium.
+    // HEVC is tried directly: WebView2 plays it with the HEVC extension and hardware, and if
+    // not, the interface falls back to the copy. AV1 and VP9 in MP4 are also read by Chromium.
     matches!(v, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1 | VideoCodec::Vp9)
 }
 
@@ -144,7 +144,7 @@ pub fn audio_codec_label(a: &AudioCodec) -> String {
     }
 }
 
-/// Decide cómo reproducir un video por su extensión y lo que dijo Media Foundation.
+/// Decides how to play a video by its extension and what Media Foundation said.
 pub fn decide(ext: &str, probe: &VideoProbe) -> Playback {
     let container = container_of(ext);
     if container == Container::WebM {
@@ -169,9 +169,9 @@ pub fn decide(ext: &str, probe: &VideoProbe) -> Playback {
     Playback::Direct
 }
 
-/// Qué hacer cuando Media Foundation no pudo abrir el archivo. `incomplete` = es un MP4/MOV
-/// sin la caja `moov` (copia o grabación cortada). Un MP4 o WebM que Media Foundation no
-/// entiende se intenta igual en `<video>`; el resto no tiene arreglo.
+/// What to do when Media Foundation could not open the file. `incomplete` = it is an MP4/MOV
+/// without the `moov` box (cut copy or recording). An MP4 or WebM that Media Foundation does not
+/// understand is tried anyway in `<video>`; the rest has no fix.
 pub fn decide_unreadable(ext: &str, incomplete: bool, error: &str) -> Playback {
     if incomplete {
         return Playback::Unsupported {
@@ -184,10 +184,10 @@ pub fn decide_unreadable(ext: &str, incomplete: bool, error: &str) -> Playback {
     }
 }
 
-/// Tamaño de la copia, en la orientación codificada (antes de rotar): el tamaño de
-/// presentación (aplicando la relación de aspecto del píxel, p. ej. AVCHD 1440x1080 con
-/// píxeles 4:3) reducido para caber en 1920x1080 (o 1080x1920 si es vertical), sin agrandar,
-/// con lados pares y de al menos 2.
+/// Size of the copy, in the encoded orientation (before rotating): the display
+/// size (applying the pixel aspect ratio, e.g. AVCHD 1440x1080 with
+/// 4:3 pixels) reduced to fit in 1920x1080 (or 1080x1920 if vertical), without enlarging,
+/// with even sides and at least 2.
 pub fn proxy_size(width: u32, height: u32, par_num: u32, par_den: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (2, 2);
@@ -202,15 +202,15 @@ pub fn proxy_size(width: u32, height: u32, par_num: u32, par_den: u32) -> (u32, 
     (even(dw * scale), even(dh * scale))
 }
 
-/// Tasa de bits de la copia (bits/s): unos 0,08 bits por píxel y cuadro, entre 0,5 y 6 Mb/s.
-/// Es una vista previa: prima el tamaño en disco sobre la fidelidad.
+/// Bit rate of the copy (bits/s): about 0.08 bits per pixel and frame, between 0.5 and 6 Mb/s.
+/// It is a preview: disk size takes priority over fidelity.
 pub fn proxy_bitrate(width: u32, height: u32, fps: f64) -> u32 {
     let fps = if fps.is_finite() && fps > 0.0 { fps.min(60.0) } else { 30.0 };
     let bps = width as f64 * height as f64 * fps * 0.08;
     bps.clamp(500_000.0, 6_000_000.0) as u32
 }
 
-/// Tamaño tras aplicar la rotación (90 y 270 intercambian ancho y alto).
+/// Size after applying the rotation (90 and 270 swap width and height).
 pub fn rotated_size(width: u32, height: u32, rotation: u32) -> (u32, u32) {
     if rotation % 180 == 90 {
         (height, width)
@@ -219,7 +219,7 @@ pub fn rotated_size(width: u32, height: u32, rotation: u32) -> (u32, u32) {
     }
 }
 
-/// Normaliza una rotación cualquiera a 0, 90, 180 o 270.
+/// Normalizes any rotation to 0, 90, 180 or 270.
 pub fn normalize_rotation(deg: i64) -> u32 {
     let r = deg.rem_euclid(360);
     match r {
@@ -230,17 +230,17 @@ pub fn normalize_rotation(deg: i64) -> u32 {
     }
 }
 
-/// Nombre de la copia en la caché: por contenido y por versión del formato.
+/// Name of the copy in the cache: by content and by format version.
 pub fn proxy_file_name(hash: &Hash32) -> String {
     format!("{}-v{PROXY_VERSION}.mp4", hash.to_hex())
 }
 
-/// Nombre del archivo con la decisión guardada.
+/// Name of the file with the saved decision.
 pub fn decision_file_name(hash: &Hash32) -> String {
     format!("{}.decision", hash.to_hex())
 }
 
-/// Serializa la decisión para la caché (una línea, versión incluida).
+/// Serializes the decision for the cache (one line, version included).
 pub fn decision_to_text(p: &Playback) -> String {
     let one_line = |s: &str| s.replace(['\r', '\n'], " ");
     match p {
@@ -250,7 +250,7 @@ pub fn decision_to_text(p: &Playback) -> String {
     }
 }
 
-/// Lee una decisión guardada; `None` si el texto es de otra versión o no se entiende.
+/// Reads a saved decision; `None` if the text is from another version or is not understood.
 pub fn decision_from_text(s: &str) -> Option<Playback> {
     let mut parts = s.trim_end_matches(['\r', '\n']).splitn(3, '\t');
     if parts.next()? != format!("v{PROXY_VERSION}") {
@@ -338,20 +338,20 @@ mod tests {
         assert_eq!(proxy_size(1920, 1080, 1, 1), (1920, 1080));
         // No agranda.
         assert_eq!(proxy_size(640, 480, 1, 1), (640, 480));
-        // Vertical: el lado mayor es el alto.
+        // Vertical: the long side is the height.
         assert_eq!(proxy_size(2160, 3840, 1, 1), (1080, 1920));
-        // AVCHD anamórfico: 1440x1080 con píxeles 4:3 se ve 1920x1080.
+        // Anamorphic AVCHD: 1440x1080 with 4:3 pixels looks like 1920x1080.
         assert_eq!(proxy_size(1440, 1080, 4, 3), (1920, 1080));
-        // DV PAL 720x576 con 16:15 -> 768x576.
+        // PAL DV 720x576 with 16:15 -> 768x576.
         assert_eq!(proxy_size(720, 576, 16, 15), (768, 576));
-        // Lados impares se redondean a pares.
+        // Odd sides are rounded to even.
         let (w, h) = proxy_size(321, 241, 1, 1);
         assert_eq!((w % 2, h % 2), (0, 0));
-        // Relación absurda o cero: se ignora.
+        // Absurd or zero ratio: it is ignored.
         assert_eq!(proxy_size(640, 480, 0, 0), (640, 480));
         assert_eq!(proxy_size(640, 480, 1000, 1), (640, 480));
         assert_eq!(proxy_size(0, 480, 1, 1), (2, 2));
-        // Ultra ancho limitado por el ancho.
+        // Ultra wide limited by the width.
         assert_eq!(proxy_size(4000, 1000, 1, 1), (1920, 480));
     }
 

@@ -1,32 +1,32 @@
-//! Geocodificación inversa sin conexión (ADR-0011).
+//! Offline reverse geocoding (ADR-0011).
 //!
-//! Los datos vienen de `resources/geo/` (GeoNames `cities15000` y nombres de países en español
-//! de CLDR, generados con `scripts/build-geo.py`). Las ciudades se indexan en una rejilla de 1°
-//! y la búsqueda recorre solo las celdas que pueden contener una ciudad a menos de
-//! [`COUNTRY_RADIUS_KM`], considerando el antimeridiano y el estrechamiento de los meridianos
-//! hacia los polos.
+//! The data comes from `resources/geo/` (GeoNames `cities15000` and country names in Spanish
+//! from CLDR, generated with `scripts/build-geo.py`). Cities are indexed in a 1° grid
+//! and the search visits only the cells that can contain a city less than
+//! [`COUNTRY_RADIUS_KM`] away, accounting for the antimeridian and the narrowing of the meridians
+//! toward the poles.
 
 use std::collections::HashMap;
 
-/// Radio medio de la Tierra (IUGG), en km.
+/// Mean radius of the Earth (IUGG), in km.
 const EARTH_RADIUS_KM: f64 = 6371.0088;
-/// Hasta esta distancia se asigna la ciudad más cercana.
+/// Up to this distance the nearest city is assigned.
 pub const CITY_RADIUS_KM: f64 = 50.0;
-/// Hasta esta distancia se asigna al menos el país de la ciudad más cercana.
+/// Up to this distance at least the country of the nearest city is assigned.
 pub const COUNTRY_RADIUS_KM: f64 = 300.0;
-/// Kilómetros por grado de latitud (cota inferior, un poco por debajo del valor real).
+/// Kilometers per degree of latitude (lower bound, a bit below the real value).
 const KM_PER_DEG_LAT: f64 = 110.5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
-    /// `None` si la ciudad más cercana está a más de [`CITY_RADIUS_KM`].
+    /// `None` if the nearest city is farther than [`CITY_RADIUS_KM`].
     pub city: Option<String>,
     pub region: Option<String>,
-    /// ISO 3166-1 alfa-2.
+    /// ISO 3166-1 alpha-2.
     pub country_code: String,
-    /// Nombre del país en español (o el código si no hay traducción).
+    /// Name of the country in Spanish (or the code if there is no translation).
     pub country: String,
-    /// Distancia a la ciudad más cercana.
+    /// Distance to the nearest city.
     pub distance_km: f64,
 }
 
@@ -46,23 +46,23 @@ pub struct GeoIndex {
     countries: HashMap<String, String>,
 }
 
-/// Celda de la rejilla de una coordenada válida. La longitud 180 cae en la celda -180.
+/// Grid cell of a valid coordinate. Longitude 180 falls in cell -180.
 fn cell_of(lat: f64, lon: f64) -> (i32, i32) {
     let lat_cell = (lat.floor() as i32).clamp(-90, 89);
     (lat_cell, wrap_lon_cell(lon.floor() as i32))
 }
 
-/// Lleva un índice de celda de longitud a [-180, 179].
+/// Wraps a longitude cell index into [-180, 179].
 fn wrap_lon_cell(c: i32) -> i32 {
     (c + 180).rem_euclid(360) - 180
 }
 
-/// Los rangos cerrados también rechazan NaN e infinitos.
+/// The closed ranges also reject NaN and infinities.
 fn valid_coords(lat: f64, lon: f64) -> bool {
     (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
 }
 
-/// Distancia de círculo máximo entre dos puntos, en km.
+/// Great-circle distance between two points, in km.
 pub fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
     let dp = (lat2 - lat1).to_radians();
@@ -72,9 +72,9 @@ pub fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 }
 
 impl GeoIndex {
-    /// Carga los TSV de `resources/geo/`: `cities` con `nombre\tregión\tpaís\tlat\tlon` y
-    /// `countries` con `código\tnombre`. Las líneas vacías se ignoran; una línea mal formada es
-    /// un error con su número.
+    /// Loads the TSVs of `resources/geo/`: `cities` with `name\tregion\tcountry\tlat\tlon` and
+    /// `countries` with `code\tname`. Empty lines are ignored; a malformed line is
+    /// an error with its number.
     pub fn from_tsv(cities: &str, countries: &str) -> Result<Self, String> {
         let mut country_names = HashMap::new();
         for (i, line) in countries.lines().enumerate() {
@@ -129,9 +129,9 @@ impl GeoIndex {
         self.cities.is_empty()
     }
 
-    /// Lugar de una coordenada GPS. `None` si la coordenada no es válida, si es exactamente
-    /// (0, 0) (GPS vacío que escriben algunas cámaras) o si no hay ciudad a menos de
-    /// [`COUNTRY_RADIUS_KM`].
+    /// Place of a GPS coordinate. `None` if the coordinate is not valid, if it is exactly
+    /// (0, 0) (empty GPS that some cameras write) or if there is no city less than
+    /// [`COUNTRY_RADIUS_KM`] away.
     pub fn nearest(&self, lat: f64, lon: f64) -> Option<Place> {
         if !valid_coords(lat, lon) || (lat == 0.0 && lon == 0.0) {
             return None;
@@ -156,14 +156,14 @@ impl GeoIndex {
         })
     }
 
-    /// Ciudad más cercana entre las celdas que pueden estar a menos de `COUNTRY_RADIUS_KM`.
+    /// Nearest city among the cells that may be within `COUNTRY_RADIUS_KM`.
     fn nearest_city(&self, lat: f64, lon: f64) -> Option<(usize, f64)> {
         let dlat = (COUNTRY_RADIUS_KM / KM_PER_DEG_LAT).ceil() as i32 + 1;
         let (clat, clon) = cell_of(lat, lon);
         let lat_lo = (clat - dlat).max(-90);
         let lat_hi = (clat + dlat).min(89);
-        // El paralelo más cercano al polo dentro de la ventana manda: ahí un grado de
-        // longitud mide menos y hay que abrir más la ventana.
+        // The parallel closest to the pole within the window rules: there a degree of
+        // longitude measures less and the window must be opened wider.
         let max_abs_lat = (lat_lo.abs().max((lat_hi + 1).abs()) as f64).min(90.0);
         let km_per_deg_lon = KM_PER_DEG_LAT * max_abs_lat.to_radians().cos();
         let dlon = if km_per_deg_lon <= COUNTRY_RADIUS_KM / 179.0 {
@@ -171,7 +171,7 @@ impl GeoIndex {
         } else {
             ((COUNTRY_RADIUS_KM / km_per_deg_lon).ceil() as i32 + 1).min(180)
         };
-        // Con dlon = 180 se recorren las 360 celdas; si no, las 2*dlon+1 alrededor.
+        // With dlon = 180 all 360 cells are visited; otherwise the 2*dlon+1 around.
         let (from, to) = if dlon >= 180 { (-180, 179) } else { (clon - dlon, clon + dlon) };
 
         let mut best: Option<(usize, f64)> = None;
@@ -226,14 +226,14 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
 
     #[test]
     fn picks_nearest_not_first_in_cell() {
-        // Desde Viña del Mar, Valparaíso (celda vecina) es más cercana que Santiago.
+        // From Viña del Mar, Valparaíso (neighboring cell) is closer than Santiago.
         let p = idx().nearest(-33.02, -71.55).unwrap();
         assert_eq!(p.city.as_deref(), Some("Valparaíso"));
     }
 
     #[test]
     fn country_only_between_radii() {
-        // ~100 km al norte de Madrid: país sí, ciudad no.
+        // ~100 km north of Madrid: country yes, city no.
         let p = idx().nearest(41.32, -3.70).unwrap();
         assert_eq!(p.city, None);
         assert_eq!(p.region, None);
@@ -243,7 +243,7 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
 
     #[test]
     fn city_in_search_window_but_beyond_country_radius() {
-        // ~480 km al sur de Madrid: dentro de la ventana de celdas, fuera de los 300 km.
+        // ~480 km south of Madrid: inside the cell window, outside the 300 km.
         assert_eq!(idx().nearest(36.1, -3.70), None);
     }
 
@@ -254,11 +254,11 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
 
     #[test]
     fn crosses_the_antimeridian() {
-        // Al otro lado del antimeridiano (lon -179.9), Labasa (179.38) está a ~80 km.
+        // Across the antimeridian (lon -179.9), Labasa (179.38) is ~80 km away.
         let p = idx().nearest(-16.42, -179.9).unwrap();
         assert_eq!(p.country, "Fiyi");
         assert!(p.distance_km < 150.0, "{}", p.distance_km);
-        // Longitud exactamente 180 es válida.
+        // Longitude exactly 180 is valid.
         assert!(idx().nearest(-16.42, 180.0).is_some());
     }
 
@@ -275,7 +275,7 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
 
     #[test]
     fn near_pole_widens_longitude_window() {
-        // A 78° un grado de longitud mide ~23 km: la ciudad está a 4 celdas de longitud.
+        // At 78° a degree of longitude measures ~23 km: the city is 4 longitude cells away.
         let p = idx().nearest(78.3, 19.6).unwrap();
         assert_eq!(p.country, "Noruega");
         assert_eq!(p.city, None, "a ~90 km no se asigna la ciudad");
@@ -284,7 +284,7 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
         let p = idx().nearest(78.22, 15.63).unwrap();
         assert_eq!(p.city.as_deref(), Some("Longyearbyen"));
         assert_eq!(p.region, None, "región vacía no se informa");
-        // En el polo mismo no debe haber pánico.
+        // At the pole itself there must be no panic.
         assert_eq!(idx().nearest(90.0, 0.0), None);
     }
 
@@ -300,10 +300,10 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
 
     #[test]
     fn null_island_rule_needs_both_zero() {
-        // Una ciudad en el ecuador o en Greenwich sí se resuelve.
+        // A city on the equator or at Greenwich does resolve.
         let i = GeoIndex::from_tsv("Eq\t\tZZ\t0.0\t0.1\n", "").unwrap();
         assert!(i.nearest(0.0, 0.1).is_some());
-        // Aunque haya una ciudad a 11 km, (0, 0) es GPS vacío.
+        // Even if there is a city 11 km away, (0, 0) is empty GPS.
         assert_eq!(i.nearest(0.0, 0.0), None);
     }
 
@@ -324,7 +324,7 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
 
     #[test]
     fn haversine_known_distance() {
-        // Santiago-Madrid ≈ 10 700 km.
+        // Santiago-Madrid ≈ 10,700 km.
         let d = haversine_km(-33.4569, -70.6483, 40.4165, -3.7026);
         assert!((d - 10_700.0).abs() < 100.0, "{d}");
         assert_eq!(haversine_km(10.0, 10.0, 10.0, 10.0), 0.0);

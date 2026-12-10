@@ -1,5 +1,5 @@
-//! Operaciones de archivo seguras con Win32 (ADR-0007). Ninguna reemplaza un destino
-//! existente: la garantía la da el sistema operativo, no una comprobación previa.
+//! Safe file operations with Win32 (ADR-0007). None replaces an existing
+//! destination: the guarantee is given by the operating system, not by a prior check.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,16 +24,16 @@ use windows::Win32::System::Ioctl::{
 };
 use windows::Win32::System::IO::DeviceIoControl;
 
-/// `CTL_CODE(IOCTL_VOLUME_BASE = 'V', 0, METHOD_BUFFERED, FILE_ANY_ACCESS)`; el crate
-/// `windows` no la exporta.
+/// `CTL_CODE(IOCTL_VOLUME_BASE = 'V', 0, METHOD_BUFFERED, FILE_ANY_ACCESS)`; the `windows`
+/// crate does not export it.
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
 
-/// Manejador de un volumen abierto sin derechos de lectura ni escritura (solo consultas de
-/// dispositivo; no hace falta ser administrador). Se cierra al soltarlo.
+/// Handle of a volume opened without read or write rights (device queries only;
+/// administrator is not needed). It is closed when dropped.
 struct VolumeHandle(HANDLE);
 
 impl VolumeHandle {
-    /// Abre el volumen que contiene `path` (`\\?\Volume{GUID}` sin barra final).
+    /// Opens the volume containing `path` (`\\?\Volume{GUID}` without trailing slash).
     fn open(path: &Path) -> io::Result<Self> {
         let id = volume_id(path)?;
         let dev = id.trim_end_matches('\\');
@@ -63,10 +63,10 @@ impl Drop for VolumeHandle {
     }
 }
 
-/// Discos físicos que ocupa el volumen de `path` (uno, salvo volúmenes distribuidos).
+/// Physical disks the volume of `path` occupies (one, except for spanned volumes).
 fn disk_numbers(path: &Path) -> io::Result<Vec<u32>> {
     let vol = VolumeHandle::open(path)?;
-    // Encabezado (8 bytes con relleno) + hasta 32 extensiones de 24 bytes.
+    // Header (8 bytes with padding) + up to 32 extents of 24 bytes.
     let mut buf = vec![0u64; (8 + 32 * 24) / 8];
     let mut returned = 0u32;
     unsafe {
@@ -95,7 +95,7 @@ fn disk_numbers(path: &Path) -> io::Result<Vec<u32>> {
     Ok(disks)
 }
 
-/// Clave de disco físico: `disk:N` (o `disk:N+M` si el volumen ocupa varios discos).
+/// Physical disk key: `disk:N` (or `disk:N+M` if the volume occupies several disks).
 pub fn device_key(path: &Path) -> Option<String> {
     match disk_numbers(path) {
         Ok(d) => Some(format!("disk:{}", d.iter().map(u32::to_string).collect::<Vec<_>>().join("+"))),
@@ -103,7 +103,7 @@ pub fn device_key(path: &Path) -> Option<String> {
     }
 }
 
-/// Penalización por búsqueda del disco que contiene `path` (`true` = mecánico).
+/// Seek penalty of the disk containing `path` (`true` = mechanical).
 pub fn is_rotational(path: &Path) -> Option<bool> {
     let vol = VolumeHandle::open(path).ok()?;
     let query = STORAGE_PROPERTY_QUERY {
@@ -129,11 +129,11 @@ pub fn is_rotational(path: &Path) -> Option<bool> {
     (returned as usize >= std::mem::size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>()).then_some(desc.IncursSeekPenalty)
 }
 
-/// `FsOps` de producción.
+/// Production `FsOps`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WinFs;
 
-/// La carpeta existente más cercana a `path` (el propio `path` si existe).
+/// The nearest existing folder to `path` (`path` itself if it exists).
 fn nearest_existing(path: &Path) -> io::Result<PathBuf> {
     let abs = std::path::absolute(path)?;
     let mut cur: &Path = &abs;
@@ -147,8 +147,8 @@ fn nearest_existing(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Identificador del volumen que contiene `path`: el nombre GUID (`\\?\Volume{…}\`) cuando
-/// se puede obtener (resuelve unidades montadas en carpetas), y si no, la raíz del volumen.
+/// Identifier of the volume containing `path`: the GUID name (`\\?\Volume{…}\`) when
+/// it can be obtained (resolves drives mounted in folders), and otherwise, the volume root.
 fn volume_id(path: &Path) -> io::Result<String> {
     let existing = nearest_existing(path)?;
     let w = long_path(&existing)?;
@@ -163,8 +163,8 @@ fn volume_id(path: &Path) -> io::Result<String> {
     Ok(String::from_utf16_lossy(&root[..end]).to_lowercase())
 }
 
-/// Quita el prefijo verbatim de una ruta devuelta por Win32 (`\\?\C:\` pasa a `C:\` y
-/// `\\?\UNC\srv\rec\` pasa a `\\srv\rec\`).
+/// Strips the verbatim prefix from a path returned by Win32 (`\\?\C:\` becomes `C:\` and
+/// `\\?\UNC\srv\rec\` becomes `\\srv\rec\`).
 pub fn strip_verbatim(s: &str) -> String {
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -175,8 +175,8 @@ pub fn strip_verbatim(s: &str) -> String {
     }
 }
 
-/// Raíz del volumen que contiene `path` (`D:\`, o la carpeta de montaje si el volumen está
-/// montado en una carpeta), según `GetVolumePathNameW`. La ruta no necesita existir entera.
+/// Root of the volume containing `path` (`D:\`, or the mount folder if the volume is
+/// mounted in a folder), according to `GetVolumePathNameW`. The path need not exist in full.
 pub fn volume_root(path: &Path) -> Option<PathBuf> {
     let existing = nearest_existing(path).ok()?;
     let w = long_path(&existing).ok()?;
@@ -187,7 +187,7 @@ pub fn volume_root(path: &Path) -> Option<PathBuf> {
     (!s.is_empty()).then(|| PathBuf::from(s))
 }
 
-/// Agrega el atributo oculto a un archivo o carpeta existente, conservando los demás.
+/// Adds the hidden attribute to an existing file or folder, keeping the others.
 pub fn set_hidden(path: &Path) -> io::Result<()> {
     let w = long_path(path)?;
     let attrs = unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) };
@@ -200,10 +200,10 @@ pub fn set_hidden(path: &Path) -> io::Result<()> {
 
 impl FsOps for WinFs {
     fn copy_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
-        // `CREATE_NEW` falla de forma atómica si el destino existe; se conserva la fecha de
-        // modificación y los datos se llevan al disco físico (`FlushFileBuffers`) antes de
-        // volver, para que nadie verifique una copia que todavía no está escrita (revisión,
-        // hallazgo 2). Copia propia en bloques de 8 MiB en lugar de `CopyFileExW` (ADR-0018).
+        // `CREATE_NEW` fails atomically if the destination exists; the modification date is kept
+        // and the data is brought to the physical disk (`FlushFileBuffers`) before
+        // returning, so nobody verifies a copy that is not yet written (review,
+        // finding 2). Own copy in 8 MiB blocks instead of `CopyFileExW` (ADR-0018).
         acervo_core::hash::copy_new_file(src, dst, true)
     }
 
@@ -222,9 +222,9 @@ impl FsOps for WinFs {
     fn rename_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
         let s = long_path(src)?;
         let d = long_path(dst)?;
-        // Sin MOVEFILE_REPLACE_EXISTING: falla si el destino existe. Sin
-        // MOVEFILE_COPY_ALLOWED: entre volúmenes falla (ERROR_NOT_SAME_DEVICE) en vez de
-        // copiar y borrar el original por su cuenta.
+        // Without MOVEFILE_REPLACE_EXISTING: fails if the destination exists. Without
+        // MOVEFILE_COPY_ALLOWED: across volumes it fails (ERROR_NOT_SAME_DEVICE) instead of
+        // copying and deleting the original on its own.
         unsafe {
             MoveFileExW(
                 PCWSTR(s.as_ptr()),
@@ -236,8 +236,8 @@ impl FsOps for WinFs {
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        // Un único archivo regular. Nunca una carpeta, nunca un enlace o punto de reparación
-        // (borrar uno podría tocar lo que apunta), nunca a la papelera ni recursivo.
+        // A single regular file. Never a folder, never a link or reparse point
+        // (deleting one could touch what it points to), never to the recycle bin or recursive.
         let meta = std::fs::symlink_metadata(path)?;
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -289,7 +289,7 @@ impl FsOps for WinFs {
     fn read_all(&self, path: &Path) -> io::Result<Vec<u8>> {
         use std::io::Read;
         use std::os::windows::fs::OpenOptionsExt;
-        // Lectura secuencial: el sistema lee por adelantado en bloques grandes.
+        // Sequential read: the system reads ahead in large blocks.
         let mut f = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN.0)

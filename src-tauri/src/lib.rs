@@ -1,5 +1,5 @@
-//! Shell de Tauri de Acervo: comandos, protocolo `acervo://` y trabajo en segundo plano. La
-//! lógica vive en `acervo-core`; aquí solo se une con la interfaz y con Windows.
+//! Acervo's Tauri shell: commands, `acervo://` protocol and background work. The
+//! logic lives in `acervo-core`; here it is only joined to the interface and to Windows.
 
 pub mod activity;
 pub mod commands;

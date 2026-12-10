@@ -1,8 +1,8 @@
-// Verificación de punta a punta de la app real (exe de Acervo) manejada por CDP, sin
-// dependencias. Todo ocurre en una unidad virtual `subst` que apunta a una carpeta temporal,
-// con APPDATA y LOCALAPPDATA también temporales: no toca carpetas ni perfiles reales.
+// End-to-end verification of the real app (Acervo exe) driven by CDP, without
+// dependencies. Everything happens on a virtual `subst` drive pointing to a temporary folder,
+// with APPDATA and LOCALAPPDATA also temporary: it does not touch real folders or profiles.
 //
-// Uso: node e2e.mjs <exe> <unidad X:> <carpeta de capturas>
+// Usage: node e2e.mjs <exe> <drive X:> <screenshots folder>
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -41,7 +41,7 @@ const env = {
 mkdirSync(env.APPDATA, { recursive: true });
 mkdirSync(env.LOCALAPPDATA, { recursive: true });
 const app = spawn(exe, [], { env, stdio: "ignore" });
-// Guardián: nunca dejar la app ni este proceso colgados.
+// Guard: never leave the app or this process hanging.
 setTimeout(() => {
   console.log(log.join("\n"));
   console.log("\ntiempo agotado");
@@ -63,7 +63,7 @@ if (!ws) {
   app.kill();
   process.exit(2);
 }
-// El evento puede haber ocurrido durante la pausa del bucle: no esperar si ya está abierto.
+// The event may have happened during the loop's pause: do not wait if it is already open.
 if (ws.readyState !== WebSocket.OPEN) await new Promise((r) => ws.addEventListener("open", r));
 let id = 0;
 const pending = new Map();
@@ -88,7 +88,7 @@ const evalJs = async (expr) => {
   if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? "error");
   return r.result?.result?.value;
 };
-// Llama al backend real por IPC, como lo hace la interfaz.
+// Calls the real backend through IPC, as the interface does.
 const invoke = (cmd, args = {}) =>
   evalJs(
     `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)}).then(v => ({ ok: v }), e => ({ err: String(e) }))`,
@@ -108,8 +108,8 @@ const click = async (text, sel = "button, a, [role=tab], summary") => {
   await sleep(900);
   return done;
 };
-// La CSP no deja usar fetch contra acervo:// (connect-src sin red): se carga como <img>, igual
-// que la interfaz. "200 image/jpeg WxH" si la imagen se decodifica; "404" si falla.
+// The CSP does not allow fetch against acervo:// (connect-src without network): it is loaded as an <img>, like
+// the interface. "200 image/jpeg WxH" if the image decodes; "404" if it fails.
 const fetchStatus = (url) =>
   evalJs(
     `new Promise(r => { const i = new Image(); i.onload = () => r("200 image/jpeg " + i.naturalWidth + "x" + i.naturalHeight); i.onerror = () => r("404"); i.src = ${JSON.stringify(url)}; })`,
@@ -120,7 +120,7 @@ await send("Page.enable");
 await sleep(2000);
 
 try {
-  // ------------------------------------------------------------- A: importar copiando
+  // ------------------------------------------------------------- A: import by copying
   const srcA = [`${R}run1\\origen-a`, `${R}run1\\origen-b`];
   const before = { ...tree(`${R}run1\\origen-a`), ...tree(`${R}run1\\origen-b`) };
   const lib1 = `${R}biblioteca`;
@@ -182,7 +182,7 @@ try {
   const facets = await invoke("media_facets");
   ok(facets.cameras.length >= 3, "facetas de cámara");
 
-  // Caras: el trabajador procesa el retrato en segundo plano.
+  // Faces: the worker processes the portrait in the background.
   let fs;
   for (let i = 0; i < 60; i++) {
     fs = await invoke("faces_status");
@@ -205,12 +205,12 @@ try {
     ok(existsSync(retratoXmp) && readFileSync(retratoXmp, "utf8").includes("Astronauta"), "la persona queda en el .xmp");
   }
 
-  // Interfaz: recargar y capturar pantallas con la biblioteca real.
+  // Interface: reload and capture screens with the real library.
   await send("Page.reload");
   await sleep(2500);
   await shot("01-biblioteca");
-  // El segundo mosaico es el retrato (mayo de 2021): el visor muestra la cara nombrada.
-  // Doble clic real con el ratón (CDP Input), no un evento sintético.
+  // The second tile is the portrait (May 2021): the viewer shows the named face.
+  // Real double click with the mouse (CDP Input), not a synthetic event.
   const rect = await evalJs(`(() => { const c = document.querySelectorAll('button.tile')[1]; if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   if (rect) {
     for (const clickCount of [1, 2]) {
@@ -232,7 +232,7 @@ try {
   await click("Ajustes");
   await shot("05-ajustes");
 
-  // Eliminar clones: preparar, deshacer, preparar, confirmar mal, confirmar bien.
+  // Delete clones: stage, undo, stage, confirm wrong, confirm right.
   const batches = await invoke("batches_list");
   const imp = batches.find((b) => b.kind === "import");
   const ov = await invoke("release_overview", { importBatchId: imp.id });
@@ -243,8 +243,8 @@ try {
   const dupPath = `${R}run1\\origen-a\\viaje\\copia\\copia de la playa.jpg`;
   const st1 = await invoke("release_stage", { importBatchId: imp.id, classes: ["duplicates", "resized"] });
   ok(st1.staged === 2 && !existsSync(dupPath), "preparación: 2 clones apartados");
-  // En una unidad `subst`, GetVolumePathNameW devuelve la carpeta superior existente
-  // (X:\run1\), no X:\; en un disco real es la raíz. Lo importante: queda en la misma unidad.
+  // On a `subst` drive, GetVolumePathNameW returns the existing parent folder
+  // (X:\run1\), not X:\; on a real disk it is the root. What matters: it stays on the same drive.
   const staged = Object.keys(tree(R)).filter((k) => k.includes("Acervo - clones por eliminar"));
   log.push(`preparados: ${JSON.stringify(staged)}`);
   ok(staged.length === 2, "los 2 clones están en una carpeta de preparación de la misma unidad");
@@ -259,7 +259,7 @@ try {
   ok(Object.keys(stillThere).length === 7, `los 7 originales que no eran clones siguen en su lugar (${Object.keys(stillThere).length})`);
   ok(JSON.stringify(tree(lib1)["2019\\03\\2019-03-12 18.42.07.jpg"]) === JSON.stringify(before["DSC00001.JPG"]), "el maestro sigue intacto");
 
-  // ------------------------------------------------------------- B: mover en el mismo disco y deshacer
+  // ------------------------------------------------------------- B: move on the same disk and undo
   const srcB = [`${R}run2\\origen-a`, `${R}run2\\origen-b`];
   const beforeB = tree(`${R}run2`);
   const lib2 = `${R}biblioteca-mover`;
@@ -278,7 +278,7 @@ try {
   const q2 = await invoke("media_query", { query: { offset: 0, limit: 10 } });
   ok(q2.total === 0, "la biblioteca queda vacía tras deshacer");
 
-  // Reabrir la primera biblioteca y comprobar que todo sigue.
+  // Reopen the first library and check that everything is still there.
   const re = await invoke("library_open", { path: lib1 });
   ok(re.itemCount === 6, "reabrir la biblioteca conserva los 6 ítems");
   const st = await invoke("app_state");

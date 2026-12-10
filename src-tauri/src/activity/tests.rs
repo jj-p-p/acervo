@@ -33,7 +33,7 @@ fn a_burst_keeps_only_the_newest_lines_and_says_how_many_were_left_out() {
     assert_eq!(out[0].level, LogLevel::Warn);
     assert!(out[0].text.starts_with("7 líneas no se muestran"), "{}", out[0].text);
     assert_eq!(&out[1..], &[line(8), line(9), line(10)]);
-    // El conteo de omitidas se reinicia con cada lote.
+    // The omitted count resets with each batch.
     b.push(line(11));
     assert_eq!(b.take_all(), Some(vec![line(11)]));
 }
@@ -102,7 +102,7 @@ fn a_job_log_writes_its_file_and_sends_batches() {
     let text = std::fs::read_to_string(log.path.as_ref().unwrap()).unwrap();
     assert_eq!(text.lines().count(), 501, "una línea de archivo por línea de registro");
     assert!(text.lines().nth(1).unwrap().contains("ERROR No se pudo leer f0 segunda línea"));
-    // Terminar dos veces no falla ni duplica.
+    // Finishing twice neither fails nor duplicates.
     log.finish();
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
 }

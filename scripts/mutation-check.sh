@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Mutation check: demuestra que las pruebas valen algo rompiendo el código a propósito y
-# exigiendo que alguna prueba falle. Cada mutación se revierte con `git checkout`, así que
-# se ejecuta sobre un árbol limpio (el script se niega a empezar si no lo está).
+# Mutation check: shows that the tests are worth something by deliberately breaking the code and
+# requiring that some test fail. Each mutation is reverted with `git checkout`, so
+# it runs on a clean tree (the script refuses to start if it is not).
 #
-# Las mutaciones viven en scripts/mutations/*.sh, una por área, como llamadas a
-# `run_mutation <etiqueta> <archivo> <texto-original> <texto-mutado> <comando-de-prueba>`.
-# Comandos de prueba disponibles: $META, $CORE, $WIN, $APP, $TS.
+# The mutations live in scripts/mutations/*.sh, one per area, as calls to
+# `run_mutation <label> <file> <original-text> <mutated-text> <test-command>`.
+# Available test commands: $META, $CORE, $WIN, $APP, $TS.
 #
-# Uso (Git Bash, desde la raíz):  bash scripts/mutation-check.sh
-#   MUTATION_FILTER=<regex>  ejecuta solo las mutaciones cuya etiqueta coincide.
-#   MUTATION_FILES=<glob>    ejecuta solo esos archivos de scripts/mutations/.
-# Código de salida 0 = todas detectadas; 1 = al menos una sobrevivió.
+# Usage (Git Bash, from the root):  bash scripts/mutation-check.sh
+#   MUTATION_FILTER=<regex>  runs only the mutations whose label matches.
+#   MUTATION_FILES=<glob>    runs only those files from scripts/mutations/.
+# Exit code 0 = all detected; 1 = at least one survived.
 
 set -u
 cd "$(dirname "$0")/.."

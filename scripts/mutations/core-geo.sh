@@ -1,4 +1,4 @@
-# Mutaciones de crates/acervo-core/src/geo.rs
+# Mutations of crates/acervo-core/src/geo.rs
 run_mutation "radio de ciudad ignorado" crates/acervo-core/src/geo.rs \
   'let near = dist <= CITY_RADIUS_KM;' 'let near = true;' "$CORE"
 run_mutation "radio de país ignorado" crates/acervo-core/src/geo.rs \

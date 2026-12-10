@@ -1,4 +1,4 @@
-//! Respuestas del protocolo `acervo://` (rutas y validación en `protocol.rs`).
+//! Responses of the `acervo://` protocol (paths and validation in `protocol.rs`).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use crate::protocol::{
 };
 use crate::state::AppState;
 
-/// Decodificaciones grandes (vista previa, resolución completa, caras) a la vez (ADR-0024).
+/// Large decodes (preview, full resolution, faces) at once (ADR-0024).
 static HEAVY: Semaphore = Semaphore::new(2);
 
 fn in_flight() -> &'static InFlight {
@@ -24,9 +24,9 @@ fn in_flight() -> &'static InFlight {
     F.get_or_init(InFlight::new)
 }
 
-/// Hilos del protocolo: uno para medios grandes (vista previa, completa, caras) y otro para
-/// lo liviano (miniaturas y bloques de video), para que una decodificación lenta no frene la
-/// grilla.
+/// Protocol threads: one for large media (preview, full, faces) and another for
+/// lightweight things (thumbnails and video chunks), so that a slow decode does not hold up the
+/// grid.
 pub struct Pools {
     media: Pool,
     light: Pool,
@@ -37,7 +37,7 @@ impl Pools {
         Self { media: Pool::new("acervo-medios", 4), light: Pool::new("acervo-protocolo", 8) }
     }
 
-    /// Atiende la petición en el grupo que le toca. Siempre responde: un pánico es un 500.
+    /// Serves the request in the pool it belongs to. It always responds: a panic is a 500.
     pub fn dispatch(&self, state: std::sync::Arc<AppState>, req: Request<Vec<u8>>, respond: impl FnOnce(Response<Vec<u8>>) + Send + 'static) {
         let media = matches!(parse_route(req.uri().path()), Some(Route::Preview(_) | Route::Full(_) | Route::Face(_)));
         let job = Box::new(move || {
@@ -59,16 +59,16 @@ impl Default for Pools {
     }
 }
 
-/// Tope de la caché de vistas previas.
+/// Cap of the preview cache.
 pub const PREVIEW_CACHE_CAP: u64 = 2 << 30;
 pub const PREVIEW_PX: u32 = 2048;
-/// Tope de la caché de imágenes a resolución completa (RAW y formatos que WebView2 no muestra).
+/// Cap of the full-resolution image cache (RAW and formats WebView2 does not display).
 pub const FULL_CACHE_CAP: u64 = 4 << 30;
-/// Lado mayor máximo a resolución completa: protege la memoria ante panorámicas enormes
-/// (12000 px de lado son a lo sumo 432 MB en RGB, y hay dos a la vez como mucho).
+/// Maximum long side at full resolution: protects memory against huge panoramas
+/// (a 12000 px side is at most 432 MB in RGB, and there are at most two at a time).
 pub const FULL_MAX_PX: u32 = 12000;
-/// Una imagen nativa más pesada que esto no se carga entera en memoria para el zoom: se
-/// sirve su versión decodificada en caché.
+/// A native image heavier than this is not loaded whole into memory for zoom: its
+/// cached decoded version is served.
 pub const FULL_NATIVE_MAX_BYTES: u64 = 64 << 20;
 pub const FACE_PX: u32 = 160;
 
@@ -91,7 +91,7 @@ fn jpeg(path: &Path) -> Response<Vec<u8>> {
     }
 }
 
-/// Ítem por id: (ruta relativa, tipo, hash).
+/// Item by id: (relative path, kind, hash).
 pub(crate) fn item(state: &AppState, id: i64) -> Option<(PathBuf, MediaKind, Hash32)> {
     let lib = state.library()?;
     let row: Option<(String, String, Vec<u8>)> = lib
@@ -106,8 +106,8 @@ pub(crate) fn item(state: &AppState, id: i64) -> Option<(PathBuf, MediaKind, Has
     Some((lib.abs(&rel), kind_from_str(&kind)?, blob_hash(hash)))
 }
 
-/// Archivo con ese contenido: un ítem de la biblioteca o un archivo de la importación en
-/// revisión.
+/// File with that content: a library item or a file of the import under
+/// review.
 fn file_with_hash(state: &AppState, hash: &Hash32) -> Option<(PathBuf, MediaKind)> {
     if let Some(lib) = state.library() {
         let row: Option<(String, String)> = lib
@@ -172,9 +172,9 @@ fn preview(state: &AppState, id: i64) -> Response<Vec<u8>> {
     jpeg(&out)
 }
 
-/// Imagen a resolución completa para el zoom del visor. Los formatos que WebView2 muestra se
-/// sirven tal cual desde la biblioteca (sin recomprimir); el resto se decodifica completo una
-/// vez y se guarda en caché como JPEG de alta calidad.
+/// Full-resolution image for the viewer's zoom. The formats WebView2 displays are
+/// served as is from the library (without recompressing); the rest is decoded in full
+/// once and stored in the cache as a high-quality JPEG.
 fn full(state: &AppState, id: i64) -> Response<Vec<u8>> {
     let Some((path, kind, hash)) = item(state, id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
     if kind == MediaKind::Video {
@@ -210,8 +210,8 @@ fn full(state: &AppState, id: i64) -> Response<Vec<u8>> {
     jpeg(&out)
 }
 
-/// Guarda en `out` el recorte cuadrado (con margen) de la cara de caja normalizada `bbox`
-/// dentro de `img`, reducido a [`FACE_PX`].
+/// Stores in `out` the square crop (with margin) of the face with normalized box `bbox`
+/// inside `img`, reduced to [`FACE_PX`].
 pub fn save_face_crop(platform: &dyn Platform, img: &RgbImage, bbox: [f32; 4], out: &Path) -> std::io::Result<()> {
     let (x, y, w, h) = face_crop(img.width, img.height, bbox[0], bbox[1], bbox[2], bbox[3], 0.25)
         .ok_or_else(|| std::io::Error::other("cara fuera de la imagen"))?;
@@ -238,7 +238,7 @@ fn face(state: &AppState, id: i64) -> Response<Vec<u8>> {
         let path = lib.abs(&info.rel_path);
         let made = (|| -> std::io::Result<()> {
             let img = match (info.kind, info.frame_ms) {
-                // Cara de un video: el mismo fotograma de donde salió (ADR-0020).
+                // Face from a video: the same frame it came from (ADR-0020).
                 (MediaKind::Video, Some(ms)) => state
                     .platform
                     .video_frames(&path, crate::worker::VIDEO_FRAME_PX, 0, &|_| vec![ms])?
@@ -265,7 +265,7 @@ fn video(state: &AppState, id: i64, range: Option<&str>) -> Response<Vec<u8>> {
     file_range(&path, video_mime(&path), range)
 }
 
-/// Copia compatible de un video (ADR-0021); 404 si todavía no existe.
+/// Compatible copy of a video (ADR-0021); 404 if it does not exist yet.
 fn proxy(state: &AppState, id: i64, range: Option<&str>) -> Response<Vec<u8>> {
     let Some((_, kind, hash)) = item(state, id) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
     if kind != MediaKind::Video {
@@ -275,12 +275,12 @@ fn proxy(state: &AppState, id: i64, range: Option<&str>) -> Response<Vec<u8>> {
     file_range(&path, "video/mp4", range)
 }
 
-/// Sirve un rango de bytes de un archivo.
+/// Serves a byte range of a file.
 fn file_range(path: &Path, mime: &str, range: Option<&str>) -> Response<Vec<u8>> {
     let Ok(mut f) = std::fs::File::open(path) else { return status(StatusCode::NOT_FOUND, "no encontrado") };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    // Sin encabezado Range se responde igual con el primer bloque (206): un video puede pesar
-    // gigas y no se carga entero en memoria.
+    // Without a Range header it still responds with the first block (206): a video can weigh
+    // gigabytes and is not loaded whole into memory.
     let r = match parse_range(Some(range.unwrap_or("bytes=0-")), len) {
         Ok(Some(r)) => r,
         _ => {
@@ -306,7 +306,7 @@ fn file_range(path: &Path, mime: &str, range: Option<&str>) -> Response<Vec<u8>>
         .unwrap_or_default()
 }
 
-/// Atiende una petición del protocolo.
+/// Serves a protocol request.
 pub fn handle(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     if req.method() != tauri::http::Method::GET {
         return status(StatusCode::METHOD_NOT_ALLOWED, "solo GET");

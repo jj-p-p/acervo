@@ -1,4 +1,4 @@
-//! Raíz de volumen y atributo oculto (los usa la integración: Eliminar clones y `.acervo`).
+//! Volume root and hidden attribute (used by the integration: Delete clones and `.acervo`).
 
 use std::os::windows::fs::MetadataExt;
 

@@ -1,6 +1,6 @@
-//! Pista G2, escenario 4: Eliminar clones de punta a punta. Preparar, deshacer la
-//! preparación, volver a preparar, alterar un clon preparado y un maestro de la biblioteca, y
-//! eliminar: solo desaparecen clones cuyo maestro sigue en la biblioteca con su hash.
+//! Track G2, scenario 4: Delete clones end to end. Stage, undo the
+//! staging, stage again, tamper with a staged clone and a library master, and
+//! delete: only clones whose master is still in the library with its hash disappear.
 
 mod e2e_support;
 
@@ -32,8 +32,8 @@ fn append_byte(p: &std::path::Path) {
     std::fs::write(p, b).unwrap();
 }
 
-/// Clones esperados con "solo la mejor versión": tres copias de A y las cinco versiones de
-/// B y C1 que no se conservan.
+/// Expected clones with "solo la mejor versión": three copies of A and the five versions of
+/// B and C1 that are not kept.
 fn expected_clones() -> HashSet<String> {
     [
         "D1/DCIM/100MSDCF/IMG_0001.JPG",
@@ -56,7 +56,7 @@ fn candidates_are_exactly_the_clones() {
     let cands = release_candidates(&w.lib, batch, &CLONE_CLASSES).unwrap();
     let got: HashSet<String> = cands.iter().map(|c| rel_of(&w, std::path::Path::new(&c.original))).collect();
     assert_eq!(got, expected_clones());
-    // Cada candidato apunta a un maestro que está en la biblioteca con ese hash.
+    // Each candidate points to a master that is in the library with that hash.
     let lib = library_files(&w);
     for c in &cands {
         assert_eq!(lib.get(&c.keeper_rel), Some(&c.keeper_hash), "{c:?}");
@@ -70,7 +70,7 @@ fn stage_undo_restage_and_delete_only_verified_clones() {
     let cands = release_candidates(&w.lib, batch, &CLONE_CLASSES).unwrap();
     let cancel = acervo_core::model::Cancel::new(false);
 
-    // 1. Preparar y deshacer: todo vuelve a su lugar, bit a bit.
+    // 1. Stage and undo: everything returns to its place, bit for bit.
     let staged = release_stage(&w.lib, batch, &cands, &vol, &StdFs, &no_progress, &cancel).unwrap();
     assert_eq!(staged.staged, 8, "{:?}", staged.skipped);
     let mid = sources_snapshot(&w);
@@ -82,13 +82,13 @@ fn stage_undo_restage_and_delete_only_verified_clones() {
     assert!(undo.problems.is_empty(), "{:?}", undo.problems);
     assert_eq!(sources_snapshot(&w), before, "deshacer la preparación debía devolver todo");
 
-    // 2. Preparar otra vez.
+    // 2. Stage again.
     let cands = release_candidates(&w.lib, batch, &CLONE_CLASSES).unwrap();
     assert_eq!(cands.len(), 8);
     let staged = release_stage(&w.lib, batch, &cands, &vol, &StdFs, &no_progress, &cancel).unwrap();
     assert_eq!(staged.staged, 8);
 
-    // 3. Alterar: una copia preparada de A y el maestro de C1 en la biblioteca.
+    // 3. Tamper: a staged copy of A and the master of C1 in the library.
     let snap = sources_snapshot(&w);
     let tampered = snap
         .keys()
@@ -100,12 +100,12 @@ fn stage_undo_restage_and_delete_only_verified_clones() {
     let staged_before_delete = sources_snapshot(&w);
     let lib_before_delete = library_files(&w);
 
-    // 4. Cantidad equivocada: no se elimina nada.
+    // 4. Wrong count: nothing is deleted.
     assert!(release_delete(&w.lib, staged.release_batch_id, 7, &StdFs, &no_progress, &cancel).is_err()
         || sources_snapshot(&w) == staged_before_delete);
     assert_eq!(sources_snapshot(&w), staged_before_delete, "con cantidad equivocada no se elimina nada");
 
-    // 5. Eliminar con la cantidad correcta.
+    // 5. Delete with the correct count.
     let del = release_delete(&w.lib, staged.release_batch_id, 8, &StdFs, &no_progress, &cancel).unwrap();
     assert_eq!(del.deleted, 6, "se omiten la copia alterada y el gemelo de C1: {:?}", del.skipped);
     assert_eq!(del.skipped.len(), 2, "{:?}", del.skipped);
@@ -119,10 +119,10 @@ fn stage_undo_restage_and_delete_only_verified_clones() {
         assert_ne!(**g, tampered, "se eliminó la copia alterada");
         assert!(!g.ends_with("C1/_DSC0003.JPG"), "se eliminó un clon cuyo maestro cambió");
     }
-    // Ninguna parte de la biblioteca cambió por la eliminación.
+    // No part of the library changed because of the deletion.
     assert_eq!(library_files(&w), lib_before_delete);
-    // Todo contenido original que no era clon sigue existiendo; los clones eliminados tienen
-    // su maestro en la biblioteca (duplicados: su mismo contenido).
+    // All original content that was not a clone still exists; the deleted clones have
+    // their master in the library (duplicates: their same content).
     let now: HashSet<Hash32> = after.values().map(|v| v.0).chain(lib_hashes.iter().copied()).collect();
     let clones = expected_clones();
     for (rel, (h, _, _)) in &before {
@@ -130,7 +130,7 @@ fn stage_undo_restage_and_delete_only_verified_clones() {
             assert!(now.contains(h), "se perdió {rel}");
         }
     }
-    // Los orígenes que no eran clones no se movieron.
+    // Sources that were not clones did not move.
     let untouched: BTreeMap<_, _> = before.iter().filter(|(k, _)| !clones.contains(*k)).collect();
     for (k, v) in untouched {
         assert_eq!(after.get(k), Some(v), "{k} cambió");

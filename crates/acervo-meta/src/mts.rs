@@ -1,18 +1,18 @@
-//! AVCHD (`.MTS`, `.M2TS`): fecha de grabación del bloque MDPM.
+//! AVCHD (`.MTS`, `.M2TS`): recording date from the MDPM block.
 //!
-//! Las cámaras AVCHD (Sony a6000 incluida) guardan la fecha en un SEI H.264 de tipo
-//! `user_data_unregistered` con el UUID 17ee8c60-f84d-11d9-8cd6-0800200c9a66 seguido de
-//! "MDPM" ("ModifiedDVPackMeta"): un byte con la cantidad de entradas y entradas de 5 bytes
-//! (etiqueta + 4 datos). Referencia: ExifTool, `lib/Image/ExifTool/H264.pm`
-//! (`%Image::ExifTool::H264::MDPM`, etiquetas 0x18 y 0x19, y `ProcessSEI`):
-//! - 0x18: [zona, año alto BCD, año bajo BCD, mes BCD]
-//! - 0x19: [día, hora, minuto, segundo] en BCD
-//! - Byte de zona: 0x40 horario de verano, 0x20 signo negativo, `(zona >> 1) & 0x0f` horas,
-//!   0x01 media hora. ExifTool muestra el desfase sin sumar el horario de verano; aquí se
-//!   hace lo mismo. La hora es de pared local, que es lo único que se usa para nombrar.
+//! AVCHD cameras (Sony a6000 included) store the date in an H.264 SEI of type
+//! `user_data_unregistered` with the UUID 17ee8c60-f84d-11d9-8cd6-0800200c9a66 followed by
+//! "MDPM" ("ModifiedDVPackMeta"): a byte with the number of entries and 5-byte entries
+//! (tag + 4 data). Reference: ExifTool, `lib/Image/ExifTool/H264.pm`
+//! (`%Image::ExifTool::H264::MDPM`, tags 0x18 and 0x19, and `ProcessSEI`):
+//! - 0x18: [zone, high BCD year, low BCD year, BCD month]
+//! - 0x19: [day, hour, minute, second] in BCD
+//! - Zone byte: 0x40 daylight saving time, 0x20 negative sign, `(zone >> 1) & 0x0f` hours,
+//!   0x01 half hour. ExifTool shows the offset without adding daylight saving time; here the same is
+//!   done. The time is local wall-clock time, which is the only thing used for naming.
 //!
-//! El NAL viaja fragmentado en paquetes TS, así que se concatenan los payloads de cada PID
-//! antes de buscar, y se quitan los bytes de prevención de emulación (00 00 03 → 00 00).
+//! The NAL travels fragmented in TS packets, so the payloads of each PID are concatenated
+//! before searching, and the emulation prevention bytes are removed (00 00 03 → 00 00).
 
 use crate::reader::{find, read_upto, Src};
 use crate::{DateTime, MediaMeta, MetaError, TimeBasis, TimeOrigin, Timestamp};
@@ -24,7 +24,7 @@ const UUID_MDPM: [u8; 20] = [
 const WINDOW: u64 = 4 * 1024 * 1024;
 const MAX_PIDS: usize = 64;
 
-/// Tamaño de paquete (188 TS o 192 M2TS) y desplazamiento del byte de sincronía.
+/// Packet size (188 TS or 192 M2TS) and offset of the sync byte.
 pub(crate) fn packet_layout(b: &[u8]) -> Option<(usize, usize)> {
     let sync = |off: usize, step: usize| (0..3).all(|i| b.get(off + i * step) == Some(&0x47));
     if sync(0, 188) {
@@ -36,7 +36,7 @@ pub(crate) fn packet_layout(b: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-/// Payloads concatenados por PID de una ventana de paquetes alineados.
+/// Payloads concatenated per PID from a window of aligned packets.
 fn payloads(window: &[u8], pkt: usize, sync_off: usize) -> Vec<(u16, Vec<u8>)> {
     let mut pids: Vec<(u16, Vec<u8>)> = Vec::new();
     let mut p = 0usize;
@@ -68,7 +68,7 @@ fn payloads(window: &[u8], pkt: usize, sync_off: usize) -> Vec<(u16, Vec<u8>)> {
     pids
 }
 
-/// Quita los bytes de prevención de emulación de H.264.
+/// Removes the H.264 emulation prevention bytes.
 pub(crate) fn unescape(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len());
     let mut zeros = 0;
@@ -88,7 +88,7 @@ fn bcd(b: u8) -> Option<u8> {
     (hi <= 9 && lo <= 9).then_some(hi * 10 + lo)
 }
 
-/// Interpreta el bloque que empieza justo después de "MDPM".
+/// Interprets the block that starts right after "MDPM".
 pub(crate) fn parse_mdpm(b: &[u8]) -> Option<Timestamp> {
     let n = *b.first()? as usize;
     let mut date: Option<[u8; 4]> = None;
@@ -151,7 +151,7 @@ pub(crate) fn parse(src: &mut dyn Src, meta: &mut MediaMeta) -> Result<(), MetaE
 pub(crate) mod build {
     use super::UUID_MDPM;
 
-    /// SEI con el bloque MDPM de una fecha dada (BCD), con bytes de emulación donde toque.
+    /// SEI with the MDPM block of a given date (BCD), with emulation bytes where needed.
     pub fn mdpm_sei(tz: u8, y: u16, mo: u8, d: u8, h: u8, mi: u8, s: u8) -> Vec<u8> {
         let b = |v: u8| (v / 10) << 4 | (v % 10);
         let mut payload = UUID_MDPM.to_vec();
@@ -159,9 +159,9 @@ pub(crate) mod build {
         payload.extend_from_slice(&[0x13, 0x00, 0x00, 0x00, 0x01]);
         payload.extend_from_slice(&[0x18, tz, b((y / 100) as u8), b((y % 100) as u8), b(mo)]);
         payload.extend_from_slice(&[0x19, b(d), b(h), b(mi), b(s)]);
-        // NAL SEI: start code, tipo 6, payloadType 5, tamaño, payload.
+        // SEI NAL: start code, type 6, payloadType 5, size, payload.
         let mut nal = vec![0, 0, 0, 1, 0x06, 0x05, payload.len() as u8];
-        // Inserta prevención de emulación como lo haría un codificador.
+        // Inserts emulation prevention the way an encoder would.
         let mut zeros = 0;
         for x in payload {
             if zeros >= 2 && x <= 3 {
@@ -175,8 +175,8 @@ pub(crate) mod build {
         nal
     }
 
-    /// Flujo TS (188) o M2TS (192) con `data` repartido en paquetes del PID 0x1011, precedido
-    /// de `lead` bytes de relleno para que el SEI caiga donde se quiera.
+    /// TS (188) or M2TS (192) stream with `data` spread over packets of PID 0x1011, preceded
+    /// by `lead` padding bytes so that the SEI falls where wanted.
     pub fn ts(data: &[u8], lead: usize, m2ts: bool) -> Vec<u8> {
         let mut stream = vec![0xaa; lead];
         stream.extend_from_slice(data);
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn zone_byte_sign_hours_and_half_hour() {
-        // El bloque empieza 27 bytes después del inicio del NAL: 4 start code + 3 SEI + 20 UUID+MDPM.
+        // The block starts 27 bytes after the start of the NAL: 4 start code + 3 SEI + 20 UUID+MDPM.
         let t = |tz| parse_mdpm(&unescape(&mdpm_sei(tz, 2020, 1, 1, 0, 0, 0))[27..]).map(|t| t.offset_minutes);
         assert_eq!(t(0x06), Some(Some(180)));
         assert_eq!(t(0x26), Some(Some(-180)));
@@ -237,7 +237,7 @@ mod tests {
     fn emulation_prevention_bytes_are_removed() {
         assert_eq!(unescape(&[0, 0, 3, 1, 5, 0, 0, 3, 0]), vec![0, 0, 1, 5, 0, 0, 0]);
         assert_eq!(unescape(&[0, 3, 0]), vec![0, 3, 0]);
-        // Fecha con ceros que fuerzan prevención de emulación: 2000-01-01 00:00:00.
+        // Date with zeros that force emulation prevention: 2000-01-01 00:00:00.
         let sei = mdpm_sei(0x00, 2000, 1, 1, 0, 0, 0);
         assert!(sei.windows(3).any(|w| w == [0, 0, 3]), "la muestra debe contener emulación");
         let t = run(&ts(&sei, 10, false)).unwrap();
@@ -264,8 +264,8 @@ mod tests {
 
     #[test]
     fn adaptation_field_is_skipped() {
-        // Paquetes con campo de adaptación (afc = 3) de 170 bytes: quedan 13 de payload, así
-        // que el bloque MDPM cruza varios paquetes y el relleno lo cortaría si no se salta.
+        // Packets with adaptation field (afc = 3) of 170 bytes: 13 of payload remain, so
+        // the MDPM block crosses several packets and the padding would cut it if it is not skipped.
         let sei = mdpm_sei(0x06, 2014, 5, 6, 7, 8, 9);
         let mut f = Vec::new();
         for (i, chunk) in sei.chunks(13).chain(std::iter::repeat_n(&[0xaau8; 13][..], 3)).enumerate() {

@@ -1,11 +1,11 @@
-//! Núcleo de Acervo. Ver `docs/01-arquitectura.md`.
+//! Acervo core. See `docs/01-arquitectura.md`.
 //!
-//! Dueños de cada módulo durante la fase 1 (pistas paralelas, `docs/02-plan.md`):
-//! - Contratos (principal): `model`, `platform`, `hash`.
-//! - Pista B (análisis y plan): `scan`, `dedupe`, `dates`, `naming`, `phash`, `plan`, `pipeline`.
-//! - Pista C (persistencia y ejecución): `db`, `library`, `query`, `execute`, `adjust`, `xmp`.
-//! - Pista D (caras): `faces`.
-//! - Pista F (lugares): `geo`.
+//! Module owners during phase 1 (parallel tracks, `docs/02-plan.md`):
+//! - Contracts (main): `model`, `platform`, `hash`.
+//! - Track B (analysis and plan): `scan`, `dedupe`, `dates`, `naming`, `phash`, `plan`, `pipeline`.
+//! - Track C (persistence and execution): `db`, `library`, `query`, `execute`, `adjust`, `xmp`.
+//! - Track D (faces): `faces`.
+//! - Track F (places): `geo`.
 
 pub mod model;
 pub mod platform;

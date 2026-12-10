@@ -1,6 +1,6 @@
-// Reproductor del visor (ADR-0021): el original si <video> lo reproduce; si no, una copia
-// compatible que se prepara al abrirlo (con avance, cancelada al cerrar o cambiar de video);
-// y si tampoco se puede, el motivo y "Abrir con la app de Windows".
+// Viewer player (ADR-0021): the original if <video> plays it; otherwise, a compatible
+// copy prepared on opening (with progress, cancelled on closing or switching video);
+// and if that is not possible either, the reason and "Abrir con la app de Windows".
 
 import { useEffect, useRef, useState } from "react";
 import { media } from "../../api/media.ts";
@@ -15,13 +15,13 @@ export function VideoStage({ id, thumb }: { id: number; thumb: string }) {
   const { backend } = useApp();
   const call = useCall();
   const [view, setViewState] = useState<VideoView>({ kind: "loading" });
-  // Copia de la vista para leerla fuera del render (sondeo y error de <video>).
+  // Copy of the view to read it outside render (polling and <video> error).
   const viewRef = useRef<VideoView>(view);
   const setView = (v: VideoView) => {
     viewRef.current = v;
     setViewState(v);
   };
-  // Acción del efecto en curso, para el manejador de error de <video>.
+  // Action of the effect in progress, for the <video> error handler.
   const prepareRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -77,7 +77,7 @@ export function VideoStage({ id, thumb }: { id: number; thumb: string }) {
     return () => {
       alive = false;
       clearTimeout(timer);
-      // Cerrar el visor o pasar a otro video cancela la copia que se esperaba.
+      // Closing the viewer or moving to another video cancels the copy that was awaited.
       if (waiting) void backend.videoCancel(id).catch(() => undefined);
     };
   }, [backend, id]);
@@ -134,8 +134,8 @@ export function VideoStage({ id, thumb }: { id: number; thumb: string }) {
 }
 
 /**
- * Ofrece preparar los videos en segundo plano (ajuste `videoProxiesBackground`) para no tener
- * que esperar con el visor abierto. Desaparece si ya está activado.
+ * Offers to prepare videos in the background (setting `videoProxiesBackground`) so as not to
+ * have to wait with the viewer open. It disappears if already enabled.
  */
 function BackgroundToggle() {
   const { backend } = useApp();

@@ -1,6 +1,6 @@
-//! Recuperación al abrir (ADR-0007): cada estado posible de una operación interrumpida.
-//! El corte se simula ejecutando de verdad y luego devolviendo el diario y el disco al
-//! estado en que habrían quedado.
+//! Recovery on open (ADR-0007): each possible state of an interrupted operation.
+//! The cut is simulated by really executing and then returning the journal and the disk to
+//! the state they would have been left in.
 
 mod exec_support;
 
@@ -33,7 +33,7 @@ fn items(env: &Env) -> (i64, i64) {
         .unwrap()
 }
 
-/// Corte después del renombre final y antes de marcar `done`.
+/// Cut after the final rename and before marking `done`.
 #[test]
 fn copy_finished_on_disk_is_completed() {
     let mut env = Env::new();
@@ -46,7 +46,7 @@ fn copy_finished_on_disk_is_completed() {
     assert!(env.lib.abs(DST).exists());
 }
 
-/// Corte con la copia a medias: solo existe el parcial propio.
+/// Cut with the copy half-done: only the own partial exists.
 #[test]
 fn copy_interrupted_mid_way_removes_only_the_partial() {
     let mut env = Env::new();
@@ -64,7 +64,7 @@ fn copy_interrupted_mid_way_removes_only_the_partial() {
     assert_eq!(std::fs::read(&b.analyzed[0].file.path).unwrap(), b"contenido de la foto");
 }
 
-/// Un destino con contenido ajeno nunca se toma por bueno ni se toca.
+/// A destination with foreign content is never taken as good nor touched.
 #[test]
 fn copy_destination_with_other_content_fails_and_is_left_alone() {
     let mut env = Env::new();
@@ -101,8 +101,8 @@ fn move_not_started_is_failed_and_the_original_stays() {
     assert_eq!(std::fs::read(&b.analyzed[0].file.path).unwrap(), b"contenido de la foto");
 }
 
-/// Corte entre el renombre y la verificación, con un archivo que no es el analizado: se
-/// devuelve a su lugar original.
+/// Cut between the rename and the verification, with a file that is not the analyzed one: it is
+/// returned to its original place.
 #[test]
 fn moved_file_with_unexpected_content_goes_back_home() {
     let mut env = Env::new();
@@ -118,7 +118,7 @@ fn moved_file_with_unexpected_content_goes_back_home() {
     assert_eq!(items(&env), (0, 0));
 }
 
-/// Corte durante un deshacer de copia, después de eliminar la copia.
+/// Cut during a copy undo, after deleting the copy.
 #[test]
 fn undoing_copy_already_removed_is_finished() {
     let mut env = Env::new();
@@ -131,7 +131,7 @@ fn undoing_copy_already_removed_is_finished() {
     assert_eq!(items(&env), (0, 0));
 }
 
-/// Corte durante un deshacer antes de tocar el disco: vuelve a `done`.
+/// Cut during an undo before touching the disk: it goes back to `done`.
 #[test]
 fn undoing_not_started_goes_back_to_done() {
     let mut env = Env::new();
@@ -144,7 +144,7 @@ fn undoing_not_started_goes_back_to_done() {
     assert!(env.lib.abs(DST).exists());
 }
 
-/// Corte durante un deshacer de movimiento, con el archivo ya devuelto.
+/// Cut during a move undo, with the file already returned.
 #[test]
 fn undoing_move_already_restored_is_finished() {
     let mut env = Env::new();
@@ -169,15 +169,15 @@ fn a_batch_left_running_is_closed() {
         env.lib.db().conn().query_row("SELECT state, finished_at FROM batches", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!(state, "done");
     assert!(fin.is_some());
-    // Sin operaciones hechas, queda fallido.
+    // With no operations done, it is left failed.
     sql(&env, "UPDATE ops SET state = 'failed'; UPDATE batches SET state = 'running';");
     env.reopen(&StdFs);
     let state: String = env.lib.db().conn().query_row("SELECT state FROM batches", [], |r| r.get(0)).unwrap();
     assert_eq!(state, "failed");
 }
 
-/// Un ajuste de fecha interrumpido con el archivo ya renombrado pero la base sin actualizar
-/// se revierte.
+/// A date adjustment interrupted with the file already renamed but the database not updated
+/// is reverted.
 #[test]
 fn interrupted_adjust_rename_is_reverted() {
     let mut env = Env::new();
@@ -193,7 +193,7 @@ fn interrupted_adjust_rename_is_reverted() {
     assert_eq!(rep.renamed, 1);
     const NEW: &str = "2019/03/2019-03-12 19.42.07.jpg";
     assert!(env.lib.abs(NEW).exists());
-    // Estado de corte: diario pendiente y base con los valores anteriores.
+    // Cut state: pending journal and database with the previous values.
     sql(&env, &format!(
         "UPDATE ops SET state = 'pending' WHERE kind = 'rename';
          UPDATE items SET rel_path = '{DST}', capture = '2019-03-12 18:42:07';"
@@ -211,7 +211,7 @@ fn cross_volume(env: &Env) -> (PlanBuilder, TestFs) {
     (b, fs)
 }
 
-/// Corte con el origen ya eliminado y el diario sin cerrar.
+/// Cut with the source already deleted and the journal not closed.
 #[test]
 fn remove_source_that_happened_is_completed() {
     let mut env = Env::new();
@@ -223,7 +223,7 @@ fn remove_source_that_happened_is_completed() {
     assert_eq!(items(&env), (1, 0));
 }
 
-/// Corte antes de eliminar el origen: queda en su lugar y la copia sigue siendo buena.
+/// Cut before deleting the source: it stays in place and the copy is still good.
 #[test]
 fn remove_source_not_done_keeps_both_copies() {
     let mut env = Env::new();
@@ -237,8 +237,8 @@ fn remove_source_not_done_keeps_both_copies() {
     assert!(env.lib.abs(DST).exists());
 }
 
-/// Corte durante el deshacer de un origen eliminado: con el parcial a medias se descarta el
-/// parcial y la operación vuelve a `done`; con el origen completo, se da por deshecha.
+/// Cut during the undo of a deleted source: with the partial half-done the
+/// partial is discarded and the operation goes back to `done`; with the source complete, it is considered undone.
 #[test]
 fn undoing_remove_source_is_reconciled() {
     let mut env = Env::new();
@@ -261,8 +261,8 @@ fn undoing_remove_source_is_reconciled() {
     assert_eq!(st, "undone");
 }
 
-/// Una eliminación de clon interrumpida: si el archivo ya no está, quedó hecha; si está,
-/// falló y el archivo sigue en la preparación.
+/// An interrupted clone deletion: if the file is no longer there, it was done; if it is,
+/// it failed and the file remains in the staging.
 #[test]
 fn interrupted_clone_deletion_is_reconciled() {
     use acervo_core::release::*;

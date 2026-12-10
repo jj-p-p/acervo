@@ -1,4 +1,4 @@
-// Bienvenida: crear una biblioteca nueva o abrir una existente.
+// Welcome: create a new library or open an existing one.
 
 import { useState } from "react";
 import type { AppState, LibraryInfo } from "../api/types.ts";

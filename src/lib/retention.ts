@@ -1,6 +1,6 @@
-// Política de conservación de versiones (ADR-0016), espejo en TS de la regla de Rust. Sirve
-// para la vista previa en vivo del editor y para detectar el ajuste rápido activo. La
-// decisión real la toma el backend; esta implementación debe coincidir con ella.
+// Version retention policy (ADR-0016), TS mirror of the Rust rule. It serves
+// the editor's live preview and to detect the active quick setting. The
+// real decision is made by the backend; this implementation must match it.
 
 import type { KeepRule, RetentionPolicy, VersionKind } from "../api/types.ts";
 
@@ -36,14 +36,14 @@ export function setRule(p: RetentionPolicy, kind: VersionKind, rule: KeepRule): 
   return { ...p, [FIELD[kind]]: rule };
 }
 
-// ------------------------------------------------------------------ ajustes rápidos
+// ------------------------------------------------------------------ quick settings
 
 export type PresetId = "best" | "raw_and_jpeg" | "best_plus_one" | "jpeg_only" | "all";
 
 export interface Preset {
   id: PresetId;
   label: string;
-  /** Explicación en lenguaje simple. */
+  /** Explanation in plain language. */
   help: string;
   policy: RetentionPolicy;
 }
@@ -101,14 +101,14 @@ export function samePolicy(a: RetentionPolicy, b: RetentionPolicy): boolean {
   );
 }
 
-/** El ajuste rápido que coincide exactamente con la política, o null (personalizada). */
+/** The quick setting that matches the policy exactly, or null (custom). */
 export function matchPreset(p: RetentionPolicy): PresetId | null {
   return PRESETS.find((x) => samePolicy(x.policy, p))?.id ?? null;
 }
 
-// ------------------------------------------------------------------ edición
+// ------------------------------------------------------------------ editing
 
-/** `true` si la prioridad es una permutación de los cuatro tipos y el máximo es válido. */
+/** `true` if the priority is a permutation of the four kinds and the maximum is valid. */
 export function isValidPolicy(p: RetentionPolicy): boolean {
   if (p.priority.length !== KINDS.length) return false;
   if (new Set(p.priority).size !== KINDS.length) return false;
@@ -116,7 +116,7 @@ export function isValidPolicy(p: RetentionPolicy): boolean {
   return p.maxExtras === null || (Number.isSafeInteger(p.maxExtras) && p.maxExtras >= 0);
 }
 
-/** Mueve un tipo una posición en la prioridad (dir -1 = sube). */
+/** Moves a kind one position in the priority (dir -1 = up). */
 export function moveKind(p: RetentionPolicy, kind: VersionKind, dir: -1 | 1): RetentionPolicy {
   const i = p.priority.indexOf(kind);
   const j = i + dir;
@@ -126,7 +126,7 @@ export function moveKind(p: RetentionPolicy, kind: VersionKind, dir: -1 | 1): Re
   return { ...p, priority };
 }
 
-/** Lleva un tipo a la posición `to` (arrastrar y soltar). */
+/** Takes a kind to position `to` (drag and drop). */
 export function placeKind(p: RetentionPolicy, kind: VersionKind, to: number): RetentionPolicy {
   const i = p.priority.indexOf(kind);
   if (i < 0) return p;
@@ -140,7 +140,7 @@ export function setMaxExtras(p: RetentionPolicy, value: number | null): Retentio
   return { ...p, maxExtras: Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0 };
 }
 
-// ------------------------------------------------------------------ evaluación
+// ------------------------------------------------------------------ evaluation
 
 export interface VersionCandidate {
   index: number;
@@ -148,25 +148,25 @@ export interface VersionCandidate {
   pixels: number;
   size: number;
   path: string;
-  /** Copia idéntica byte a byte de otro miembro: nunca se guarda dos veces. */
+  /** Byte-identical copy of another member: it is never kept twice. */
   duplicate?: boolean;
 }
 
 export interface Evaluation {
   master: number;
-  /** Índices conservados (incluye el maestro), en orden de decisión. */
+  /** Kept indexes (includes the master), in decision order. */
   kept: number[];
   clones: number[];
 }
 
-/** Mejor primero dentro de un tipo: más píxeles, más bytes, ruta más corta, ruta alfabética. */
+/** Best first within a kind: more pixels, more bytes, shorter path, alphabetical path. */
 function quality(a: VersionCandidate, b: VersionCandidate): number {
   return b.pixels - a.pixels || b.size - a.size || a.path.length - b.path.length || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
 /**
- * Aplica la política a una familia. `forcedMaster` es el maestro elegido a mano. Devuelve
- * null solo si la familia no tiene ningún miembro que no sea copia idéntica.
+ * Applies the policy to a family. `forcedMaster` is the master chosen by hand. Returns
+ * null only if the family has no member that is not an identical copy.
  */
 export function evaluate(p: RetentionPolicy, members: VersionCandidate[], forcedMaster: number | null = null): Evaluation | null {
   const distinct = members.filter((m) => !m.duplicate);
@@ -193,7 +193,7 @@ export function evaluate(p: RetentionPolicy, members: VersionCandidate[], forced
   return { master: master.index, kept, clones };
 }
 
-/** Familia de ejemplo del usuario: un RAW, su JPG gemelo, un export del RAW y uno del JPG. */
+/** The user's example family: a RAW, its twin JPG, an export of the RAW and one of the JPG. */
 export const EXAMPLE_FAMILY: (VersionCandidate & { label: string })[] = [
   { index: 0, kind: "raw", pixels: 24_000_000, size: 24_100_000, path: "DSC03021.ARW", label: "DSC03021.ARW (RAW)" },
   { index: 1, kind: "camera_jpeg", pixels: 24_000_000, size: 7_600_000, path: "DSC03021.JPG", label: "DSC03021.JPG (JPG de la cámara)" },

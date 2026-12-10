@@ -1,4 +1,4 @@
-//! Hash de contenido (BLAKE3) y comparación byte a byte (ADR-0004).
+//! Content hash (BLAKE3) and byte-by-byte comparison (ADR-0004).
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -9,7 +9,7 @@ use crate::model::Hash32;
 
 const BUF: usize = 1 << 20;
 
-/// BLAKE3 del archivo completo, leído en bloques de 1 MiB.
+/// BLAKE3 of the whole file, read in 1 MiB blocks.
 pub fn hash_file(path: &Path) -> io::Result<Hash32> {
     let mut file = File::open(path)?;
     hash_reader(&mut file)
@@ -34,12 +34,12 @@ pub fn hash_bytes(bytes: &[u8]) -> Hash32 {
     Hash32(*blake3::hash(bytes).as_bytes())
 }
 
-/// `true` solo si ambos archivos tienen exactamente los mismos bytes.
+/// `true` only if both files have exactly the same bytes.
 ///
-/// Lee en bloques de [`IO_CHUNK`] y, si el archivo ocupa más de un bloque, lee `b` en un
-/// hilo propio mientras se lee `a` (ADR-0023): con los archivos en discos distintos las dos
-/// lecturas avanzan a la vez, y en el mismo disco mecánico los bloques grandes evitan que el
-/// cabezal salte cada poco.
+/// Reads in blocks of [`IO_CHUNK`] and, if the file takes more than one block, reads `b` in a
+/// thread of its own while `a` is read (ADR-0023): with the files on different disks the two
+/// reads advance at once, and on the same mechanical disk the large blocks keep the
+/// head from jumping every so often.
 pub fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
     let mut fa = open_sequential(a)?;
     let fb = open_sequential(b)?;
@@ -61,17 +61,17 @@ pub fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-/// Bloque de lectura para un archivo de `len` bytes: [`IO_CHUNK`], o menos si el archivo es
-/// chico (sin reservar 8 MiB para comparar una miniatura).
+/// Read block for a file of `len` bytes: [`IO_CHUNK`], or less if the file is
+/// small (without reserving 8 MiB to compare a thumbnail).
 fn chunk_for(len: u64) -> usize {
     len.clamp(64 * 1024, IO_CHUNK as u64) as usize
 }
 
-/// Archivos de más de un bloque: el otro archivo se lee por adelantado en su propio hilo.
+/// Files of more than one block: the other file is read ahead in its own thread.
 const READ_AHEAD_MIN: u64 = IO_CHUNK as u64;
 
-/// El segundo archivo de una comparación: leído en el mismo hilo (archivos chicos) o por
-/// adelantado en otro (ADR-0023).
+/// The second file of a comparison: read in the same thread (small files) or
+/// ahead in another one (ADR-0023).
 fn other_stream(file: File, len: u64, chunk: usize) -> Box<dyn ByteStream> {
     if len > READ_AHEAD_MIN {
         Box::new(ReadAhead::spawn(file, chunk))
@@ -80,15 +80,15 @@ fn other_stream(file: File, len: u64, chunk: usize) -> Box<dyn ByteStream> {
     }
 }
 
-/// Flujo de bytes contra el que se compara lo leído del otro archivo.
+/// Byte stream against which what is read from the other file is compared.
 trait ByteStream {
-    /// `true` si los próximos bytes del flujo son exactamente `data` (los consume).
+    /// `true` if the next bytes of the stream are exactly `data` (it consumes them).
     fn matches(&mut self, data: &[u8]) -> io::Result<bool>;
-    /// `true` si el flujo no tiene más bytes.
+    /// `true` if the stream has no more bytes.
     fn at_end(&mut self) -> io::Result<bool>;
 }
 
-/// Lectura en el mismo hilo.
+/// Read in the same thread.
 struct SerialStream {
     file: File,
     buf: Vec<u8>,
@@ -113,10 +113,10 @@ impl ByteStream for SerialStream {
     }
 }
 
-/// Lectura por adelantado: un hilo lee el archivo en bloques y los entrega por un canal de
-/// capacidad uno (a lo sumo tres bloques en memoria: el que se lee, el que espera y el que se
-/// usa). Los bloques usados vuelven al hilo para no reservar memoria en cada vuelta. Al
-/// soltarlo, el hilo termina en cuanto acaba la lectura en curso.
+/// Read-ahead: a thread reads the file in blocks and hands them over through a channel of
+/// capacity one (at most three blocks in memory: the one being read, the one waiting and the one
+/// in use). Used blocks return to the thread so as not to allocate memory on each round. On
+/// drop, the thread ends as soon as the read in progress finishes.
 struct ReadAhead {
     rx: Option<mpsc::Receiver<io::Result<Vec<u8>>>>,
     back: mpsc::Sender<Vec<u8>>,
@@ -126,23 +126,23 @@ struct ReadAhead {
     eof: bool,
 }
 
-/// Bloques de la lectura por adelantado: el que lee el hilo, el que espera en el canal y el
-/// que se está usando.
+/// Blocks of the read-ahead: the one the thread reads, the one waiting in the channel and the
+/// one in use.
 const POOL: usize = 3;
 
 impl ReadAhead {
     fn spawn(mut file: File, chunk: usize) -> Self {
         let (tx, rx) = mpsc::sync_channel::<io::Result<Vec<u8>>>(1);
         let (back, back_rx) = mpsc::channel::<Vec<u8>>();
-        // Si no se puede crear el hilo, el canal queda sin emisor y la primera lectura
-        // devuelve un error: nunca "igual" sin haber leído.
+        // If the thread cannot be created, the channel is left without a sender and the first read
+        // returns an error: never "equal" without having read.
         let thread = std::thread::Builder::new()
             .name("acervo-lectura".into())
             .spawn(move || {
                 let mut made = 0;
                 loop {
-                    // Hasta tres bloques propios; después, solo los que vuelven (sin reservar ni
-                    // poner a cero 8 MiB en cada vuelta).
+                    // Up to three own blocks; after that, only those that come back (without allocating or
+                    // zeroing 8 MiB on each round).
                     let mut buf = match back_rx.try_recv() {
                         Ok(b) => b,
                         Err(_) if made < POOL => {
@@ -173,7 +173,7 @@ impl ReadAhead {
         ReadAhead { rx: Some(rx), back, thread, cur: Vec::new(), pos: 0, eof: false }
     }
 
-    /// Trae el bloque siguiente. `false` al final del archivo.
+    /// Fetches the next block. `false` at the end of the file.
     fn fill(&mut self) -> io::Result<bool> {
         if self.eof {
             return Ok(false);
@@ -194,7 +194,7 @@ impl ReadAhead {
         Ok(true)
     }
 
-    /// Lo que queda del bloque actual, o el bloque siguiente entero; `None` al final.
+    /// What remains of the current block, or the whole next block; `None` at the end.
     fn next_block(&mut self) -> io::Result<Option<&[u8]>> {
         if self.pos == self.cur.len() && !self.fill()? {
             return Ok(None);
@@ -231,8 +231,8 @@ impl ByteStream for ReadAhead {
 
 impl Drop for ReadAhead {
     fn drop(&mut self) {
-        // Sin receptor, el `send` del hilo falla; sin emisor de bloques usados, también su
-        // espera de un bloque libre: el hilo termina en cualquiera de los dos casos.
+        // Without a receiver, the thread's `send` fails; without a sender of used blocks, so does its
+        // wait for a free block: the thread ends in either case.
         self.rx = None;
         self.back = mpsc::channel().0;
         if let Some(t) = self.thread.take() {
@@ -241,14 +241,14 @@ impl Drop for ReadAhead {
     }
 }
 
-/// Lleva al disco físico los datos de un archivo ya escrito (`sync_all` = `FlushFileBuffers`
-/// en Windows). Exige permiso de escritura sobre el archivo.
+/// Brings to the physical disk the data of an already-written file (`sync_all` = `FlushFileBuffers`
+/// on Windows). Requires write permission on the file.
 pub fn flush_file(path: &Path) -> io::Result<()> {
     std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
-/// Lleva al disco físico las entradas de una carpeta (por ejemplo, un renombre recién hecho).
-/// En Windows una carpeta solo se abre con `FILE_FLAG_BACKUP_SEMANTICS`.
+/// Brings to the physical disk the entries of a folder (for example, a just-made rename).
+/// On Windows a folder is only opened with `FILE_FLAG_BACKUP_SEMANTICS`.
 pub fn flush_dir(dir: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
@@ -266,8 +266,8 @@ pub fn flush_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// BLAKE3 leyendo del disco y no de la caché del sistema (`FILE_FLAG_NO_BUFFERING` en
-/// Windows, con lecturas alineadas a 4 KiB). En otros sistemas, igual que `hash_file`.
+/// BLAKE3 reading from the disk and not from the system cache (`FILE_FLAG_NO_BUFFERING` on
+/// Windows, with reads aligned to 4 KiB). On other systems, same as `hash_file`.
 pub fn hash_file_uncached(path: &Path) -> io::Result<Hash32> {
     #[cfg(windows)]
     {
@@ -278,8 +278,8 @@ pub fn hash_file_uncached(path: &Path) -> io::Result<Hash32> {
             .read(true)
             .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN)
             .open(path)?;
-        // Sin búfer del sistema, la dirección, el tamaño de cada lectura y la posición deben
-        // ser múltiplos del sector: búfer alineado a 4 KiB y lecturas de 1 MiB.
+        // Without the system buffer, the address, the size of each read and the position must
+        // be multiples of the sector: a 4 KiB-aligned buffer and 1 MiB reads.
         let mut raw = vec![0u8; BUF + ALIGN];
         let off = raw.as_ptr().align_offset(ALIGN);
         let buf = &mut raw[off..off + BUF];
@@ -293,7 +293,7 @@ pub fn hash_file_uncached(path: &Path) -> io::Result<Hash32> {
             };
             hasher.update(&buf[..n]);
             if n % ALIGN != 0 {
-                // Lectura corta: fin del archivo.
+                // Short read: end of the file.
                 break;
             }
         }
@@ -305,16 +305,16 @@ pub fn hash_file_uncached(path: &Path) -> io::Result<Hash32> {
     }
 }
 
-/// Tamaño de bloque de la copia y de la verificación de la importación (ADR-0018): bloques
-/// grandes para que un disco mecánico lea y escriba de corrido aunque haya otro trabajo en
-/// el mismo disco.
+/// Block size of the copy and of the import verification (ADR-0018): large
+/// blocks so that a mechanical disk reads and writes continuously even if there is other work on
+/// the same disk.
 pub const IO_CHUNK: usize = 8 << 20;
 
-/// Alineación de las lecturas sin caché (múltiplo del sector).
+/// Alignment of uncached reads (multiple of the sector).
 const ALIGN: usize = 4096;
 
-/// Abre un archivo para leerlo de corrido (`FILE_FLAG_SEQUENTIAL_SCAN` en Windows: el
-/// sistema lee por adelantado en bloques grandes).
+/// Opens a file to read it straight through (`FILE_FLAG_SEQUENTIAL_SCAN` on Windows: the
+/// system reads ahead in large blocks).
 fn open_sequential(path: &Path) -> io::Result<File> {
     #[cfg(windows)]
     {
@@ -328,24 +328,24 @@ fn open_sequential(path: &Path) -> io::Result<File> {
     }
 }
 
-/// Copia `src` a `dst`, que NO debe existir (`CREATE_NEW`: si existe falla con
-/// `AlreadyExists` de forma atómica y no lo toca), en bloques de [`IO_CHUNK`], reservando de
-/// entrada el tamaño final (archivo contiguo en un disco mecánico) y conservando la fecha de
-/// modificación. Con `flush`, lleva los datos al disco físico (`FlushFileBuffers`) antes de
-/// volver; sin él, quien llama DEBE llamar a `flush_file(dst)` antes de verificar la copia.
+/// Copies `src` to `dst`, which must NOT exist (`CREATE_NEW`: if it exists it fails with
+/// `AlreadyExists` atomically and does not touch it), in blocks of [`IO_CHUNK`], reserving the
+/// final size up front (contiguous file on a mechanical disk) and keeping the
+/// modification date. With `flush`, brings the data to the physical disk (`FlushFileBuffers`) before
+/// returning; without it, the caller MUST call `flush_file(dst)` before verifying the copy.
 ///
-/// Las escrituras pasan por la caché del sistema: la relectura de verificación que sigue
-/// (`hash_file`) no vuelve a leer el disco, y el disco escribe en segundo plano mientras se
-/// lee el bloque siguiente. Nunca elimina nada: si falla a mitad, el parcial queda y lo
-/// limpia quien llama por la salvaguarda (ADR-0007).
+/// Writes go through the system cache: the verification reread that follows
+/// (`hash_file`) does not read the disk again, and the disk writes in the background while the
+/// next block is read. It never deletes anything: if it fails midway, the partial stays and is
+/// cleaned up by the caller through the safeguard (ADR-0007).
 pub fn copy_new_file(src: &Path, dst: &Path, flush: bool) -> io::Result<()> {
     copy_impl(src, dst, flush, false).map(|_| ())
 }
 
-/// Como [`copy_new_file`] sin llevar los datos al disco, y además devuelve el BLAKE3 de los
-/// bytes que se leyeron del origen y se escribieron en la copia, calculado mientras se copia
-/// (ADR-0023). Quien llama DEBE llamar a `flush_file(dst)` antes de dar la copia por escrita;
-/// la relectura del disco físico la hace después la verificación sin caché.
+/// Like [`copy_new_file`] without bringing the data to disk, and it also returns the BLAKE3 of the
+/// bytes that were read from the source and written to the copy, computed while copying
+/// (ADR-0023). The caller MUST call `flush_file(dst)` before considering the copy written;
+/// the reread from the physical disk is done afterwards by the uncached verification.
 pub fn copy_new_file_hashed(src: &Path, dst: &Path) -> io::Result<Hash32> {
     copy_impl(src, dst, false, true).map(|h| h.unwrap_or(Hash32([0; 32])))
 }
@@ -371,7 +371,7 @@ fn copy_impl(src: &Path, dst: &Path, flush: bool, hash: bool) -> io::Result<Opti
         Ok(())
     };
     if len > READ_AHEAD_MIN {
-        // El bloque siguiente se lee del origen mientras se escribe el actual (ADR-0023).
+        // The next block is read from the source while the current one is written (ADR-0023).
         let mut ahead = ReadAhead::spawn(input, chunk);
         while let Some(block) = ahead.next_block()? {
             put(block)?;
@@ -391,8 +391,8 @@ fn copy_impl(src: &Path, dst: &Path, flush: bool, hash: bool) -> io::Result<Opti
         }
     }
     if written != len {
-        // El origen cambió de tamaño mientras se copiaba: la copia queda con lo leído y la
-        // verificación contra el hash del análisis la rechaza.
+        // The source changed size while being copied: the copy keeps what was read and the
+        // verification against the analysis hash rejects it.
         output.set_len(written)?;
     }
     output.set_modified(meta.modified()?)?;
@@ -402,20 +402,20 @@ fn copy_impl(src: &Path, dst: &Path, flush: bool, hash: bool) -> io::Result<Opti
     Ok(hasher.map(|h| Hash32(*h.finalize().as_bytes())))
 }
 
-/// Resultado de [`check_copy_uncached`].
+/// Result of [`check_copy_uncached`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CopyCheck {
-    /// BLAKE3 de la copia leída del disco físico, no de la caché.
+    /// BLAKE3 of the copy read from the physical disk, not from the cache.
     pub hash: Hash32,
-    /// `true` solo si la copia y el original tienen exactamente los mismos bytes.
+    /// `true` only if the copy and the original have exactly the same bytes.
     pub equal: bool,
 }
 
-/// Relee `copy` sin caché (`FILE_FLAG_NO_BUFFERING` en Windows, lecturas alineadas) y, en la
-/// MISMA pasada, la compara byte a byte con `original`, leído de nuevo. Equivale a
-/// `hash_file_uncached(copy)` más `files_equal(original, copy)` sin leer la copia dos veces
-/// (ADR-0018). El hash de la copia se calcula entero aunque haya diferencias, para poder
-/// distinguir "la copia no es la del diario" de "el original cambió".
+/// Rereads `copy` without cache (`FILE_FLAG_NO_BUFFERING` on Windows, aligned reads) and, in the
+/// SAME pass, compares it byte by byte with `original`, read again. Equivalent to
+/// `hash_file_uncached(copy)` plus `files_equal(original, copy)` without reading the copy twice
+/// (ADR-0018). The copy's hash is computed in full even if there are differences, to be able to
+/// distinguish "the copy is not the one in the journal" from "the original changed".
 pub fn check_copy_uncached(copy: &Path, original: &Path) -> io::Result<CopyCheck> {
     let mut c = open_uncached(copy)?;
     let o = open_sequential(original)?;
@@ -424,8 +424,8 @@ pub fn check_copy_uncached(copy: &Path, original: &Path) -> io::Result<CopyCheck
     let mut raw = vec![0u8; IO_CHUNK + ALIGN];
     let off = raw.as_ptr().align_offset(ALIGN);
     let buf = &mut raw[off..off + IO_CHUNK];
-    // El original se lee en su propio hilo mientras se relee la copia (ADR-0023): suelen
-    // estar en discos distintos y así las dos lecturas avanzan a la vez.
+    // The original is read in its own thread while the copy is reread (ADR-0023): they are usually
+    // on different disks and so the two reads advance at once.
     let mut other = other_stream(o, if equal { len } else { 0 }, chunk_for(if equal { len } else { 0 }));
     let mut hasher = blake3::Hasher::new();
     loop {
@@ -438,18 +438,18 @@ pub fn check_copy_uncached(copy: &Path, original: &Path) -> io::Result<CopyCheck
             equal = other.matches(&buf[..n])?;
         }
         if n % ALIGN != 0 {
-            // Lectura corta: fin del archivo.
+            // Short read: end of the file.
             break;
         }
     }
     if equal {
-        // El original no puede tener bytes de más.
+        // The original cannot have extra bytes.
         equal = other.at_end()?;
     }
     Ok(CopyCheck { hash: Hash32(*hasher.finalize().as_bytes()), equal })
 }
 
-/// Abre para leer sin la caché del sistema (en Windows; en otros sistemas, normal).
+/// Opens for reading without the system cache (on Windows; on other systems, normal).
 fn open_uncached(path: &Path) -> io::Result<File> {
     #[cfg(windows)]
     {
@@ -467,8 +467,8 @@ fn open_uncached(path: &Path) -> io::Result<File> {
     }
 }
 
-/// Una lectura sin caché: en Windows, una sola llamada sobre un búfer alineado (la siguiente
-/// posición debe seguir alineada); en otros sistemas, hasta llenar el búfer.
+/// An uncached read: on Windows, a single call over an aligned buffer (the next
+/// position must remain aligned); on other systems, until the buffer is full.
 fn read_uncached(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
     #[cfg(windows)]
     loop {
@@ -481,7 +481,7 @@ fn read_uncached(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
     read_full(f, buf)
 }
 
-/// Lee hasta llenar el búfer o llegar al final (un `read` puede devolver menos).
+/// Reads until the buffer is full or the end is reached (a `read` may return less).
 fn read_full<R: Read>(r: &mut R, buf: &mut [u8]) -> io::Result<usize> {
     let mut filled = 0;
     while filled < buf.len() {
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn hash_matches_blake3_reference() {
-        // Vector de referencia de BLAKE3 para la entrada vacía.
+        // Reference BLAKE3 vector for the empty input.
         assert_eq!(
             hash_bytes(b"").to_hex(),
             "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
@@ -580,7 +580,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = pattern(IO_CHUNK * 2 + 100);
         let copy = write(dir.path(), "copia", &data);
-        // Un byte distinto al principio, en el borde de un bloque y al final.
+        // A different byte at the start, at a block boundary and at the end.
         for pos in [0, IO_CHUNK - 1, IO_CHUNK, data.len() - 1] {
             let mut other = data.clone();
             other[pos] ^= 0x01;
@@ -589,7 +589,7 @@ mod tests {
             assert!(!c.equal, "posición {pos}");
             assert_eq!(c.hash, hash_bytes(&data), "el hash es el de la copia completa");
         }
-        // Original más largo o más corto: distinto, aunque el prefijo coincida.
+        // Original longer or shorter: different, even if the prefix matches.
         let mut longer = data.clone();
         longer.push(7);
         let orig = write(dir.path(), "largo", &longer);
@@ -598,7 +598,7 @@ mod tests {
         let c = check_copy_uncached(&copy, &orig).unwrap();
         assert!(!c.equal);
         assert_eq!(c.hash, hash_bytes(&data));
-        // Sin original no hay verificación posible: error, nunca "igual".
+        // Without an original no verification is possible: error, never "equal".
         assert!(check_copy_uncached(&copy, &dir.path().join("no-existe")).is_err());
     }
 
@@ -624,7 +624,7 @@ mod tests {
         assert!(!dir.path().join("x").exists(), "sin origen no se crea nada");
     }
 
-    /// Tamaños que cruzan el umbral de la lectura por adelantado y los bordes de bloque.
+    /// Sizes that cross the read-ahead threshold and the block edges.
     const SIZES: [usize; 7] = [0, 1, 70_000, IO_CHUNK - 1, IO_CHUNK, IO_CHUNK + 1, IO_CHUNK * 2 + 4100];
 
     #[test]
@@ -668,7 +668,7 @@ mod tests {
             flush_file(&dst).unwrap();
             assert_eq!(std::fs::read(&dst).unwrap(), data, "largo {len}");
             assert_eq!(std::fs::metadata(&dst).unwrap().modified().unwrap(), old, "largo {len}");
-            // Y la copia sin hash da el mismo contenido.
+            // And the hashless copy gives the same content.
             let plain = dir.path().join(format!("p{len}"));
             copy_new_file(&src, &plain, true).unwrap();
             assert_eq!(std::fs::read(&plain).unwrap(), data, "largo {len}");
@@ -681,8 +681,8 @@ mod tests {
 
     #[test]
     fn copy_new_file_copies_a_read_only_source_into_a_writable_copy() {
-        // Las cámaras marcan como solo lectura las fotos protegidas: la copia debe poder
-        // vaciarse al disco (lo que exige abrirla para escribir).
+        // Cameras mark protected photos as read-only: the copy must be able to be
+        // flushed to disk (which requires opening it for writing).
         let dir = tempfile::tempdir().unwrap();
         let src = write(dir.path(), "protegida.jpg", b"foto protegida");
         let mut perm = std::fs::metadata(&src).unwrap().permissions();

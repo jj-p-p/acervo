@@ -1,5 +1,5 @@
-// Visor a pantalla completa: vista previa grande o video, zoom y panel de metadatos. Las caras
-// se listan en el panel; solo la que se elige ahí se remarca sobre la foto.
+// Full-screen viewer: large preview or video, zoom and metadata panel. Faces
+// are listed in the panel; only the one chosen there is highlighted on the photo.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ItemDetail, ItemSummary, Person } from "../../api/types.ts";
@@ -45,19 +45,19 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [loaded, setLoaded] = useState(false);
-  // URL a resolución completa ya descargada: se usa en lugar de la vista previa al acercar.
+  // Full-resolution URL already downloaded: used instead of the preview when zooming in.
   const [fullSrc, setFullSrc] = useState<string | null>(null);
   const [faceOpen, setFaceOpen] = useState<number | null>(null);
-  // Cara remarcada sobre la foto (clic en su fila del panel).
+  // Face highlighted on the photo (click on its row in the panel).
   const [marked, setMarked] = useState<number | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [adjusting, setAdjusting] = useState(false);
   const [enhancing, setEnhancing] = useState(false);
-  // Panel de información: visible por defecto en ventanas anchas; se alterna con "I".
+  // Info panel: visible by default in wide windows; toggled with "I".
   const [panel, setPanel] = useState(() => typeof window === "undefined" || window.innerWidth > 900);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  // Al abrir, el foco pasa al visor; al cerrar vuelve a donde estaba (la cuadrícula).
+  // On opening, focus moves to the viewer; on closing it returns to where it was (the grid).
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
@@ -69,7 +69,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
 
   useEffect(() => ensure(index), [index, ensure]);
 
-  // Versión elegida dentro de la misma toma (ADR-0016); null = la de la cuadrícula.
+  // Version chosen within the same shot (ADR-0016); null = the grid's.
   const [versionId, setVersionId] = useState<number | null>(null);
   useEffect(() => setVersionId(null), [summary?.id]);
   const id = versionId ?? summary?.id ?? null;
@@ -129,8 +129,8 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   });
 
   const isVideoItem = summary?.kind === "video";
-  // Al acercar por primera vez se carga la imagen completa en segundo plano; mientras tanto se
-  // ve la vista previa ampliada, y el cambio no mueve nada porque ocupa el mismo rectángulo.
+  // On first zoom the full image is loaded in the background; meanwhile the
+  // enlarged preview is seen, and the switch moves nothing because it occupies the same rectangle.
   useEffect(() => {
     if (zoom <= 1 || fullSrc || isVideoItem || id === null) return;
     let alive = true;
@@ -144,7 +144,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
   }, [zoom, fullSrc, isVideoItem, id]);
 
   const isVideo = summary?.kind === "video";
-  // Cara elegida en el panel, remarcada sobre la foto con el mismo zoom y desplazamiento.
+  // Face chosen in the panel, highlighted on the photo with the same zoom and offset.
   const dims = detail ? orientedSize(detail.width, detail.height, detail.orientation) : null;
   const imgRect = dims ? containRect(stage.w, stage.h, dims[0], dims[1]) : null;
   const markedId = marked ?? faceOpen;
@@ -416,7 +416,7 @@ export function Viewer({ index, total, itemAt, ensure, onIndex, onClose, onChang
           onDone={async (r) => {
             setEnhancing(false);
             onChanged();
-            // Muestra la versión mejorada; la lista "Versiones de esta toma" permite volver al original.
+            // Shows the enhanced version; the "Versiones de esta toma" list lets you go back to the original.
             if (r.enhanced.length > 0) setVersionId(r.enhanced[0].itemId);
             else await reloadDetail();
           }}
@@ -460,7 +460,7 @@ function FaceRow(props: {
   faceId: number;
   personId: number | null;
   personName: string | null;
-  /** Instante del fotograma si la cara es de un video. */
+  /** Instant of the frame if the face is from a video. */
   frameMs?: number | null;
   people: Person[];
   open: boolean;
@@ -476,7 +476,7 @@ function FaceRow(props: {
   const assign = async (personId: number | null) => {
     if (await call(() => backend.facesAssign([props.faceId], personId).then(() => true))) await props.onDone();
   };
-  // Un nombre que ya existe asigna esa persona; uno nuevo la crea (como en "Sin nombre").
+  // An existing name assigns that person; a new one creates it (as in "Sin nombre").
   const assignTyped = async () => {
     const r = resolvePerson(props.people, name);
     if (!r) return;

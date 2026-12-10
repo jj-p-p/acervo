@@ -54,7 +54,7 @@ def fetch(name, url, expected, dest_dir):
         print(f"ERROR     {name} existe con otro hash ({got}); no se toca", file=sys.stderr)
         return False
 
-    # Descarga a un temporal en la misma carpeta y solo lo renombra si el hash coincide.
+    # Downloads to a temporary in the same folder and only renames it if the hash matches.
     fd, tmp = tempfile.mkstemp(prefix=name + ".", suffix=".part", dir=dest_dir)
     try:
         h = hashlib.sha256()
@@ -67,7 +67,7 @@ def fetch(name, url, expected, dest_dir):
         if got != expected:
             print(f"ERROR     {name}: hash {got}, se esperaba {expected}", file=sys.stderr)
             return False
-        os.rename(tmp, final)  # falla si alguien creó el destino mientras tanto
+        os.rename(tmp, final)  # fails if someone created the destination in the meantime
         tmp = None
         print(f"ok        {name} (descargado y verificado)")
         return True

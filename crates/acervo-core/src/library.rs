@@ -1,4 +1,4 @@
-//! Biblioteca en disco: raíz, carpeta `.acervo/` con la base y la cuarentena (ADR-0003,
+//! Library on disk: root, `.acervo/` folder with the database and the quarantine (ADR-0003,
 //! ADR-0007).
 
 use std::collections::HashSet;
@@ -10,27 +10,27 @@ use crate::db::{self, blob_hash, rel_stem, Db, Error, Result};
 use crate::model::{Hash32, LibraryFile, LibraryIndex};
 use crate::platform::FsOps;
 
-/// Carpeta interna de la biblioteca.
+/// Internal folder of the library.
 pub const META_DIR: &str = ".acervo";
 const DB_FILE: &str = "acervo.db";
-/// Archivo de bloqueo: mientras una `Library` vive, lo mantiene bloqueado en exclusiva para
-/// que ninguna otra instancia (otra ventana, otro proceso o una reapertura apurada) corra la
-/// recuperación sobre un trabajo vivo (ADR-0024).
+/// Lock file: while a `Library` lives, it keeps it exclusively locked so that
+/// no other instance (another window, another process or a hasty reopening) runs
+/// recovery over a live job (ADR-0024).
 pub const LOCK_FILE: &str = "lock";
-/// Sufijo de las copias en curso (ADR-0007).
+/// Suffix of in-progress copies (ADR-0007).
 pub const PARTIAL_SUFFIX: &str = ".acervo-parcial";
 
 pub struct Library {
     root: PathBuf,
     db: Db,
-    /// Bloqueo exclusivo de `.acervo/lock`; se libera al soltar la biblioteca.
+    /// Exclusive lock of `.acervo/lock`; released when the library is dropped.
     _lock: std::fs::File,
-    /// Trabajo que modifica archivos en curso (importar, deshacer, preparar o eliminar clones,
-    /// ajustar fechas). Solo uno a la vez (revisión independiente, hallazgo 7).
+    /// Job in progress that modifies files (import, undo, prepare or delete clones,
+    /// adjust dates). Only one at a time (independent review, finding 7).
     job: std::sync::Mutex<Option<&'static str>>,
 }
 
-/// Mientras vive, ningún otro trabajo que modifique archivos puede empezar en la biblioteca.
+/// While it lives, no other job that modifies files can start in the library.
 pub struct JobGuard<'a> {
     slot: &'a std::sync::Mutex<Option<&'static str>>,
 }
@@ -43,7 +43,7 @@ impl Drop for JobGuard<'_> {
 }
 
 impl Library {
-    /// Crea una biblioteca en `root`, que debe no existir o estar vacía.
+    /// Creates a library at `root`, which must not exist or must be empty.
     pub fn create(root: &Path) -> Result<Self> {
         if root.exists() {
             if !root.is_dir() {
@@ -63,21 +63,21 @@ impl Library {
         Ok(Self { root, db, _lock: lock, job: std::sync::Mutex::new(None) })
     }
 
-    /// Abre una biblioteca existente y reconcilia las operaciones que quedaron a medias
-    /// (ADR-0007). Devuelve también el informe de la recuperación.
+    /// Opens an existing library and reconciles the operations left half-done
+    /// (ADR-0007). Also returns the recovery report.
     pub fn open(root: &Path, fs: &dyn FsOps) -> Result<(Self, crate::execute::RecoveryReport)> {
         let db_path = root.join(META_DIR).join(DB_FILE);
         if !db_path.is_file() {
             return Err(Error::Invalid(format!("{} no es una biblioteca de Acervo", root.display())));
         }
         let root = std::path::absolute(root)?;
-        // El bloqueo va antes que todo: la recuperación nunca corre mientras otra instancia
-        // trabaja en la misma biblioteca.
+        // The lock comes before everything: recovery never runs while another instance
+        // works on the same library.
         let lock = lock_library(&root)?;
         let lib = Self { db: Db::open(&db_path)?, root, _lock: lock, job: std::sync::Mutex::new(None) };
         let report = crate::execute::recover(&lib, fs)?;
-        // Miniaturas o caras que estaban en curso cuando la app se cerró de golpe (un códec
-        // que se cae, por ejemplo) quedan como fallidas: no se reintentan en bucle.
+        // Thumbnails or faces that were in progress when the app was abruptly closed (a codec
+        // that crashes, for example) are left as failed: they are not retried in a loop.
         lib.db.fail_interrupted_work()?;
         Ok((lib, report))
     }
@@ -90,8 +90,8 @@ impl Library {
         &self.db
     }
 
-    /// Reserva la biblioteca para un trabajo que modifica archivos. Falla con un error claro
-    /// si ya hay otro en curso; la reserva se libera al soltar el guardián.
+    /// Reserves the library for a job that modifies files. Fails with a clear error
+    /// if another is already in progress; the reservation is released when the guard is dropped.
     pub fn begin_job(&self, name: &'static str) -> Result<JobGuard<'_>> {
         let mut g = self.job.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(current) = *g {
@@ -107,7 +107,7 @@ impl Library {
         self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
-    /// Ruta absoluta de una ruta relativa a la biblioteca (separador `/`).
+    /// Absolute path of a path relative to the library (separator `/`).
     pub fn abs(&self, rel: &str) -> PathBuf {
         let mut p = self.root.clone();
         for part in rel.split('/').filter(|s| !s.is_empty()) {
@@ -116,8 +116,8 @@ impl Library {
         p
     }
 
-    /// Archivos de la biblioteca y raíces ocupadas (de ítems, compañeros y `.xmp`), para el
-    /// plan. Incluye los ítems pendientes: su nombre ya está reservado.
+    /// Library files and occupied stems (of items, companions and `.xmp` files), for the
+    /// plan. Includes pending items: their name is already reserved.
     pub fn index(&self) -> Result<LibraryIndex> {
         let conn = self.db.conn();
         let mut files = Vec::new();
@@ -183,7 +183,7 @@ impl Library {
     }
 }
 
-/// Bloquea `.acervo/lock` en exclusiva sin esperar. Si otra instancia lo tiene, falla con
+/// Locks `.acervo/lock` exclusively without waiting. If another instance holds it, fails with
 /// [`Error::Locked`].
 fn lock_library(root: &Path) -> Result<std::fs::File> {
     let path = root.join(META_DIR).join(LOCK_FILE);
@@ -195,8 +195,8 @@ fn lock_library(root: &Path) -> Result<std::fs::File> {
     }
 }
 
-/// Formato de `acervo-meta` a partir del nombre guardado en la base (`execute::format_name`):
-/// el del contenedor para imágenes y la extensión para RAW y video.
+/// `acervo-meta` format from the name stored in the database (`execute::format_name`):
+/// the container's for images and the extension for RAW and video.
 fn format_from_name(name: &str, kind: crate::model::MediaKind) -> crate::model::Format {
     use crate::model::{Format, MediaKind};
     use acervo_meta::RawKind;
@@ -230,8 +230,8 @@ fn format_from_name(name: &str, kind: crate::model::MediaKind) -> crate::model::
     }
 }
 
-/// Valida una ruta relativa de la biblioteca: sin `..`, sin raíz ni unidad, sin partes
-/// vacías raras. Devuelve las partes.
+/// Validates a relative path of the library: no `..`, no root or drive, no odd
+/// empty parts. Returns the parts.
 pub fn checked_rel(rel: &str) -> Result<Vec<&str>> {
     if rel.is_empty() || rel.contains('\\') || rel.contains(':') {
         return Err(Error::Invalid(format!("ruta relativa inválida: {rel}")));
@@ -243,29 +243,29 @@ pub fn checked_rel(rel: &str) -> Result<Vec<&str>> {
     Ok(parts)
 }
 
-/// Qué archivo propio se quiere eliminar (ADR-0007: lo único que Acervo elimina).
+/// Which own file is to be deleted (ADR-0007: the only thing Acervo deletes).
 #[derive(Clone, Copy, Debug)]
 pub enum OwnFile {
-    /// `<dst>.acervo-parcial` de una copia del lote.
+    /// `<dst>.acervo-parcial` of a copy in the batch.
     Partial,
-    /// La copia final `<dst>` del lote, solo si su contenido sigue siendo el del diario.
+    /// The final copy `<dst>` of the batch, only if its content is still the one in the journal.
     VerifiedCopy(Hash32),
-    /// Un archivo que generó la app (operación `generate`, ADR-0022), solo si su contenido
-    /// sigue siendo el del diario y el original del que salió sigue en su lugar.
+    /// A file the app generated (`generate` operation, ADR-0022), only if its content
+    /// is still the one in the journal and the original it came from is still in place.
     Generated(Hash32),
 }
 
-/// ÚNICO camino por el que Acervo elimina un archivo. Se niega salvo que:
-/// 1. `rel` sea una ruta relativa limpia (sin `..`, sin unidad) dentro de la biblioteca, y
-///    la ruta canonicalizada siga dentro de la raíz canonicalizada (enlaces incluidos);
-/// 2. el diario tenga una operación `copy` (o `generate`, para un archivo generado) del lote
-///    `batch` con destino `rel`;
-/// 3. para una copia final, su hash actual coincida con el del diario, y el ORIGINAL de esa
-///    copia (el `src` del diario) exista y sea idéntico byte a byte a ella. Así deshacer nunca
-///    elimina la única copia de una foto cuyo original ya no está, cambió o no se pudo
-///    devolver a su disco (revisión independiente, hallazgo 1). Para un archivo generado, su
-///    hash coincida con el del diario y el original del que salió exista: lo generado se puede
-///    volver a generar, el original no.
+/// The ONLY way Acervo deletes a file. It refuses unless:
+/// 1. `rel` is a clean relative path (no `..`, no drive) inside the library, and
+///    the canonicalized path stays inside the canonicalized root (links included);
+/// 2. the journal has a `copy` operation (or `generate`, for a generated file) of batch
+///    `batch` with destination `rel`;
+/// 3. for a final copy, its current hash matches the journal's, and the ORIGINAL of that
+///    copy (the journal's `src`) exists and is byte-identical to it. This way undo never
+///    deletes the only copy of a photo whose original is no longer there, changed or could not be
+///    returned to its disk (independent review, finding 1). For a generated file, its
+///    hash matches the journal's and the original it came from exists: what is generated can be
+///    generated again, the original cannot.
 pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, what: OwnFile) -> Result<()> {
     checked_rel(rel)?;
     if rel.to_lowercase().starts_with(&format!("{META_DIR}/")) {
@@ -273,7 +273,7 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
     }
     let sources: Vec<String> = {
         let conn = lib.db().conn();
-        // Un parcial puede ser de una copia o de un archivo generado; lo demás, de su tipo.
+        // A partial can be of a copy or of a generated file; the rest, of their kind.
         let kinds = match what {
             OwnFile::Partial => ("copy", "generate"),
             OwnFile::VerifiedCopy(_) => ("copy", "copy"),
@@ -323,8 +323,8 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
                 abs.display()
             )));
         }
-        // El original se verifica en el disco físico (un origen recién devuelto a su disco
-        // debe estar escrito de verdad antes de quitar la última copia).
+        // The original is verified on the physical disk (a source just returned to its disk
+        // must really be written before removing the last copy).
         let original_intact = sources.iter().any(|src| {
             let src = Path::new(src);
             fs.exists(src)
@@ -343,12 +343,12 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
     Ok(())
 }
 
-/// Salvaguarda de "mover entre volúmenes" (ADR-0015): elimina el origen `src` SOLO si
-/// 1. el diario del lote tiene una operación `remove_source` pendiente para `src` y una
-///    operación `copy` hecha hacia `dst_rel`;
-/// 2. `src` no está dentro de la biblioteca;
-/// 3. la copia de la biblioteca existe, su hash es el del diario y es idéntica byte a byte a
-///    `src` en este momento.
+/// Safeguard of "move across volumes" (ADR-0015): deletes the source `src` ONLY if
+/// 1. the batch journal has a pending `remove_source` operation for `src` and a
+///    done `copy` operation to `dst_rel`;
+/// 2. `src` is not inside the library;
+/// 3. the library copy exists, its hash is the journal's and it is byte-identical to
+///    `src` at this moment.
 pub fn remove_source_after_copy(
     lib: &Library,
     fs: &dyn FsOps,
@@ -378,14 +378,14 @@ pub fn remove_source_after_copy(
         return Err(Error::Invalid(format!("salvaguarda: {src_text} está dentro de la biblioteca; no se elimina")));
     }
     let copy = lib.abs(dst_rel);
-    // Durabilidad (revisión, hallazgo 2): los datos y el nombre final de la copia deben estar
-    // en el disco físico, y la verificación se hace leyendo del disco, no de la caché, antes
-    // de quitar el origen. Si algo de esto falla, el origen se conserva.
+    // Durability (review, finding 2): the data and the final name of the copy must be
+    // on the physical disk, and the verification is done reading from disk, not from cache, before
+    // removing the source. If any of this fails, the source is kept.
     fs.flush_file(&copy)
         .and_then(|()| copy.parent().map_or(Ok(()), |d| fs.flush_dir(d)))
         .map_err(|e| Error::Invalid(format!("no se pudo asegurar la copia en el disco ({e}); el origen se conserva")))?;
-    // Una sola pasada (ADR-0018): la copia se relee del disco físico y a la vez se compara
-    // byte a byte con el origen.
+    // A single pass (ADR-0018): the copy is reread from the physical disk and at the same time compared
+    // byte by byte with the source.
     let check = fs.check_copy(&copy, src)?;
     if check.hash != hash {
         return Err(Error::Invalid("la copia en la biblioteca no coincide con el diario; el origen se conserva".into()));
@@ -397,8 +397,8 @@ pub fn remove_source_after_copy(
     Ok(())
 }
 
-/// Elimina `<src>.acervo-parcial`, el parcial propio que deja devolver un origen a su disco
-/// al deshacer, solo si el diario del lote tiene un `remove_source` de `src`.
+/// Deletes `<src>.acervo-parcial`, the own partial left by returning a source to its disk
+/// on undo, only if the batch journal has a `remove_source` of `src`.
 pub fn remove_source_partial(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Path) -> Result<()> {
     let src_text = src.display().to_string();
     let n: i64 = lib.db().conn().query_row(
@@ -415,8 +415,8 @@ pub fn remove_source_partial(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Pa
     Ok(())
 }
 
-/// Elimina carpetas vacías desde `rel_dir` hacia arriba, sin salir de la biblioteca ni
-/// tocar `.acervo`. Solo carpetas vacías: nunca se borra contenido.
+/// Deletes empty folders from `rel_dir` upward, without leaving the library or
+/// touching `.acervo`. Empty folders only: content is never deleted.
 pub fn prune_empty_dirs(lib: &Library, rel_dir: &str) {
     let mut parts: Vec<&str> = rel_dir.split('/').filter(|s| !s.is_empty()).collect();
     while !parts.is_empty() {
@@ -431,7 +431,7 @@ pub fn prune_empty_dirs(lib: &Library, rel_dir: &str) {
     }
 }
 
-/// Raíz de un ítem en minúsculas, para las raíces ocupadas.
+/// Stem of an item in lowercase, for the occupied stems.
 pub fn stem_key(rel: &str) -> String {
     db::rel_stem(rel).to_lowercase()
 }
@@ -465,8 +465,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("bib");
         let first = Library::create(&root).unwrap();
-        // Mientras la primera instancia vive, ni abrir ni crear otra pasa (la recuperación
-        // no corre sobre un trabajo vivo).
+        // While the first instance lives, neither opening nor creating another passes (recovery
+        // does not run over a live job).
         assert!(matches!(Library::open(&root, &StdFs), Err(Error::Locked(_))));
         drop(first);
         let (second, _) = Library::open(&root, &StdFs).unwrap();
@@ -578,30 +578,30 @@ mod tests {
         std::fs::write(&outside, b"contenido").unwrap();
         let h = crate::hash::hash_bytes(b"contenido");
 
-        // Sin registro en el diario: se niega.
+        // No journal record: refused.
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(lib.abs("2019/03/a.jpg").exists());
 
         let original = outside.display().to_string();
         insert_copy_op_from(&lib, 1, "2019/03/a.jpg", &original);
         insert_copy_op(&lib, 1, "../original.jpg");
-        // Fuera de la biblioteca, aunque figure en el diario: se niega.
+        // Outside the library, even if it appears in the journal: refused.
         assert!(remove_own_file(&lib, &StdFs, 1, "../original.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(outside.exists());
-        // Otro lote: se niega.
+        // Another batch: refused.
         assert!(remove_own_file(&lib, &StdFs, 2, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
-        // Hash distinto: se niega.
+        // Different hash: refused.
         insert_copy_op(&lib, 1, "2019/03/b.jpg");
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/b.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(lib.abs("2019/03/b.jpg").exists());
-        // Original ausente o distinto: se niega (hallazgo 1 de la revisión).
+        // Original missing or different: refused (finding 1 of the review).
         std::fs::write(&outside, b"cambiado!").unwrap();
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
         std::fs::remove_file(&outside).unwrap();
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(lib.abs("2019/03/a.jpg").exists());
         std::fs::write(&outside, b"contenido").unwrap();
-        // Todo en regla: se elimina.
+        // All in order: it is deleted.
         remove_own_file(&lib, &StdFs, 1, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).unwrap();
         assert!(!lib.abs("2019/03/a.jpg").exists());
         assert!(outside.exists());
@@ -622,8 +622,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn remove_own_file_refuses_links_that_escape_the_library() {
-        // Una unión dentro de la biblioteca que apunta afuera: la ruta canonicalizada sale de
-        // la raíz y la salvaguarda se niega.
+        // A junction inside the library that points outside: the canonicalized path leaves
+        // the root and the safeguard refuses.
         let dir = tempfile::tempdir().unwrap();
         let lib = Library::create(&dir.path().join("b")).unwrap();
         let outside = dir.path().join("fuera");
@@ -648,7 +648,7 @@ mod tests {
     fn remove_own_file_refuses_the_meta_dir() {
         let dir = tempfile::tempdir().unwrap();
         let lib = Library::create(&dir.path().join("b")).unwrap();
-        // Un archivo existente dentro de `.acervo`, en el diario y con el hash correcto.
+        // An existing file inside `.acervo`, in the journal and with the right hash.
         std::fs::write(lib.abs(".acervo/nota.txt"), b"interno").unwrap();
         insert_copy_op(&lib, 1, ".acervo/nota.txt");
         let h = crate::hash::hash_bytes(b"interno");

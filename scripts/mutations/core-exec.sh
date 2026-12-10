@@ -1,5 +1,5 @@
-# Mutaciones de la pista C: db, library, execute, adjust, query, xmp y release
-# (crates/acervo-core/src). Cada una rompe una garantía y alguna prueba debe fallar.
+# Mutations of track C: db, library, execute, adjust, query, xmp and release
+# (crates/acervo-core/src). Each one breaks a guarantee and some test must fail.
 E=crates/acervo-core/src/execute.rs
 L=crates/acervo-core/src/library.rs
 D=crates/acervo-core/src/db.rs
@@ -9,7 +9,7 @@ X=crates/acervo-core/src/xmp.rs
 A=crates/acervo-core/src/adjust.rs
 R=crates/acervo-core/src/release.rs
 
-# --- copia y movimiento verificados
+# --- verified copy and move
 run_mutation "copia sin verificar el hash" $E \
   'if got != hash {' 'if false {' "$CORE"
 run_mutation "mover sin verificar el contenido" $E \
@@ -29,7 +29,7 @@ run_mutation "cancelar no detiene la importación" $E \
         }
         let e = &plan.entries[i];' 'let e = &plan.entries[i];' "$CORE"
 
-# --- deshacer y recuperación
+# --- undo and recovery
 run_mutation "deshacer en orden directo" $E \
   "batch_id = ?1 AND state = 'done' ORDER BY seq DESC, id DESC" "batch_id = ?1 AND state = 'done' ORDER BY seq ASC, id ASC" "$CORE"
 run_mutation "deshacer ignora lotes posteriores" $E \
@@ -47,7 +47,7 @@ run_mutation "recuperación da por eliminado un origen presente" $E \
 run_mutation "restaurar origen sin verificar la copia de vuelta" $E \
   'if fs.hash_file_uncached(&partial)? != op.hash {' 'if false {' "$CORE"
 
-# --- salvaguardas de eliminación
+# --- deletion safeguards
 run_mutation "eliminar copia propia aunque cambió" $L \
   'if actual != expected {' 'if false {' "$CORE"
 run_mutation "eliminar sin registro en el diario" $L \
@@ -65,9 +65,9 @@ run_mutation "eliminar origen sin diario" $L \
 run_mutation "eliminar origen que está en la biblioteca" $L \
   'if std::fs::canonicalize(src)?.starts_with(&root) {' 'if false {' "$CORE"
 
-# --- base de datos
-# (Quitar el PRAGMA foreign_keys es equivalente: libsqlite3-sys compila el SQLite empaquetado
-# con -DSQLITE_DEFAULT_FOREIGN_KEYS=1. El pragma queda explicito por si esa opcion cambia.)
+# --- database
+# (Removing the PRAGMA foreign_keys is equivalent: libsqlite3-sys compiles the bundled SQLite
+# with -DSQLITE_DEFAULT_FOREIGN_KEYS=1. The pragma is left explicit in case that option changes.)
 run_mutation "synchronous NORMAL" $D \
   'conn.pragma_update(None, "synchronous", "FULL")?;' 'conn.pragma_update(None, "synchronous", "NORMAL")?;' "$CORE"
 run_mutation "sugerencias ignoran los rechazos" $F \
@@ -77,7 +77,7 @@ run_mutation "familias no se unen a la biblioteca" $E \
 run_mutation "todas las versiones como maestro" $E \
   'params![fid, version_str(f.kind), f.master as i64, tx.last_insert_rowid()],' 'params![fid, version_str(f.kind), 1i64, tx.last_insert_rowid()],' "$CORE"
 
-# --- consultas, XMP y ajuste
+# --- queries, XMP and adjustment
 run_mutation "comodines del usuario sin escapar" $Q \
   "if matches!(c, '%' | '_' | '\\\\') {" 'if false {' "$CORE"
 run_mutation "calificación mínima excluyente" $Q \
@@ -95,7 +95,7 @@ run_mutation "ajuste no arrastra la familia" $A \
 run_mutation "nombres ocupados distinguen mayúsculas" $A \
   'if !taken.contains(&first.to_lowercase()) {' 'if !taken.contains(&first) {' "$CORE"
 
-# --- eliminar clones
+# --- delete clones
 run_mutation "preparar duplicado distinto byte a byte" $R \
   'Ok(false) => Err("no es idéntico byte a byte a su copia en la biblioteca".into()),' 'Ok(false) => Ok(()),' "$CORE"
 run_mutation "maestro cambiado no bloquea" $R \
@@ -111,7 +111,7 @@ run_mutation "preparación con otro nombre de carpeta" $R \
 run_mutation "originales movidos como candidatos" $R \
   "AND NOT EXISTS (SELECT 1 FROM ops r WHERE r.batch_id = o.batch_id AND r.kind = 'remove_source'" "AND NOT EXISTS (SELECT 1 FROM ops r WHERE r.batch_id = o.batch_id AND r.kind = 'nada'" "$CORE"
 
-# --- integración (pista G1)
+# --- integration (track G1)
 run_mutation "línea de tiempo siempre descendente" $Q \
   'let dir = if q.sort.as_deref() == Some("date_asc") { "ASC" } else { "DESC" };' 'let dir = "DESC";' "$CORE"
 run_mutation "reparto por disco sin separar clases" $R \

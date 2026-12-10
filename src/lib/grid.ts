@@ -1,19 +1,19 @@
-// Geometría de la cuadrícula virtual: secciones por mes, filas visibles y posiciones.
-// Pura: no toca el DOM. El componente `Grid` la usa para renderizar solo lo visible.
+// Geometry of the virtual grid: sections by month, visible rows and positions.
+// Pure: it does not touch the DOM. The `Grid` component uses it to render only what is visible.
 
 import type { MonthBucket } from "../api/types.ts";
 import { formatMonth } from "./format.ts";
 
 export interface Section {
   key: string;
-  /** Título del encabezado, o null si la cuadrícula no agrupa. */
+  /** Header title, or null if the grid does not group. */
   title: string | null;
   year: number | null;
   month: number | null;
-  /** Índice global (en el orden de la consulta) del primer ítem de la sección. */
+  /** Global index (in query order) of the section's first item. */
   start: number;
   count: number;
-  /** Posición vertical del encabezado (o de la primera fila si no hay encabezado). */
+  /** Vertical position of the header (or of the first row if there is no header). */
   top: number;
   rows: number;
   height: number;
@@ -30,7 +30,7 @@ export interface Layout {
 }
 
 export interface LayoutInput {
-  /** Meses en el orden de la consulta. Se ignora si `grouped` es falso. */
+  /** Months in query order. Ignored if `grouped` is false. */
   buckets: MonthBucket[];
   total: number;
   cols: number;
@@ -40,7 +40,7 @@ export interface LayoutInput {
   grouped: boolean;
 }
 
-/** Columnas y lado de celda que llenan el ancho disponible con celdas de al menos `minCell`. */
+/** Columns and cell side that fill the available width with cells of at least `minCell`. */
 export function columnsFor(width: number, minCell: number, gap: number): { cols: number; cell: number } {
   const usable = Math.max(0, width);
   const cols = Math.max(1, Math.floor((usable + gap) / (minCell + gap)));
@@ -49,8 +49,8 @@ export function columnsFor(width: number, minCell: number, gap: number): { cols:
 }
 
 /**
- * Construye las secciones. Los ítems sin fecha van al final, en una sección "Sin fecha" con
- * lo que sobra entre `total` y la suma de los meses (contrato con la consulta de Rust).
+ * Builds the sections. Undated items go last, in a "Sin fecha" section with
+ * what is left between `total` and the sum of the months (contract with the Rust query).
  */
 export function buildLayout(input: LayoutInput): Layout {
   const { cols, cell, gap, header, grouped } = input;
@@ -89,12 +89,12 @@ export interface VisibleCell {
 export interface Visible {
   headers: Section[];
   cells: VisibleCell[];
-  /** Rango [first, last] de índices visibles (incluye margen), o null si no hay ninguno. */
+  /** Range [first, last] of visible indexes (includes margin), or null if there are none. */
   first: number | null;
   last: number | null;
 }
 
-/** Celdas y encabezados que intersectan la ventana [scrollTop - margen, scrollTop + alto + margen]. */
+/** Cells and headers that intersect the window [scrollTop - margin, scrollTop + height + margin]. */
 export function visible(layout: Layout, scrollTop: number, viewport: number, overscan: number): Visible {
   const lo = scrollTop - overscan;
   const hi = scrollTop + viewport + overscan;
@@ -124,7 +124,7 @@ export function visible(layout: Layout, scrollTop: number, viewport: number, ove
   };
 }
 
-/** Posición vertical de la fila que contiene el ítem `index`, o null si no existe. */
+/** Vertical position of the row containing item `index`, or null if it does not exist. */
 export function rowTopOf(layout: Layout, index: number): number | null {
   for (const s of layout.sections) {
     if (index >= s.start && index < s.start + s.count) {
@@ -135,14 +135,14 @@ export function rowTopOf(layout: Layout, index: number): number | null {
   return null;
 }
 
-/** Posición del encabezado de un mes (o del más cercano que exista en ese año), para saltar. */
+/** Position of a month's header (or of the nearest one that exists in that year), to jump to. */
 export function monthTop(layout: Layout, year: number, month: number | null): number | null {
   const exact = layout.sections.find((s) => s.year === year && (month === null || s.month === month));
   if (exact) return exact.top;
   return null;
 }
 
-/** Sección (mes) en la que está la posición `y`, para resaltar la línea de tiempo. */
+/** Section (month) where position `y` falls, to highlight the timeline. */
 export function sectionAt(layout: Layout, y: number): Section | null {
   for (const s of layout.sections) {
     if (y >= s.top && y < s.top + s.height) return s;
@@ -150,7 +150,7 @@ export function sectionAt(layout: Layout, y: number): Section | null {
   return layout.sections.length ? layout.sections[layout.sections.length - 1] : null;
 }
 
-/** Páginas (de tamaño `size`) necesarias para cubrir [first, last]. */
+/** Pages (of size `size`) needed to cover [first, last]. */
 export function pagesFor(first: number, last: number, size: number): number[] {
   if (last < first || size <= 0) return [];
   const out: number[] = [];
@@ -158,13 +158,13 @@ export function pagesFor(first: number, last: number, size: number): number[] {
   return out;
 }
 
-/** Ítems sin fecha: lo que la consulta cuenta por encima de la suma de los meses. */
+/** Undated items: what the query counts above the sum of the months. */
 export function undatedCount(buckets: MonthBucket[], total: number): number {
   const dated = buckets.reduce((n, b) => n + Math.max(0, b.count), 0);
   return Math.max(0, total - dated);
 }
 
-/** Posición de la sección con esa clave (por ejemplo "undated"), o null si no existe. */
+/** Position of the section with that key (for example "undated"), or null if it does not exist. */
 export function sectionTop(layout: Layout, key: string): number | null {
   return layout.sections.find((s) => s.key === key)?.top ?? null;
 }

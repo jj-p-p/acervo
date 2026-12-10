@@ -1,13 +1,13 @@
-//! Tipos compartidos entre los módulos del núcleo y con `src-tauri`.
+//! Types shared among the core modules and with `src-tauri`.
 //!
-//! CONTRATO: todas las pistas dependen de este archivo. Cambiarlo exige coordinar.
+//! CONTRACT: all tracks depend on this file. Changing it requires coordination.
 
 use std::path::PathBuf;
 
 pub use acervo_meta::{DateTime, Format, MediaKind, MediaMeta, Timestamp};
 use serde::{Deserialize, Serialize};
 
-/// BLAKE3 de 32 bytes del contenido completo de un archivo.
+/// 32-byte BLAKE3 of a file's whole content.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Hash32(pub [u8; 32]);
 
@@ -35,7 +35,7 @@ impl std::fmt::Debug for Hash32 {
     }
 }
 
-/// Imagen RGB de 8 bits por canal, filas contiguas sin relleno (`data.len() == w*h*3`).
+/// 8-bit-per-channel RGB image, contiguous rows without padding (`data.len() == w*h*3`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RgbImage {
     pub width: u32,
@@ -43,66 +43,66 @@ pub struct RgbImage {
     pub data: Vec<u8>,
 }
 
-/// Archivo compañero de un medio (ADR-0005).
+/// Companion file of a media file (ADR-0005).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompanionKind {
-    /// `C0001M01.XML` de Sony XAVC S.
+    /// Sony XAVC S `C0001M01.XML`.
     SonyXml,
     Thm,
     Aae,
     Xmp,
     Srt,
-    /// Video corto de una Live Photo (`.MOV` con la misma raíz que la imagen).
+    /// Short video of a Live Photo (`.MOV` with the same stem as the image).
     LiveVideo,
 }
 
-/// Clasificación de un archivo encontrado en el escaneo, por extensión.
+/// Classification of a file found in the scan, by extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileClass {
-    /// Medio con el tipo que sugiere su extensión (la firma real la confirma `acervo-meta`).
+    /// Media file with the kind its extension suggests (the real signature is confirmed by `acervo-meta`).
     Media(MediaKind),
-    /// Posible compañero; la asociación real la decide el plan.
+    /// Possible companion; the real association is decided by the plan.
     Companion(CompanionKind),
-    /// Cualquier otro archivo: se cuenta pero no se importa.
+    /// Any other file: it is counted but not imported.
     Other,
 }
 
-/// Archivo encontrado al escanear las carpetas de origen.
+/// File found when scanning the source folders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceFile {
-    /// Ruta absoluta.
+    /// Absolute path.
     pub path: PathBuf,
     pub size: u64,
-    /// Última modificación en segundos Unix (UTC), si se pudo leer.
+    /// Last modification in Unix seconds (UTC), if it could be read.
     pub mtime: Option<i64>,
-    /// Extensión en minúsculas, sin punto (`"arw"`); vacía si no tiene.
+    /// Lowercase extension, without a dot (`"arw"`); empty if it has none.
     pub ext: String,
     pub class: FileClass,
 }
 
-/// Resultado del análisis de un archivo de medio o compañero.
+/// Result of analyzing a media or companion file.
 #[derive(Clone, Debug)]
 pub struct Analyzed {
     pub file: SourceFile,
     pub hash: Hash32,
-    /// Metadatos si se pudieron leer.
+    /// Metadata if it could be read.
     pub meta: Option<MediaMeta>,
-    /// Motivo si la lectura de metadatos falló (se muestra en el informe, no impide importar).
+    /// Reason if reading the metadata failed (shown in the report, does not prevent importing).
     pub meta_error: Option<String>,
-    /// Fecha del XML de Sony compañero, si existe (`C0001.MP4` → `C0001M01.XML`).
+    /// Date from the companion Sony XML, if it exists (`C0001.MP4` → `C0001M01.XML`).
     pub sidecar_time: Option<Timestamp>,
-    /// dHash de la miniatura (solo imágenes y RAW decodificables).
+    /// dHash of the thumbnail (only decodable images and RAW).
     pub dhash: Option<u64>,
-    /// Ancho y alto de la miniatura decodificada (para comparar proporciones), ya orientada.
+    /// Width and height of the decoded thumbnail (to compare aspect ratios), already oriented.
     pub thumb_dims: Option<(u32, u32)>,
-    /// Clase de equivalencia de contenido confirmada byte a byte (ver `dedupe`). Dos
-    /// archivos con el mismo `content_id` son idénticos. Lo asigna `dedupe::confirm`.
+    /// Content equivalence class confirmed byte by byte (see `dedupe`). Two
+    /// files with the same `content_id` are identical. Assigned by `dedupe::confirm`.
     pub content_id: u32,
 }
 
 impl Analyzed {
-    /// Tipo de medio según la firma real si hay metadatos; si no, según la extensión.
+    /// Media kind according to the real signature if there is metadata; otherwise, by extension.
     pub fn media_kind(&self) -> Option<MediaKind> {
         if let Some(k) = self.meta.as_ref().and_then(|m| m.format.kind()) {
             return Some(k);
@@ -114,7 +114,7 @@ impl Analyzed {
     }
 }
 
-/// Cómo se resolvió la fecha de un ítem (ADR-0006).
+/// How an item's date was resolved (ADR-0006).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DateSource {
@@ -124,35 +124,35 @@ pub enum DateSource {
     SonyXml,
     FileName,
     FileNameAndMtime,
-    /// Nombre con solo fecha, sin una modificación del mismo día que dé la hora: queda a
-    /// las 00:00:00.
+    /// Name with date only, without a same-day modification that gives the time: it stays at
+    /// 00:00:00.
     FileNameDateOnly,
-    /// Fijada o ajustada a mano por el usuario.
+    /// Set or adjusted by hand by the user.
     Manual,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedDate {
-    /// Hora de pared local.
+    /// Local wall-clock time.
     pub dt: DateTime,
     pub source: DateSource,
 }
 
-/// Resultado de resolver la fecha: la fecha usable para nombrar (si hay) y, si no la hay,
-/// una sugerencia (fecha de modificación) para mostrar en la interfaz.
+/// Result of resolving the date: the date usable for naming (if any) and, if there is none,
+/// a suggestion (modification date) to show in the interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DateResolution {
     pub date: Option<ResolvedDate>,
     pub suggestion: Option<DateTime>,
 }
 
-/// Carpeta de destino de un ítem dentro de la biblioteca.
+/// Destination folder of an item inside the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
-    /// `AAAA/MM/`
+    /// `YYYY/MM/`
     Dated,
-    /// `Capturas/AAAA/MM/`
+    /// `Capturas/YYYY/MM/`
     Screenshot,
     /// `Sin fecha/`
     Undated,
@@ -165,54 +165,54 @@ pub enum ImportMode {
     Move,
 }
 
-/// Motivo por el que un archivo no entra a la biblioteca.
+/// Reason a file does not enter the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExclusionReason {
-    /// Idéntico byte a byte a otro archivo del lote que sí se importa.
+    /// Byte-identical to another file of the batch that is imported.
     Duplicate,
-    /// Idéntico byte a byte a un archivo que ya está en la biblioteca.
+    /// Byte-identical to a file already in the library.
     AlreadyInLibrary,
-    /// JPG/HEIC gemelo de un RAW que se importa (ADR-0005).
+    /// JPG/HEIC twin of a RAW that is imported (ADR-0005).
     RawTwin,
-    /// Parecida descartada por el usuario.
+    /// Look-alike dismissed by the user.
     NearDuplicateDiscarded,
-    /// Exportación o edición derivada del maestro: misma captura y cámara, misma imagen
+    /// Export or edit derived from the master: same capture and camera, same image
     /// (ADR-0015).
     Export,
-    /// Versión reescalada o recomprimida del maestro, sin fecha de captura en común
-    /// (WhatsApp, redes), con menos píxeles (ADR-0015).
+    /// Rescaled or recompressed version of the master, without a capture date in common
+    /// (WhatsApp, social networks), with fewer pixels (ADR-0015).
     Resized,
-    /// RAW descartado porque la política conserva su JPG (ajuste "Solo el JPG", ADR-0016).
-    /// `keeper` es el JPG que quedó en la biblioteca.
+    /// RAW discarded because the policy keeps its JPG ("Solo el JPG" setting, ADR-0016).
+    /// `keeper` is the JPG that stayed in the library.
     RawDiscarded,
-    /// Compañero (`.xmp`, `.aae`, XML, video de Live Photo…) de un archivo que quedó fuera.
-    /// Nunca se propone para eliminar: queda en su lugar. `keeper` es su principal.
+    /// Companion (`.xmp`, `.aae`, XML, Live Photo video...) of a file that was left out.
+    /// Never proposed for deletion: it stays in place. `keeper` is its primary.
     CompanionOfExcluded,
-    /// Está en una carpeta que el usuario excluyó en la revisión.
+    /// It is in a folder the user excluded in the review.
     ExcludedFolder,
 }
 
-/// Archivo que ya está en la biblioteca, para detectar duplicados, nombres ocupados y clones
-/// de lo ya importado (ADR-0015: sus ítems son miembros anclados de su familia).
+/// File already in the library, to detect duplicates, occupied names and clones
+/// of what was already imported (ADR-0015: its items are anchored members of their family).
 #[derive(Clone, Debug)]
 pub struct LibraryFile {
     pub item_id: i64,
-    /// Ruta relativa a la biblioteca con separador `/`.
+    /// Path relative to the library with `/` separator.
     pub rel_path: String,
     pub size: u64,
     pub hash: Hash32,
-    /// Nombre del archivo de origen al importarlo (`_DSC0003.ARW`): su raíz sirve para
-    /// emparejar gemelos RAW + JPG que lleguen después.
+    /// Name of the source file when it was imported (`_DSC0003.ARW`): its stem is used to
+    /// pair RAW + JPG twins that arrive later.
     pub original_name: String,
     pub kind: Option<MediaKind>,
-    /// Formato según la firma, si se conoce.
+    /// Format according to the signature, if known.
     pub format: Option<Format>,
     pub category: Option<Category>,
-    /// Fecha con la que se nombró (hora de pared local) y su fuente.
+    /// Date it was named with (local wall-clock time) and its source.
     pub capture: Option<DateTime>,
     pub date_source: Option<DateSource>,
-    /// Captura EXIF (original o digitalizada) con subsegundo, para las reglas de familia.
+    /// EXIF capture (original or digitized) with subsecond, for the family rules.
     pub exif_capture: Option<(DateTime, Option<u16>)>,
     pub make: Option<String>,
     pub model: Option<String>,
@@ -221,7 +221,7 @@ pub struct LibraryFile {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub dhash: Option<u64>,
-    /// Ancho y alto de la miniatura ya orientada.
+    /// Width and height of the already-oriented thumbnail.
     pub thumb_dims: Option<(u32, u32)>,
     pub family_id: Option<i64>,
     pub version_kind: Option<VersionKind>,
@@ -229,7 +229,7 @@ pub struct LibraryFile {
 }
 
 impl LibraryFile {
-    /// Un archivo con solo lo mínimo (identidad y contenido); el resto vacío.
+    /// A file with only the minimum (identity and content); the rest empty.
     pub fn basic(item_id: i64, rel_path: &str, size: u64, hash: Hash32) -> Self {
         Self {
             item_id,
@@ -258,32 +258,32 @@ impl LibraryFile {
     }
 }
 
-/// Lo que el plan necesita saber de la biblioteca existente.
+/// What the plan needs to know about the existing library.
 #[derive(Clone, Debug, Default)]
 pub struct LibraryIndex {
     pub files: Vec<LibraryFile>,
-    /// Raíces ocupadas, en minúsculas: `"2019/03/2019-03-12 18.42.07"`. Incluye las de los
-    /// compañeros y `.xmp`.
+    /// Occupied stems, in lowercase: `"2019/03/2019-03-12 18.42.07"`. Includes those of
+    /// companions and `.xmp` files.
     pub taken_stems: std::collections::HashSet<String>,
 }
 
-/// Una acción del plan para un archivo de origen.
+/// An action of the plan for a source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanAction {
-    /// Entra a la biblioteca en `dest_rel` (relativa, separador `/`).
+    /// Enters the library at `dest_rel` (relative, separator `/`).
     Import {
         dest_rel: String,
         category: Category,
         date: Option<ResolvedDate>,
     },
-    /// Compañero que acompaña a la entrada `primary` (índice en `Plan::entries`).
+    /// Companion that accompanies entry `primary` (index in `Plan::entries`).
     Companion { primary: usize, kind: CompanionKind, dest_rel: String },
-    /// No entra. `keeper` es el índice de la entrada que sí entra (duplicado, gemelo RAW,
-    /// parecida) o `None` (ya en la biblioteca, carpeta excluida).
+    /// Does not enter. `keeper` is the index of the entry that does enter (duplicate, RAW twin,
+    /// look-alike) or `None` (already in the library, excluded folder).
     Exclude { reason: ExclusionReason, keeper: Option<usize>, library_item: Option<i64> },
 }
 
-/// Tipo de versión dentro de una familia (ADR-0016).
+/// Kind of version inside a family (ADR-0016).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VersionKind {
@@ -291,34 +291,34 @@ pub enum VersionKind {
     CameraJpeg,
     Export,
     Resized,
-    /// Versión mejorada por Acervo (ADR-0022): la genera la app a partir de un video de la
-    /// biblioteca; nunca sale de una importación ni es maestro.
+    /// Version enhanced by Acervo (ADR-0022): the app generates it from a video in the
+    /// library; it never comes from an import nor is it a master.
     Enhanced,
 }
 
-/// Regla de conservación de un tipo de versión (ADR-0016).
+/// Retention rule of a version kind (ADR-0016).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KeepRule {
-    /// Es clon salvo que sea el maestro.
+    /// It is a clone unless it is the master.
     Never,
-    /// Se conserva como versión extra mientras haya cupo (`max_extras`).
+    /// Kept as an extra version while there is room (`max_extras`).
     AsExtra,
-    /// Se conservan todos los de este tipo.
+    /// All of this kind are kept.
     Always,
 }
 
-/// Política de conservación de versiones (ADR-0016). Por defecto: solo la mejor versión.
+/// Version retention policy (ADR-0016). By default: only the best version.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetentionPolicy {
-    /// Orden de preferencia; debe contener los cuatro tipos sin repetir.
+    /// Order of preference; it must contain the four kinds without repeating.
     pub priority: Vec<VersionKind>,
     pub raw: KeepRule,
     pub camera_jpeg: KeepRule,
     pub export: KeepRule,
     pub resized: KeepRule,
-    /// Máximo de versiones extra además del maestro; `None` = sin límite.
+    /// Maximum extra versions besides the master; `None` = no limit.
     pub max_extras: Option<u32>,
 }
 
@@ -342,12 +342,12 @@ impl RetentionPolicy {
             VersionKind::CameraJpeg => self.camera_jpeg,
             VersionKind::Export => self.export,
             VersionKind::Resized => self.resized,
-            // Las mejoradas no salen de una importación: nunca son clones.
+            // Enhanced versions do not come from an import: they are never clones.
             VersionKind::Enhanced => KeepRule::Always,
         }
     }
 
-    /// `true` si `priority` contiene los cuatro tipos exactamente una vez.
+    /// `true` if `priority` contains the four kinds exactly once.
     pub fn is_valid(&self) -> bool {
         let mut seen = self.priority.clone();
         seen.sort();
@@ -356,54 +356,54 @@ impl RetentionPolicy {
     }
 }
 
-/// Pertenencia de una entrada del plan a una familia (ADR-0015/0016).
+/// Membership of a plan entry in a family (ADR-0015/0016).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FamilyRef {
     pub id: u32,
     pub kind: VersionKind,
-    /// Es el maestro de la familia (los demás conservados son versiones extra).
+    /// It is the master of the family (the other kept ones are extra versions).
     pub master: bool,
-    /// Ítem de la biblioteca que es el maestro de esta familia, si la familia ya existe en
-    /// ella: `execute` une la entrada a la familia de ese ítem.
+    /// Library item that is the master of this family, if the family already exists in
+    /// it: `execute` joins the entry to that item's family.
     pub library_item: Option<i64>,
 }
 
-/// Una entrada del plan: un archivo de origen y qué se hará con él.
+/// A plan entry: a source file and what will be done with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanEntry {
-    /// Índice en el vector de `Analyzed` que recibió el plan.
+    /// Index in the `Analyzed` vector the plan received.
     pub source_index: usize,
     pub source: PathBuf,
     pub size: u64,
     pub hash: Hash32,
     pub action: PlanAction,
-    /// Familia a la que pertenece, si tiene otras versiones (también para los clones).
+    /// Family it belongs to, if it has other versions (also for clones).
     pub family: Option<FamilyRef>,
 }
 
-/// Grupo de parecidas para revisión (índices en `Analyzed`).
+/// Group of look-alikes for review (indexes in `Analyzed`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NearGroup {
     pub id: u32,
     pub members: Vec<usize>,
 }
 
-/// Decisiones del usuario sobre el plan.
+/// User decisions about the plan.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanDecisions {
-    /// Índices (en `Analyzed`) de parecidas que el usuario descartó.
+    /// Indexes (in `Analyzed`) of look-alikes the user dismissed.
     pub discard_near: std::collections::BTreeSet<usize>,
-    /// Carpetas excluidas (rutas absolutas): todo lo que esté debajo no se importa.
+    /// Excluded folders (absolute paths): everything under them is not imported.
     pub excluded_dirs: Vec<PathBuf>,
-    /// Índices (en `Analyzed`) que el usuario marcó a mano para conservar como versión extra
-    /// aunque la política los deje como clon (ADR-0016).
+    /// Indexes (in `Analyzed`) the user marked by hand to keep as an extra version
+    /// even if the policy leaves them as a clone (ADR-0016).
     pub force_keep: std::collections::BTreeSet<usize>,
-    /// Índices que el usuario marcó a mano como clon aunque la política los conserve. Nunca
-    /// puede dejar una familia sin versiones conservadas: el plan lo ignora en ese caso.
+    /// Indexes the user marked by hand as a clone even if the policy keeps them. It can
+    /// never leave a family without kept versions: the plan ignores it in that case.
     pub force_clone: std::collections::BTreeSet<usize>,
-    /// Maestro elegido a mano para una familia: índice del miembro que debe ser maestro.
+    /// Master chosen by hand for a family: index of the member that must be the master.
     pub forced_masters: std::collections::BTreeSet<usize>,
-    /// Política de conservación de versiones de esta importación (ADR-0016).
+    /// Version retention policy of this import (ADR-0016).
     pub policy: RetentionPolicy,
 }
 
@@ -417,13 +417,13 @@ pub struct PlanSummary {
     pub duplicates: u64,
     pub already_in_library: u64,
     pub raw_twins: u64,
-    /// RAW descartados frente a su JPG (ajuste "Solo el JPG").
+    /// RAW discarded in favor of its JPG ("Solo el JPG" setting).
     pub raw_discarded: u64,
-    /// Compañeros de algo que quedó fuera: quedan en su lugar y nunca se eliminan.
+    /// Companions of something left out: they stay in place and are never deleted.
     pub companions_excluded: u64,
     pub exports: u64,
     pub resized: u64,
-    /// Bytes de todos los clones (duplicados, gemelos, exportaciones, reescaladas).
+    /// Bytes of all clones (duplicates, twins, exports, rescaled).
     pub clone_bytes: u64,
     pub near_groups: u64,
     pub near_discarded: u64,
@@ -443,7 +443,7 @@ pub struct Plan {
     pub summary: PlanSummary,
 }
 
-/// Avance de un trabajo largo, para la interfaz.
+/// Progress of a long job, for the interface.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
@@ -452,15 +452,15 @@ pub struct Progress {
     pub stage: &'static str,
     pub done: u64,
     pub total: u64,
-    /// Ruta o texto de lo que se está procesando.
+    /// Path or text of what is being processed.
     pub detail: Option<String>,
-    /// Bytes procesados y totales de la etapa, para estimar el tiempo restante cuando los
-    /// archivos tienen tamaños muy distintos (fotos y videos). 0 y 0 si no aplica.
+    /// Bytes processed and total of the stage, to estimate the remaining time when
+    /// files have very different sizes (photos and videos). 0 and 0 if not applicable.
     pub bytes_done: u64,
     pub bytes_total: u64,
 }
 
-/// Nivel de una línea del registro de actividad.
+/// Level of an activity log line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogLevel {
@@ -469,17 +469,17 @@ pub enum LogLevel {
     Error,
 }
 
-/// Destino de las líneas del registro de actividad (ADR-0017).
+/// Destination of the activity log lines (ADR-0017).
 pub type LogSink = std::sync::Arc<dyn Fn(LogLevel, &str) + Send + Sync>;
 
-/// Control de un trabajo largo compartido entre la interfaz y el trabajo (ADR-0017):
-/// cancelación, pausa y registro de actividad.
+/// Control of a long job shared between the interface and the job (ADR-0017):
+/// cancellation, pause and activity log.
 ///
-/// La pausa se respeta **entre archivos**: quien trabaja llama a [`JobControl::wait_if_paused`]
-/// antes de empezar cada archivo, nunca en medio de una escritura o de su verificación.
-/// Cancelar despierta a quien esté esperando en pausa.
+/// Pause is honored **between files**: whoever works calls [`JobControl::wait_if_paused`]
+/// before starting each file, never in the middle of a write or its verification.
+/// Cancelling wakes whoever is waiting in pause.
 ///
-/// Conserva `load`/`store` de la bandera de cancelación que reemplaza, con el mismo sentido.
+/// Keeps the `load`/`store` of the cancellation flag it replaces, with the same meaning.
 pub struct JobControl {
     cancelled: std::sync::atomic::AtomicBool,
     paused: std::sync::Mutex<bool>,
@@ -497,17 +497,17 @@ impl JobControl {
         }
     }
 
-    /// `true` si se pidió cancelar.
+    /// `true` if cancellation was requested.
     pub fn load(&self, order: std::sync::atomic::Ordering) -> bool {
         self.cancelled.load(order)
     }
 
-    /// Pide cancelar (`true`) o limpia la cancelación (`false`). Cancelar despierta a quien
-    /// esté en pausa.
+    /// Requests cancellation (`true`) or clears it (`false`). Cancelling wakes whoever
+    /// is paused.
     pub fn store(&self, cancelled: bool, order: std::sync::atomic::Ordering) {
         self.cancelled.store(cancelled, order);
         if cancelled {
-            // Tomar el candado ordena el aviso con la comprobación de quien espera.
+            // Taking the lock orders the notification with the waiter's check.
             let _g = self.paused.lock().unwrap_or_else(|e| e.into_inner());
             self.wake.notify_all();
         }
@@ -525,7 +525,7 @@ impl JobControl {
         *self.paused.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Pausa o reanuda. Devuelve `true` si el estado cambió.
+    /// Pauses or resumes. Returns `true` if the state changed.
     pub fn set_paused(&self, paused: bool) -> bool {
         let mut g = self.paused.lock().unwrap_or_else(|e| e.into_inner());
         let changed = *g != paused;
@@ -536,8 +536,8 @@ impl JobControl {
         changed
     }
 
-    /// Espera mientras el trabajo esté en pausa. Devuelve `true` si hay que seguir y `false`
-    /// si se canceló (antes o durante la espera).
+    /// Waits while the job is paused. Returns `true` if it should continue and `false`
+    /// if it was cancelled (before or during the wait).
     pub fn wait_if_paused(&self) -> bool {
         let mut g = self.paused.lock().unwrap_or_else(|e| e.into_inner());
         while *g && !self.is_cancelled() {
@@ -546,12 +546,12 @@ impl JobControl {
         !self.is_cancelled()
     }
 
-    /// Instala (o quita) el destino del registro de actividad.
+    /// Installs (or removes) the destination of the activity log.
     pub fn set_log_sink(&self, sink: Option<LogSink>) {
         *self.log.write().unwrap_or_else(|e| e.into_inner()) = sink;
     }
 
-    /// Agrega una línea al registro de actividad, si hay destino. Nunca falla.
+    /// Adds a line to the activity log, if there is a destination. Never fails.
     pub fn log(&self, level: LogLevel, text: &str) {
         let sink = self.log.read().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(sink) = sink {
@@ -587,7 +587,7 @@ impl std::fmt::Debug for JobControl {
     }
 }
 
-/// Nombre histórico del control de un trabajo (antes era solo la bandera de cancelación).
+/// Historical name of a job's control (it used to be just the cancellation flag).
 pub type Cancel = JobControl;
 
 #[cfg(test)]
@@ -597,7 +597,7 @@ mod job_control_tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    /// Corre `wait_if_paused` en otro hilo y devuelve el canal con su resultado.
+    /// Runs `wait_if_paused` in another thread and returns the channel with its result.
     fn waiter(c: &Arc<JobControl>) -> mpsc::Receiver<bool> {
         let (tx, rx) = mpsc::channel();
         let c = c.clone();

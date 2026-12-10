@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Acervo: la caja isométrica del logo de la interfaz (Icon "logo", viewBox 24), con el
-       zigzag de montaña adentro, en el naranja del tema oscuro sobre su fondo. El trazo es más
-       grueso que en la interfaz (2,1 frente a 1,75) para que se lea en 16 px. -->
+  <!-- Acervo: the isometric box of the interface logo (Icon "logo", viewBox 24), with the
+       mountain zigzag inside, in the dark theme's orange over its background. The stroke is
+       thicker than in the interface (2.1 versus 1.75) so that it reads at 16 px. -->
   <rect x="32" y="32" width="960" height="960" rx="216" fill="#141412"/>
   <g transform="translate(112 112) scale(33.3333)" fill="none" stroke="#e8954a"
      stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">

@@ -1,5 +1,5 @@
-//! Soporte compartido de las pruebas de punta a punta de la pista C. Todo ocurre en
-//! carpetas temporales (`tempfile`); ninguna prueba toca rutas reales del usuario.
+//! Shared support for the end-to-end tests of track C. Everything happens in
+//! temporary folders (`tempfile`); no test touches real user paths.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -29,7 +29,7 @@ impl Env {
         Env { dir, src, lib }
     }
 
-    /// Escribe un archivo de origen y devuelve su ruta absoluta.
+    /// Writes a source file and returns its absolute path.
     pub fn file(&self, rel: &str, data: &[u8]) -> PathBuf {
         let p = self.src.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -39,7 +39,7 @@ impl Env {
 
     pub fn reopen(&mut self, fs: &dyn FsOps) -> acervo_core::execute::RecoveryReport {
         let root = self.lib.root().to_path_buf();
-        // Cerrar la conexión antes de reabrir.
+        // Close the connection before reopening.
         let placeholder = Library::create(&self.dir.path().join(format!("tmp{}", rand_id()))).unwrap();
         drop(std::mem::replace(&mut self.lib, placeholder));
         let (lib, report) = Library::open(&root, fs).unwrap();
@@ -57,7 +57,7 @@ pub fn dt(y: i32, mo: u8, d: u8, h: u8, mi: u8, s: u8) -> DateTime {
     DateTime::new(y, mo, d, h, mi, s).unwrap()
 }
 
-/// Metadatos verosímiles.
+/// Plausible metadata.
 pub fn meta(format: MFormat, capture: Option<DateTime>) -> MediaMeta {
     let mut m = MediaMeta::empty(format);
     m.capture = capture.map(|dt| Timestamp {
@@ -91,8 +91,8 @@ pub fn analyzed(path: &Path, kind: MediaKind, meta: Option<MediaMeta>) -> Analyz
     }
 }
 
-/// Con la fecha de modificación que registra el escaneo (sin ella, mover en el mismo volumen
-/// relee el archivo; ADR-0019).
+/// With the modification date the scan records (without it, moving on the same volume
+/// rereads the file; ADR-0019).
 pub fn stamped(mut a: Analyzed) -> Analyzed {
     a.file.mtime = acervo_core::scan::file_stamp(&a.file.path).unwrap().mtime;
     a
@@ -104,7 +104,7 @@ pub fn companion(path: &Path, kind: CompanionKind) -> Analyzed {
     a
 }
 
-/// Constructor de planes a mano.
+/// Hand-made plan builder.
 #[derive(Default)]
 pub struct PlanBuilder {
     pub analyzed: Vec<Analyzed>,
@@ -129,7 +129,7 @@ impl PlanBuilder {
         self.push(a, PlanAction::Exclude { reason, keeper, library_item: None })
     }
 
-    /// Marca la entrada `idx` como miembro de la familia `id` del plan.
+    /// Marks entry `idx` as a member of the plan's family `id`.
     pub fn family(&mut self, idx: usize, id: u32, kind: VersionKind, master: bool) {
         self.plan.entries[idx].family = Some(FamilyRef { id, kind, master, library_item: None });
     }
@@ -155,15 +155,15 @@ pub fn not_cancelled() -> acervo_core::model::Cancel {
     acervo_core::model::Cancel::new(false)
 }
 
-/// Con un solo hilo: los dobles de `FsOps` fallan por número de llamada, y con varios hilos
-/// ese número no corresponde siempre al mismo archivo. Lo paralelo se prueba en `exec_parallel`.
+/// With a single thread: the `FsOps` doubles fail by call number, and with several threads
+/// that number does not always correspond to the same file. Parallelism is tested in `exec_parallel`.
 pub fn run(env: &Env, b: &PlanBuilder, mode: ImportMode, fs: &dyn FsOps) -> acervo_core::execute::ImportReport {
     let src = std::slice::from_ref(&env.src);
     acervo_core::execute::execute_with_workers(&env.lib, &b.plan, &b.analyzed, mode, src, fs, &no_progress, &not_cancelled(), 1)
         .unwrap()
 }
 
-/// Mapa ruta relativa → hash de todo el árbol (sin `.acervo`).
+/// Map relative path → hash of the whole tree (without `.acervo`).
 pub fn snapshot(root: &Path) -> BTreeMap<String, Hash32> {
     let mut out = BTreeMap::new();
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Hash32>) {
@@ -185,36 +185,36 @@ pub fn snapshot(root: &Path) -> BTreeMap<String, Hash32> {
     out
 }
 
-/// `FsOps` de prueba: delega en `StdFs` y permite inyectar fallas y simular volúmenes.
+/// Test `FsOps`: delegates to `StdFs` and allows injecting failures and simulating volumes.
 pub struct TestFs {
-    /// Carpetas que están en "otro volumen" (todo lo demás es el volumen principal).
+    /// Folders that are on "another volume" (everything else is the main volume).
     pub other_volumes: Vec<PathBuf>,
-    /// La N-ésima copia (desde 1) falla.
+    /// The Nth copy (from 1) fails.
     pub fail_copy: Option<usize>,
-    /// La N-ésima copia (desde 1) queda con un byte cambiado.
+    /// The Nth copy (from 1) ends up with a changed byte.
     pub corrupt_copy: Option<usize>,
-    /// Tras la N-ésima copia (desde 1) se agrega un byte al ORIGEN (simula que el usuario lo
-    /// editó justo después de copiarlo).
+    /// After the Nth copy (from 1) a byte is added to the SOURCE (simulates the user
+    /// editing it right after copying).
     pub tamper_source_after_copy: Option<usize>,
-    /// El N-ésimo renombre (desde 1) falla.
+    /// The Nth rename (from 1) fails.
     pub fail_rename: Option<usize>,
-    /// Los renombres con estos números (desde 1) fallan.
+    /// The renames with these numbers (from 1) fail.
     pub fail_renames: Vec<usize>,
     pub free: u64,
-    /// La lectura sin caché ve otro contenido que la lectura normal (simula datos que el
-    /// sistema todavía no escribió en el disco).
+    /// The uncached read sees different content than the normal read (simulates data the
+    /// system has not yet written to disk).
     pub stale_cache: bool,
-    /// Vaciar una carpeta al disco falla.
+    /// Flushing a folder to disk fails.
     pub fail_flush_dir: bool,
-    /// Tras el N-ésimo renombre (desde 1) se agrega un byte al DESTINO (simula que el usuario
-    /// editó el archivo justo cuando se movía).
+    /// After the Nth rename (from 1) a byte is added to the DESTINATION (simulates the user
+    /// editing the file just as it was moving).
     pub edit_after_rename: Option<usize>,
     pub copies: AtomicUsize,
     pub renames: AtomicUsize,
     pub removed: Mutex<Vec<PathBuf>>,
-    /// La N-ésima eliminación (desde 1) falla sin tocar el archivo.
+    /// The Nth deletion (from 1) fails without touching the file.
     pub fail_remove: Option<usize>,
-    /// Archivos que se leyeron completos con `hash_file`, en orden.
+    /// Files that were read whole with `hash_file`, in order.
     pub hashed: Mutex<Vec<PathBuf>>,
 }
 
@@ -337,7 +337,7 @@ impl FsOps for TestFs {
     }
 
     fn check_copy(&self, copy: &Path, original: &Path) -> io::Result<acervo_core::platform::CopyCheck> {
-        // La verificación real de una pasada; con `stale_cache`, el disco ve otro contenido.
+        // The real single-pass verification; with `stale_cache`, the disk sees other content.
         let mut c = StdFs.check_copy(copy, original)?;
         if self.stale_cache {
             c.hash = Hash32([0; 32]);
@@ -365,12 +365,12 @@ pub fn video_meta(capture: Option<DateTime>) -> MediaMeta {
     m
 }
 
-/// Tope de toda espera de las pruebas de concurrencia: una regresión hace fallar la prueba
-/// en vez de colgarla.
+/// Cap on every wait of the concurrency tests: a regression makes the test fail
+/// instead of hanging it.
 pub const LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Compuerta: mientras está cerrada, las copias esperan (como mucho [`LIMIT`]; después
-/// fallan, para que la prueba no se cuelgue).
+/// Gate: while it is closed, copies wait (at most [`LIMIT`]; after that
+/// they fail, so the test does not hang).
 pub struct Gate {
     open: Mutex<bool>,
     cv: std::sync::Condvar,
@@ -397,26 +397,26 @@ impl Gate {
     }
 }
 
-/// `FsOps` para la importación en paralelo: delega en `StdFs` y permite, por NOMBRE del
-/// archivo de origen (no por orden, que con varios hilos no es fijo), hacer fallar la copia,
-/// dañarla, hacer que la relectura del disco físico vea otro contenido o entrar en pánico al
-/// verificar. Registra los eventos y cuántas operaciones pesadas hubo a la vez.
+/// `FsOps` for the parallel import: delegates to `StdFs` and allows, by source file
+/// NAME (not by order, which with several threads is not fixed), making the copy fail,
+/// corrupting it, making the physical-disk reread see other content, or panicking on
+/// verification. It records the events and how many heavy operations there were at once.
 pub struct ParFs {
     pub other_volumes: Vec<PathBuf>,
-    /// Lo que informa `is_rotational` (y por lo tanto los turnos por disco).
+    /// What `is_rotational` reports (and therefore the per-disk turns).
     pub rotational: Option<bool>,
     pub fail_copy: Vec<String>,
-    /// La copia queda escrita con un byte cambiado.
+    /// The copy is left written with a changed byte.
     pub corrupt_copy: Vec<String>,
-    /// La relectura del disco físico ve un byte cambiado en la copia (se cambia de verdad
-    /// justo antes de releerla).
+    /// The physical-disk reread sees a changed byte in the copy (it is really changed
+    /// right before rereading it).
     pub corrupt_on_disk: Vec<String>,
-    /// Pánico al releer la copia (simula un corte a mitad de una unidad).
+    /// Panic when rereading the copy (simulates a cut in the middle of a unit).
     pub panic_on_check: Vec<String>,
-    /// Espera dentro de cada copia, para que las operaciones se superpongan.
+    /// Wait inside each copy, so the operations overlap.
     pub copy_delay: std::time::Duration,
     pub gate: Gate,
-    /// Eventos en orden real: `copia+ N`, `copia- N`, `relee N`, `elimina N`.
+    /// Events in real order: `copia+ N`, `copia- N`, `relee N`, `elimina N`.
     pub events: Mutex<Vec<String>>,
     pub in_flight: AtomicUsize,
     pub max_in_flight: AtomicUsize,
@@ -442,7 +442,7 @@ impl Default for ParFs {
     }
 }
 
-/// Cuenta una operación pesada mientras vive.
+/// Counts a heavy operation while it lives.
 struct Heavy<'a>(&'a ParFs);
 
 impl<'a> Heavy<'a> {
@@ -563,9 +563,9 @@ impl FsOps for ParFs {
     }
 }
 
-/// Rutas relativas de los archivos del árbol (sin `.acervo`), sin leerlos: sirve para mirar
-/// una biblioteca mientras otra importación escribe en ella (un parcial puede desaparecer
-/// entre listarlo y abrirlo).
+/// Relative paths of the tree's files (without `.acervo`), without reading them: useful for looking at
+/// a library while another import writes to it (a partial can disappear
+/// between listing it and opening it).
 pub fn list_files(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -587,9 +587,9 @@ pub fn list_files(root: &Path) -> Vec<String> {
     out
 }
 
-/// `StdFs` tal cual (las funciones reales de `acervo_core::hash`, incluida la copia con hash
-/// y la verificación sin caché), pero con el origen en "otro volumen": la importación en modo
-/// mover copia, verifica byte a byte y elimina el origen (ADR-0023).
+/// `StdFs` as is (the real functions of `acervo_core::hash`, including copy with hash
+/// and uncached verification), but with the source on "another volume": the import in
+/// move mode copies, verifies byte by byte and deletes the source (ADR-0023).
 pub struct CrossFs;
 
 impl FsOps for CrossFs {

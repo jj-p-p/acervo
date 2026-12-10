@@ -1,5 +1,5 @@
-//! Mediciones de rendimiento para el informe (no son pruebas de corrección). Se ejecutan a
-//! mano: `cargo test -p acervo-win --release --test perf -- --ignored --nocapture`.
+//! Performance measurements for the report (not correctness tests). They are run by
+//! hand: `cargo test -p acervo-win --release --test perf -- --ignored --nocapture`.
 
 use std::time::Instant;
 

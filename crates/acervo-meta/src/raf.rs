@@ -1,5 +1,5 @@
-//! Fujifilm RAF: encabezado con el JPEG interno (que trae el EXIF) y el directorio con el
-//! tamaño completo del sensor.
+//! Fujifilm RAF: header with the inner JPEG (which carries the EXIF) and the directory with the
+//! full sensor size.
 
 use crate::reader::{be16, be32, read_upto, read_vec, Src, SubSrc};
 use crate::{MediaMeta, MetaError, Preview};
@@ -25,8 +25,8 @@ pub(crate) fn parse(src: &mut dyn Src, meta: &mut MediaMeta) -> Result<(), MetaE
             *meta = MediaMeta { format: meta.format, ..inner };
         }
     }
-    // Directorio RAF: u32 cantidad y entradas (u16 etiqueta, u16 largo, datos).
-    // 0x0100 = RawImageFullSize (alto, ancho).
+    // RAF directory: u32 count and entries (u16 tag, u16 length, data).
+    // 0x0100 = RawImageFullSize (height, width).
     let dir_off = be32(&h, 92).unwrap_or(0) as u64;
     if dir_off > 0 {
         let d = read_upto(src, dir_off, 64 * 1024);
@@ -67,7 +67,7 @@ pub(crate) mod build {
         h.extend_from_slice(&dir_off.to_be_bytes());
         h.resize(160, 0);
         h.extend_from_slice(&jpeg);
-        // Directorio: 2 entradas, una cualquiera y RawImageFullSize 4000x6000.
+        // Directory: 2 entries, any one and RawImageFullSize 4000x6000.
         h.extend_from_slice(&2u32.to_be_bytes());
         h.extend_from_slice(&[0x01, 0x30, 0x00, 0x02, 0xaa, 0xbb]);
         h.extend_from_slice(&[0x01, 0x00, 0x00, 0x04]);

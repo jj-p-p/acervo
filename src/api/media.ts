@@ -1,12 +1,12 @@
-// URLs de medios. Con Tauri apuntan al protocolo `acervo://` (contrato en `backend.ts`); con
-// el mock se generan imágenes SVG en memoria para poder desarrollar en el navegador.
+// Media URLs. With Tauri they point to the `acervo://` protocol (contract in `backend.ts`); with
+// the mock, SVG images are generated in memory so development can happen in the browser.
 
 import { faceUrl, fullUrl, previewUrl, proxyUrl, thumbUrl, videoUrl } from "./backend.ts";
 
 export interface MediaUrls {
   thumb(hash: string): string;
   preview(id: number): string;
-  /** Resolución completa (zoom). */
+  /** Full resolution (zoom). */
   full(id: number): string;
   video(id: number): string;
   proxy(id: number): string;

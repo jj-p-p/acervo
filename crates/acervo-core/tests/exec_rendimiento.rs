@@ -1,6 +1,6 @@
-//! Rendimiento de la importación sin perder garantías (ADR-0023): copia con hash calculado al
-//! copiar, comparación con lectura por adelantado y cierres del diario que no esperan al
-//! disco. Con las funciones de archivo reales (`StdFs`) y solo carpetas temporales.
+//! Import performance without losing guarantees (ADR-0023): copy with the hash computed while
+//! copying, comparison with read-ahead and journal closes that do not wait for the
+//! disk. With the real file functions (`StdFs`) and only temporary folders.
 
 mod exec_support;
 
@@ -9,7 +9,7 @@ use acervo_core::hash::hash_bytes;
 use acervo_core::model::*;
 use exec_support::*;
 
-/// Más de un bloque de copia (8 MiB): pasa por la lectura por adelantado.
+/// More than one copy block (8 MiB): it goes through the read-ahead.
 const BIG: usize = (8 << 20) + 12_345;
 
 fn data(seed: u8, len: usize) -> Vec<u8> {
@@ -67,8 +67,8 @@ fn cross_volume_move_with_real_files_copies_verifies_and_removes_sources() {
 
 #[test]
 fn source_changed_since_analysis_is_rejected_while_copying_and_kept() {
-    // El hash se calcula mientras se copia: un origen distinto del analizado (mismo tamaño)
-    // no entra a la biblioteca y no se elimina.
+    // The hash is computed while copying: a source different from the analyzed one (same size)
+    // does not enter the library and is not deleted.
     let env = Env::new();
     let files = vec![("a/grande.arw", data(3, BIG)), ("a/chico.arw", data(4, 7000))];
     let b = plan(&env, &files);
@@ -95,9 +95,9 @@ fn source_changed_since_analysis_is_rejected_while_copying_and_kept() {
 
 #[test]
 fn done_marks_lost_in_a_power_cut_are_completed_by_recovery() {
-    // Los cierres que no esperan al disco (copia hecha al renombrar, origen eliminado) pueden
-    // perderse en un corte. Se simula dejándolos pendientes: la recuperación los encuentra
-    // completos en el disco y los da por hechos, sin alertas.
+    // The closes that do not wait for the disk (copy done at rename, source deleted) may
+    // be lost in a cut. It is simulated by leaving them pending: recovery finds them
+    // complete on disk and considers them done, with no alerts.
     let mut env = Env::new();
     let files = vec![("a/uno.arw", data(5, BIG)), ("a/dos.arw", data(6, 3000))];
     let b = plan(&env, &files);
@@ -113,7 +113,7 @@ fn done_marks_lost_in_a_power_cut_are_completed_by_recovery() {
     assert_eq!(report.completed, 2, "{report:?}");
     assert!(op_states(&env).iter().all(|(_, s)| s == "done"), "{:?}", op_states(&env));
 
-    // Mover en el mismo volumen: el cierre del renombre perdido también se completa.
+    // Move on the same volume: the lost rename close is also completed.
     let mut env = Env::new();
     let b = plan(&env, &[("c/tres.arw", data(7, 4000))]);
     let r = execute_with_workers(
@@ -141,7 +141,7 @@ fn done_marks_lost_in_a_power_cut_are_completed_by_recovery() {
     assert_eq!(pending, 0);
 }
 
-/// `CrossFs` que cuenta las lecturas completas de archivos.
+/// `CrossFs` that counts the full reads of files.
 #[derive(Default)]
 struct Counting {
     hashed: std::sync::Mutex<Vec<std::path::PathBuf>>,
@@ -191,8 +191,8 @@ impl acervo_core::platform::FsOps for Counting {
 
 #[test]
 fn cross_volume_move_reads_the_copy_once_and_always_checks_it_before_removing() {
-    // Una sola relectura de la copia: la verificación sin caché contra el original, justo
-    // antes de quitarlo. La relectura con caché de antes ya no se hace.
+    // A single reread of the copy: the uncached verification against the original, right
+    // before removing it. The cached reread from before is no longer done.
     let env = Env::new();
     let files = vec![("a/uno.arw", data(8, BIG)), ("a/dos.arw", data(9, 2000))];
     let b = plan(&env, &files);

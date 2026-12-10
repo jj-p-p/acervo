@@ -1,7 +1,7 @@
-//! dHash y grupos de parecidas (ADR-0004).
+//! dHash and groups of look-alikes (ADR-0004).
 //!
-//! Las parecidas nunca se resuelven solas: este módulo solo propone grupos para que el
-//! usuario los revise.
+//! Look-alikes are never resolved on their own: this module only proposes groups for the
+//! user to review.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -9,12 +9,12 @@ use std::collections::{BTreeMap, HashMap};
 use crate::dedupe::preferred_copy;
 use crate::model::{Analyzed, MediaKind, NearGroup, RgbImage};
 
-/// Distancia de Hamming máxima entre dHash para considerar dos imágenes parecidas.
+/// Maximum Hamming distance between dHashes to consider two images look-alikes.
 pub const NEAR_MAX_DISTANCE: u32 = 6;
-/// Diferencia relativa máxima de proporción de aspecto.
+/// Maximum relative difference in aspect ratio.
 pub const ASPECT_TOLERANCE: f64 = 0.05;
-/// Bloques del índice: con distancia ≤ 6 y 8 bloques de 8 bits, al menos 2 bloques son
-/// idénticos (palomar), así que basta con buscar candidatos que compartan un bloque.
+/// Index blocks: with distance ≤ 6 and 8 blocks of 8 bits, at least 2 blocks are
+/// identical (pigeonhole), so it is enough to search for candidates that share a block.
 const BLOCKS: usize = 8;
 
 fn find(p: &mut [usize], x: usize) -> usize {
@@ -31,9 +31,9 @@ fn find(p: &mut [usize], x: usize) -> usize {
     r
 }
 
-/// dHash de 64 bits: gris, reducción por promedio de área a 9x8 y comparación de cada píxel
-/// con su vecino derecho (bit 1 si el izquierdo es más claro). Bit más significativo = fila
-/// 0, columna 0.
+/// 64-bit dHash: gray, reduction by area average to 9x8 and comparison of each pixel
+/// with its right neighbor (bit 1 if the left one is lighter). Most significant bit = row
+/// 0, column 0.
 pub fn dhash(img: &RgbImage) -> u64 {
     let (w, h) = (img.width as usize, img.height as usize);
     if w == 0 || h == 0 || img.data.len() < w * h * 3 {
@@ -58,7 +58,7 @@ pub fn dhash(img: &RgbImage) -> u64 {
     bits
 }
 
-/// Reducción por promedio de área con cobertura fraccionaria (sirve también para ampliar).
+/// Reduction by area average with fractional coverage (also works for enlarging).
 fn area_resize(src: &[f64], w: usize, h: usize, ow: usize, oh: usize) -> Vec<f64> {
     let sx = w as f64 / ow as f64;
     let sy = h as f64 / oh as f64;
@@ -102,17 +102,17 @@ fn aspect_close(a: (u32, u32), b: (u32, u32)) -> bool {
     (ra - rb).abs() / ra.max(rb) <= ASPECT_TOLERANCE
 }
 
-/// Estadística de la búsqueda (para comprobar que no se compara todo contra todo).
+/// Search statistic (to check that not everything is compared against everything).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NearStats {
     pub candidates: usize,
     pub comparisons: usize,
 }
 
-/// Grupos de parecidas entre contenidos distintos. De cada `content_id` participa un solo
-/// representante (la copia preferida, el mismo criterio que usa el plan). Los grupos son
-/// componentes conexos de la relación "dHash a distancia ≤ 6 y proporción compatible";
-/// miembros e ids son deterministas.
+/// Groups of look-alikes among different contents. Only one representative of each `content_id`
+/// takes part (the preferred copy, the same criterion the plan uses). The groups are
+/// connected components of the relation "dHash at distance ≤ 6 and compatible aspect ratio";
+/// members and ids are deterministic.
 pub fn near_groups(analyzed: &[Analyzed]) -> Vec<NearGroup> {
     near_groups_with_stats(analyzed).0
 }
@@ -121,20 +121,20 @@ pub fn near_groups_with_stats(analyzed: &[Analyzed]) -> (Vec<NearGroup>, NearSta
     near_groups_par(analyzed, 0, &|_, _| {}, &|| false).unwrap_or_default()
 }
 
-/// Búsqueda de parecidas en paralelo (`threads` = 0: automático), con avance `(hechos, total)`
-/// y cancelación. Devuelve `None` si se canceló. Los grupos no dependen del número de hilos.
+/// Parallel look-alike search (`threads` = 0: automatic), with progress `(done, total)`
+/// and cancellation. Returns `None` if cancelled. The groups do not depend on the number of threads.
 ///
-/// Cada hilo compara un tramo de candidatos contra los posteriores y une en su propio
-/// union-find; al final se combinan, lo que conserva exactamente las mismas componentes. Las
-/// fotos casi lisas (cielos, negros) caen todas en los mismos cubos y obligan a compararlas
-/// todas contra todas: por eso la comparación es barata (sin HashSet) y repartida en hilos.
+/// Each thread compares a range of candidates against the later ones and merges in its own
+/// union-find; at the end they are combined, which keeps exactly the same components. Almost
+/// flat photos (skies, blacks) all fall into the same buckets and force comparing them
+/// all against all: that is why the comparison is cheap (no HashSet) and spread across threads.
 pub fn near_groups_par(
     analyzed: &[Analyzed],
     threads: usize,
     progress: &(dyn Fn(u64, u64) + Sync),
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<(Vec<NearGroup>, NearStats)> {
-    // Representante por contenido.
+    // Representative per content.
     let mut reps: HashMap<u32, usize> = HashMap::new();
     for (i, a) in analyzed.iter().enumerate() {
         if a.dhash.is_none() || a.thumb_dims.is_none() {
@@ -182,7 +182,7 @@ pub fn near_groups_par(
                 s.spawn(|| {
                     use std::sync::atomic::Ordering::Relaxed;
                     let mut parent: Vec<usize> = (0..n).collect();
-                    // Marca por candidato: evita comparar dos veces el mismo par sin HashSet.
+                    // Per-candidate mark: avoids comparing the same pair twice without a HashSet.
                     let mut stamp: Vec<u32> = vec![u32::MAX; n];
                     let mut local_cmp = 0u64;
                     loop {
@@ -202,7 +202,7 @@ pub fn near_groups_par(
                             let h = hashes[k];
                             for b in 0..BLOCKS {
                                 let Some(list) = index.get(&(b, (h >> (b * 8)) as u8)) else { continue };
-                                // Las listas están en orden creciente: solo interesan los posteriores.
+                                // The lists are in increasing order: only the later ones are of interest.
                                 let startpos = list.partition_point(|&m| m as usize <= k);
                                 for &m in &list[startpos..] {
                                     let m = m as usize;
@@ -234,7 +234,7 @@ pub fn near_groups_par(
         return None;
     }
 
-    // Unir las componentes de cada hilo en una sola.
+    // Merge the components of each thread into one.
     let mut parent: Vec<usize> = (0..n).collect();
     for mut p in partials {
         for k in 0..n {
@@ -249,7 +249,7 @@ pub fn near_groups_par(
     }
     let stats = NearStats { candidates: n, comparisons: comparisons.into_inner() as usize };
 
-    // Componentes de 2 o más, ordenados por su primer miembro (en orden de ruta preferida).
+    // Components of 2 or more, sorted by their first member (in preferred-path order).
     let mut comps: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for k in 0..cands.len() {
         let r = find(&mut parent, k);
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn dhash_of_gradients() {
-        // Más claro a la izquierda: todos los bits en 1.
+        // Lighter on the left: all bits set to 1.
         let left_bright = img(90, 80, |x, _| [255 - (x * 2) as u8; 3]);
         assert_eq!(dhash(&left_bright), u64::MAX);
         let right_bright = img(90, 80, |x, _| [(x * 2) as u8; 3]);
@@ -293,17 +293,17 @@ mod tests {
 
     #[test]
     fn dhash_bit_order_is_row_major_msb_first() {
-        // Solo la fila superior tiene gradiente decreciente: los 8 bits más altos en 1.
+        // Only the top row has a decreasing gradient: the 8 highest bits set to 1.
         let im = img(9, 8, |x, y| if y == 0 { [(200 - x * 10) as u8; 3] } else { [100; 3] });
         assert_eq!(dhash(&im), 0xFF00_0000_0000_0000);
-        // Un píxel más claro en la columna 0 de la fila 7: solo el bit 7 (desde la derecha).
+        // One lighter pixel in column 0 of row 7: only bit 7 (from the right).
         let im = img(9, 8, |x, y| if y == 7 && x == 0 { [200; 3] } else { [100; 3] });
         assert_eq!(dhash(&im), 1 << 7);
     }
 
     #[test]
     fn dhash_uses_luma_weights_and_is_scale_stable() {
-        // Verde puro es más claro que rojo puro en luminancia.
+        // Pure green is lighter than pure red in luminance.
         let im = img(9, 8, |x, _| if x % 2 == 0 { [0, 200, 0] } else { [200, 0, 0] });
         assert_eq!(dhash(&im), 0xAAAA_AAAA_AAAA_AAAA);
         let pattern = |x: u32, y: u32| [((x * 7 + y * 13) % 200) as u8, 50, ((x * y) % 255) as u8];
@@ -337,12 +337,12 @@ mod tests {
         let v = vec![
             a("C:/a.jpg", 1, base, (320, 240)),
             a("C:/b.jpg", 2, base ^ 0b11_1111, (160, 120)), // distancia 6
-            a("C:/c.jpg", 3, base ^ 0b111_1111, (320, 240)), // distancia 7 con a, 1 con b
-            a("C:/d.jpg", 4, base, (240, 320)), // proporción distinta
+            a("C:/c.jpg", 3, base ^ 0b111_1111, (320, 240)), // distance 7 with a, 1 with b
+            a("C:/d.jpg", 4, base, (240, 320)), // different aspect ratio
             a("C:/e.jpg", 5, !base, (320, 240)),
         ];
         let g = near_groups(&v);
-        // a-b (6) y b-c (1): componente conexo a, b, c.
+        // a-b (6) and b-c (1): connected component a, b, c.
         assert_eq!(g, vec![NearGroup { id: 1, members: vec![0, 1, 2] }]);
         let v2 = vec![a("C:/a.jpg", 1, base, (320, 240)), a("C:/c.jpg", 3, base ^ 0b111_1111, (320, 240))];
         assert!(near_groups(&v2).is_empty());
@@ -414,8 +414,8 @@ mod tests {
         assert_eq!(paths(&mk(false))[0], vec![PathBuf::from("C:/a.jpg"), PathBuf::from("C:/b.jpg")]);
     }
 
-    /// Mezcla de fotos al azar, una nube de fotos casi lisas (todas en los mismos cubos) y
-    /// cadenas de parecidas: el resultado no depende del número de hilos.
+    /// Mix of random photos, a cloud of almost flat photos (all in the same buckets) and
+    /// chains of look-alikes: the result does not depend on the number of threads.
     fn mixed_set() -> Vec<Analyzed> {
         let mut x = 0x2545_F491_4F6C_DD1Du64;
         let mut v = Vec::new();

@@ -1,5 +1,5 @@
-// Cuadrícula virtual: solo existen en el DOM las celdas visibles (más un margen). La
-// geometría sale de `lib/grid.ts`.
+// Virtual grid: only the visible cells (plus a margin) exist in the DOM. The
+// geometry comes from `lib/grid.ts`.
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ItemSummary } from "../../api/types.ts";
@@ -24,7 +24,7 @@ interface Props {
   buckets: MonthBucket[];
   total: number;
   grouped: boolean;
-  /** Lado mínimo de celda (zoom de la cuadrícula). */
+  /** Minimum cell side (grid zoom). */
   minCell: number;
   itemAt(index: number): ItemSummary | undefined;
   onRange(first: number, last: number): void;
@@ -36,9 +36,9 @@ interface Props {
   onToggle(index: number, item: ItemSummary): void;
   onSelectAll(): void;
   onScrollSection(key: string | null): void;
-  /** Botón "Asignar fechas…" en el encabezado de la sección "Sin fecha". */
+  /** "Asignar fechas…" button in the header of the "Sin fecha" section. */
   onDateUndated?(): void;
-  /** Cambia cuando los ítems cargados cambian, para volver a pintar. */
+  /** Changes when the loaded items change, to repaint. */
   version: number;
 }
 

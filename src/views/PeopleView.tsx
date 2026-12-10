@@ -1,4 +1,4 @@
-// Personas: grupos de caras sin nombre, personas con sus caras, sugerencias y estado.
+// People: groups of unnamed faces, people with their faces, suggestions and state.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Cluster, FaceRef, FacesStatus, ItemSummary, Person } from "../api/types.ts";
@@ -13,7 +13,7 @@ import { formatCount, formatDuration, plural } from "../lib/format.ts";
 
 const PAGE = 60;
 
-/** Texto amable para un error del reconocimiento de caras (el detalle técnico va aparte). */
+/** Friendly text for a face recognition error (the technical detail goes separately). */
 function facesErrorText(): string {
   return "El reconocimiento de caras no está disponible en este equipo. Tus fotos no se ven afectadas.";
 }
@@ -64,7 +64,7 @@ export function PeopleView({ revision, onChanged, onSettings }: { revision: numb
     onChanged();
   };
 
-  // Los hooks van antes de cualquier retorno: abrir una persona no puede cambiar su cantidad.
+  // The hooks go before any return: opening a person cannot change their count.
   const total = status ? status.done + status.pending : 0;
   const facesEta = useEta(useMemo(() => facesProgress(status), [status]));
 
@@ -494,7 +494,7 @@ function PersonDetail({ person, people, onBack, onChanged }: { person: Person; p
   );
 }
 
-/** Marca de una cara que salió de un fotograma de video. */
+/** Mark of a face that came from a video frame. */
 function VideoBadge({ frameMs }: { frameMs: number | null }) {
   if (frameMs === null) return null;
   const text = `De un video, en ${formatDuration(frameMs)}`;
@@ -505,7 +505,7 @@ function VideoBadge({ frameMs }: { frameMs: number | null }) {
   );
 }
 
-/** Visor de la foto o el video de donde salió una cara. */
+/** Viewer of the photo or video a face came from. */
 function FaceViewer({ face, onClose }: { face: FaceRef; onClose: () => void }) {
   const { backend } = useApp();
   const call = useCall();

@@ -43,11 +43,11 @@ test("in_library solo existe para lotes importados copiando", () => {
 test("selección inicial: clases con archivos salvo gemelos, RAW descartados y originales copiados", () => {
   const move = initialSelection(overview(), "move");
   assert.deepEqual([...move.selected].sort(), ["duplicates", "exports", "resized"]);
-  // Tras importar copiando, los originales nunca vienen marcados: serían la única copia fuera.
+  // After importing by copying, the originals are never marked: they would be the only copy outside.
   const copy = initialSelection(overview(), "copy");
   assert.deepEqual([...copy.selected].sort(), ["duplicates", "exports", "resized"]);
   assert.equal(copy.reviewed.size, 0);
-  // Se pueden marcar a mano.
+  // They can be marked by hand.
   assert.ok(toggleClass(copy, "in_library", "copy").selected.has("in_library"));
 });
 
@@ -67,7 +67,7 @@ test("secciones: copias exactas, versiones a revisar y originales solo al copiar
   assert.deepEqual(copy[2].classes, ["in_library"]);
   assert.equal(copy[2].warn, true);
   assert.equal(copy[0].warn, false);
-  // Cada clase disponible aparece exactamente una vez.
+  // Each available class appears exactly once.
   const all = copy.flatMap((s) => s.classes).sort();
   assert.deepEqual(all, ["duplicates", "exports", "in_library", "near_discarded", "raw_discarded", "raw_twins", "resized"]);
 });
@@ -80,12 +80,12 @@ test("exportaciones y reescaladas exigen revisión antes de preparar", () => {
   assert.equal(canStage(overview(), s, "move"), false);
   s = markReviewed(s, "resized");
   assert.equal(canStage(overview(), s, "move"), true);
-  // Desmarcar una clase pendiente también desbloquea.
+  // Unchecking a pending class also unblocks.
   const t = toggleClass(toggleClass(initialSelection(overview(), "move"), "exports", "move"), "resized", "move");
   assert.equal(canStage(overview(), t, "move"), true);
-  // Las clases seguras no piden revisión.
+  // The safe classes do not ask for review.
   assert.deepEqual(pendingReview(overview(), { selected: new Set(["duplicates", "in_library"]), reviewed: new Set() }), []);
-  // Una clase marcada sin archivos no exige revisión.
+  // A checked class without files does not require review.
   assert.deepEqual(pendingReview(overview(), { selected: new Set(["near_discarded"]), reviewed: new Set() }), []);
 });
 
@@ -212,12 +212,12 @@ test("Historial: una liberación en curso lleva a su progreso y nunca ofrece eli
     deleted: 0,
     deletedBytes: 0,
   });
-  // En curso, con archivos ya trasladados: progreso si la pantalla sigue abierta, nada si no.
+  // In progress, with files already moved: progress if the screen is still open, nothing if not.
   assert.deepEqual(releaseAction(batch(7, "release", "running"), [pend(7, 23590)], true), { kind: "progress" });
   assert.equal(releaseAction(batch(7, "release", "running"), [pend(7, 23590)], false), null);
-  // Preparada: terminar con la eliminación definitiva.
+  // Staged: finish with the final deletion.
   assert.deepEqual(releaseAction(batch(7, "release", "done"), [pend(7, 5)], false), { kind: "finish", pending: pend(7, 5) });
-  // Sin nada preparado, de otro lote o que no es una liberación: nada.
+  // With nothing staged, from another batch or that is not a release: nothing.
   assert.equal(releaseAction(batch(7, "release", "done"), [pend(7, 0)], true), null);
   assert.equal(releaseAction(batch(7, "release", "done"), [pend(8, 5)], true), null);
   assert.equal(releaseAction(batch(1, "import", "running"), [pend(1, 5)], true), null);

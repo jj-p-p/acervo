@@ -1,8 +1,8 @@
-//! Mejorar la calidad de videos (ADR-0022): capacidades del equipo, vista previa de lo que se
-//! hará con cada video y el trabajo largo que genera las versiones mejoradas, de a un video,
-//! con avance, pausa entre videos, cancelación y registro de actividad. Cada versión entra a
-//! la biblioteca como versión de su original (`acervo_core::derived`); los originales nunca
-//! se modifican.
+//! Improve video quality (ADR-0022): machine capabilities, preview of what will be
+//! done to each video and the long job that generates the enhanced versions, one video at a time,
+//! with progress, pause between videos, cancellation and activity log. Each version enters
+//! the library as a version of its original (`acervo_core::derived`); the originals are never
+//! modified.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,14 +22,14 @@ use crate::state::{AppState, JobProgress};
 
 type St<'a> = tauri::State<'a, Arc<AppState>>;
 
-/// Videos como máximo por pedido (la vista previa sondea cada uno).
+/// Videos at most per request (the preview probes each one).
 pub const MAX_VIDEOS: usize = 500;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| format!("el trabajo terminó de forma inesperada: {e}"))?
 }
 
-/// Capacidades del equipo, sondeadas una vez por sesión (dependen del controlador).
+/// Machine capabilities, probed once per session (they depend on the driver).
 #[derive(Default)]
 pub struct CapsCache(Mutex<Option<EnhanceCaps>>);
 
@@ -39,7 +39,7 @@ impl CapsCache {
         if let Some(c) = g.as_ref() {
             return c.clone();
         }
-        // Un sondeo fallido (plazo vencido) no se guarda: se reintenta la próxima vez.
+        // A failed probe (deadline expired) is not stored: it is retried next time.
         match capabilities() {
             Ok(c) => {
                 *g = Some(c.clone());
@@ -50,7 +50,7 @@ impl CapsCache {
     }
 }
 
-/// Lo que se hará con un video (contrato `EnhancePreviewItem`).
+/// What will be done to a video (`EnhancePreviewItem` contract).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewItem {
@@ -62,7 +62,7 @@ pub struct PreviewItem {
     pub error: Option<String>,
 }
 
-/// Vista previa de un pedido (contrato `EnhancePreview`).
+/// Preview of a request (`EnhancePreview` contract).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
@@ -71,7 +71,7 @@ pub struct Preview {
     pub estimated_bytes: u64,
 }
 
-/// Un video mejorado (contrato `EnhancedVideo`).
+/// An enhanced video (`EnhancedVideo` contract).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Enhanced {
@@ -80,13 +80,13 @@ pub struct Enhanced {
     pub rel_path: String,
     pub width: u32,
     pub height: u32,
-    /// Escalador usado, legible.
+    /// Scaler used, readable.
     pub upscaler: String,
-    /// La superresolución del fabricante actuó (se midió en un cuadro).
+    /// The vendor's super resolution acted (measured on one frame).
     pub super_resolution_engaged: bool,
 }
 
-/// Resultado del trabajo (contrato `EnhanceReport`).
+/// Result of the job (`EnhanceReport` contract).
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -170,13 +170,13 @@ pub async fn video_enhance_preview(state: St<'_>, ids: Vec<i64>, options: Enhanc
     .await
 }
 
-/// Avance total en "bytes de origen": los videos terminados más la fracción del actual.
+/// Total progress in "source bytes": the finished videos plus the fraction of the current one.
 pub fn overall_bytes(done_bytes: u64, current_size: u64, fraction: f64) -> u64 {
     let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
     done_bytes + (current_size as f64 * f) as u64
 }
 
-/// Texto del registro para un video mejorado.
+/// Log text for an enhanced video.
 pub fn done_line(name: &str, e: &Enhanced, plan: &EnhancePlan) -> String {
     let mut parts = vec![format!("{}x{}", e.width, e.height)];
     if plan.deinterlace {
@@ -207,7 +207,7 @@ pub async fn video_enhance(state: St<'_>, ids: Vec<i64>, options: EnhanceOptions
             if ids.len() == 1 { "video" } else { "videos" },
             if caps.gpu.is_empty() { "un equipo sin GPU de video" } else { &caps.gpu }
         ));
-        // Tamaños de los originales, para el avance.
+        // Sizes of the originals, for progress.
         let sizes: Vec<u64> = ids.iter().map(|&id| video_row(&lib, id).map(|r| r.1).unwrap_or(0)).collect();
         let total_bytes: u64 = sizes.iter().sum();
         let sources: Vec<String> = ids
@@ -297,7 +297,7 @@ fn enhance_one(
 ) -> Result<Enhanced, String> {
     let (rel, _) = video_row(lib, id)?;
     let src: PathBuf = lib.abs(&rel);
-    // Espacio: lo estimado más el margen de seguridad de la importación.
+    // Space: the estimate plus the import's safety margin.
     if let Ok(free) = st.fs.free_space(lib.root()) {
         if free < pl.estimated_bytes.saturating_add(SPACE_MARGIN) {
             return Err(format!("no hay espacio suficiente en el disco de la biblioteca (se necesitan unos {} MB)", pl.estimated_bytes / 1_000_000 + 1024));
@@ -312,7 +312,7 @@ fn enhance_one(
             if st.cancel.is_cancelled() {
                 cancel.store(true, Ordering::SeqCst);
             }
-            // Un aviso por cada 0,5 % como mucho.
+            // One notice per 0.5 % at most.
             let step = if f < 0.0 { -1 } else { (f * 200.0) as i64 };
             let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
             if step != *l {

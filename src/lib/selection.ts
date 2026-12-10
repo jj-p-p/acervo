@@ -1,13 +1,13 @@
-// Selección múltiple de la cuadrícula: clic, Ctrl, Mayús y "todo" (Ctrl+A).
-// "Todo" no enumera ids (pueden ser decenas de miles): guarda las excepciones y las
-// acciones resuelven los ids con una consulta.
+// Multiple selection of the grid: click, Ctrl, Shift and "all" (Ctrl+A).
+// "All" does not enumerate ids (there may be tens of thousands): it stores the exceptions and the
+// actions resolve the ids with a query.
 
 export interface Selection {
   ids: ReadonlySet<number>;
-  /** Todo lo que coincide con la consulta, menos `excluded`. */
+  /** Everything that matches the query, minus `excluded`. */
   all: boolean;
   excluded: ReadonlySet<number>;
-  /** Índice desde el que se extiende la selección con Mayús. */
+  /** Index from which the selection is extended with Shift. */
   anchor: number | null;
 }
 
@@ -20,7 +20,7 @@ export interface ClickEvent {
   shift: boolean;
 }
 
-/** Aplica un clic. `idAt` da el id en un índice si está cargado. */
+/** Applies a click. `idAt` gives the id at an index if it is loaded. */
 export function applyClick(sel: Selection, ev: ClickEvent, idAt: (index: number) => number | undefined): Selection {
   if (ev.shift && sel.anchor !== null) {
     const lo = Math.min(sel.anchor, ev.index);
@@ -63,7 +63,7 @@ export function isEmpty(sel: Selection, total: number): boolean {
   return selectedCount(sel, total) === 0;
 }
 
-/** Ids concretos de la selección, dada la lista completa de ids de la consulta (modo "todo"). */
+/** Concrete ids of the selection, given the complete list of the query's ids ("all" mode). */
 export function resolveIds(sel: Selection, allIds: () => number[]): number[] {
   if (!sel.all) return [...sel.ids];
   return allIds().filter((id) => !sel.excluded.has(id));

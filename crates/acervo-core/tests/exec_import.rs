@@ -1,5 +1,5 @@
-//! Importación de punta a punta: copiar, mover, otro volumen, cuarentena, fallas, espacio,
-//! cancelación y deshacer. Solo carpetas temporales.
+//! End-to-end import: copy, move, another volume, quarantine, failures, space,
+//! cancellation and undo. Temporary folders only.
 
 mod exec_support;
 
@@ -17,8 +17,8 @@ const MTS2: &str = "2020/01/2020-01-01 10.00.00.mts";
 const MP4: &str = "2021/07/2021-07-01 09.00.00.mp4";
 const XML: &str = "2021/07/2021-07-01 09.00.00.xml";
 
-/// Un lote típico: RAW con su JPG gemelo, dos `00001.MTS` de tarjetas distintas, un MP4 con
-/// su XML de Sony y una copia duplicada del RAW con otro nombre.
+/// A typical batch: RAW with its twin JPG, two `00001.MTS` from different cards, an MP4 with
+/// its Sony XML and a duplicate copy of the RAW with another name.
 fn typical(env: &Env) -> PlanBuilder {
     let mut b = PlanBuilder::default();
     let raw = env.file("tarjeta1/DCIM/DSC01234.ARW", b"raw-bytes-1234");
@@ -66,7 +66,7 @@ fn copy_imports_verified_copies_and_never_touches_originals() {
     assert_eq!(lib[XML], before["tarjeta2/PRIVATE/M4ROOT/CLIP/C0001M01.XML"]);
     assert!(!lib.keys().any(|k| k.ends_with(".acervo-parcial")));
 
-    // Base: ítems visibles, compañero, excluidos con su motivo y su conservado.
+    // Database: visible items, companion, excluded files with their reason and their kept file.
     assert_eq!(env.lib.db().item_count().unwrap(), 4);
     let excluded = excluded_of_batch(&env.lib, report.batch_id).unwrap();
     assert_eq!(excluded.len(), 2);
@@ -106,17 +106,17 @@ fn undo_of_a_copy_removes_only_our_copies_and_leaves_the_origin_bit_for_bit() {
     assert_eq!(snapshot(&env.src), before);
     assert!(snapshot(env.lib.root()).is_empty());
     assert_eq!(item_count(&env), 0);
-    // Todo lo eliminado estaba dentro de la biblioteca.
+    // Everything deleted was inside the library.
     for p in fs.removed.lock().unwrap().iter() {
         assert!(p.starts_with(env.lib.root()), "{}", p.display());
     }
-    // Las carpetas vacías que creó la importación desaparecen.
+    // The empty folders the import created disappear.
     assert!(!env.lib.root().join("2019").exists());
     assert_eq!(batches_list(&env.lib).unwrap()[0].state, "undone");
     assert!(undo_batch(&env.lib, report.batch_id, &fs, &no_progress).is_err(), "no se deshace dos veces");
 }
 
-/// Rutas de los clones del lote típico (gemelo JPG y duplicado), que nunca se tocan al importar.
+/// Paths of the typical batch's clones (JPG twin and duplicate), which are never touched on import.
 const CLONES: [&str; 2] = ["tarjeta1/DCIM/DSC01234.JPG", "respaldo/copia de foto.arw"];
 
 #[test]
@@ -160,13 +160,13 @@ fn move_across_volumes_removes_each_source_only_after_a_verified_copy() {
     assert_eq!(report.sources_removed, 5, "4 medios y 1 compañero");
     assert!(report.sources_kept.is_empty(), "{:?}", report.sources_kept);
     assert_eq!(report.bytes, 56);
-    // En el origen solo quedan los clones, intactos.
+    // Only the clones remain in the source, intact.
     let left = snapshot(&env.src);
     assert_eq!(left.len(), 2);
     for c in CLONES {
         assert_eq!(left[c], before[c]);
     }
-    // Lo eliminado son exactamente los cinco orígenes importados, y la biblioteca los tiene.
+    // What was deleted is exactly the five imported sources, and the library has them.
     let mut removed: Vec<_> = fs.removed.lock().unwrap().clone();
     removed.sort();
     let mut expected: Vec<_> = [0usize, 3, 4, 5, 6].iter().map(|i| b.analyzed[*i].file.path.clone()).collect();
@@ -176,7 +176,7 @@ fn move_across_volumes_removes_each_source_only_after_a_verified_copy() {
     assert_eq!(lib[RAW], before["tarjeta1/DCIM/DSC01234.ARW"]);
     assert_eq!(lib[XML], before["tarjeta2/PRIVATE/M4ROOT/CLIP/C0001M01.XML"]);
 
-    // Deshacer devuelve cada archivo a su disco con copia verificada y quita las copias.
+    // Undoing returns each file to its disk with a verified copy and removes the copies.
     let undo = undo_batch(&env.lib, report.batch_id, &fs, &no_progress).unwrap();
     assert!(undo.problems.is_empty(), "{:?}", undo.problems);
     assert_eq!(undo.restored, 5);
@@ -190,7 +190,7 @@ fn move_across_volumes_removes_each_source_only_after_a_verified_copy() {
 fn a_source_edited_after_its_copy_is_kept_in_place() {
     let env = Env::new();
     let b = typical(&env);
-    // La segunda copia es la del primer MTS: su origen cambia justo después de copiarse.
+    // The second copy is the first MTS's: its source changes right after being copied.
     let fs = TestFs { other_volumes: vec![env.src.clone()], tamper_source_after_copy: Some(2), ..Default::default() };
     let report = run(&env, &b, ImportMode::Move, &fs);
     assert_eq!(report.imported, 4);
@@ -210,10 +210,10 @@ fn remove_source_after_copy_refuses_without_journal_or_inside_the_library() {
     let report = run(&env, &b, ImportMode::Copy, &StdFs);
     let src = &b.analyzed[0].file.path;
     let h = b.analyzed[0].hash;
-    // Hay una copia hecha en el diario, pero ningún remove_source pendiente: se niega.
+    // There is a copy done in the journal, but no pending remove_source: it is refused.
     assert!(remove_source_after_copy(&env.lib, &StdFs, report.batch_id, src, RAW, h).is_err());
     assert!(src.exists());
-    // Con un remove_source pendiente inventado, pero apuntando a un archivo de la biblioteca.
+    // With an invented pending remove_source, but pointing to a library file.
     let inside = env.lib.abs(MTS1);
     env.lib
         .db()
@@ -251,7 +251,7 @@ fn an_existing_destination_is_never_overwritten() {
     let n: i64 = env.lib.db().conn().query_row("SELECT COUNT(*) FROM items WHERE rel_path = ?1", [MTS1], |r| r.get(0)).unwrap();
     assert_eq!(n, 0, "el ítem fallido no queda en la base");
 
-    // Lo mismo en modo mover: el original sigue en su lugar.
+    // The same in move mode: the original stays in place.
     let env = Env::new();
     let b = typical(&env);
     let dst = env.lib.abs(MTS1);
@@ -287,7 +287,7 @@ fn a_corrupted_copy_is_rejected_and_its_partial_removed() {
 fn a_failed_copy_does_not_stop_the_rest_and_its_companions_stay_out() {
     let env = Env::new();
     let b = typical(&env);
-    // Orden de copias: RAW, MTS1, MTS2, MP4, XML. Falla la del MP4.
+    // Order of copies: RAW, MTS1, MTS2, MP4, XML. The MP4's fails.
     let fs = TestFs { fail_copy: Some(4), ..Default::default() };
     let report = run(&env, &b, ImportMode::Copy, &fs);
     assert_eq!(report.imported, 3);
@@ -311,7 +311,7 @@ fn not_enough_space_writes_nothing() {
     }
     assert!(snapshot(env.lib.root()).is_empty());
     assert!(batches_list(&env.lib).unwrap().is_empty());
-    // Exactamente lo necesario más el margen alcanza.
+    // Exactly what is needed plus the margin is enough.
     let fs = TestFs { free: 56 + (1 << 30), ..Default::default() };
     assert_eq!(run(&env, &b, ImportMode::Copy, &fs).imported, 4);
 }
@@ -345,7 +345,7 @@ fn a_source_changed_after_the_analysis_is_not_imported() {
     assert_eq!(report.failed.len(), 1);
     assert!(!env.lib.abs(RAW).exists());
 
-    // En modo mover vuelve a su lugar.
+    // In move mode it goes back to its place.
     let env = Env::new();
     let b = typical(&env);
     std::fs::write(&b.analyzed[0].file.path, b"otro contenido").unwrap();
@@ -408,7 +408,7 @@ fn undo_never_puts_back_a_library_copy_that_changed() {
     let b = typical(&env);
     let fs = TestFs { other_volumes: vec![env.src.clone()], ..Default::default() };
     let report = run(&env, &b, ImportMode::Move, &fs);
-    // El usuario edita la copia de la biblioteca después de mover.
+    // The user edits the library copy after moving.
     std::fs::write(env.lib.abs(MTS1), b"video uno editado").unwrap();
     let undo = undo_batch(&env.lib, report.batch_id, &fs, &no_progress).unwrap();
     assert!(!undo.problems.is_empty());
@@ -420,15 +420,15 @@ fn undo_never_puts_back_a_library_copy_that_changed() {
     assert!(!std::path::Path::new(&partial).exists());
 }
 
-/// Un error grave de la base a mitad de la importación (ADR-0024): el lote ya empezó, así que
-/// el error lo dice (para que la interfaz no vuelva a ofrecer el mismo plan), el lote no
-/// queda "en curso" y al reabrir ningún archivo copiado queda huérfano en la biblioteca.
+/// A serious database error in the middle of the import (ADR-0024): the batch has already started, so
+/// the error says so (so the interface does not offer the same plan again), the batch is not
+/// left "in progress" and on reopening no copied file is left orphaned in the library.
 #[test]
 fn a_fatal_error_mid_run_reports_an_interrupted_batch_and_orphans_nothing() {
     let mut env = Env::new();
     let b = typical(&env);
     let before = snapshot(&env.src);
-    // La segunda operación no se puede cerrar en el diario: la base "deja de responder".
+    // The second operation cannot be closed in the journal: the database "stops responding".
     env.lib
         .db()
         .conn()
@@ -454,7 +454,7 @@ fn a_fatal_error_mid_run_reports_an_interrupted_batch_and_orphans_nothing() {
     assert_ne!(state, "running", "el lote se cierra enseguida");
     assert_eq!(snapshot(&env.src), before, "copiar no toca el origen");
 
-    // La base vuelve a responder: al reabrir, todo archivo de la biblioteca tiene su fila.
+    // The database responds again: on reopening, every library file has its row.
     env.lib.db().conn().execute_batch("DROP TRIGGER falla;").unwrap();
     env.reopen(&StdFs);
     for rel in snapshot(env.lib.root()).keys() {

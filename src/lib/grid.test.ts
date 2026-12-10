@@ -57,7 +57,7 @@ test("sin agrupar no hay encabezados", () => {
 test("visible devuelve solo las filas de la ventana con posiciones correctas", () => {
   const l = buildLayout({ ...base, grouped: false, total: 100, buckets: [] });
   const v = visible(l, 220, 110, 0);
-  // Filas 2 y 3 (y = 220 y 330): la 3 empieza justo en el borde inferior y entra.
+  // Rows 2 and 3 (y = 220 and 330): row 3 starts right at the bottom edge and is included.
   assert.equal(v.first, 8);
   assert.equal(v.last, 15);
   assert.deepEqual(v.cells[0], { index: 8, x: 0, y: 220 });
@@ -78,10 +78,10 @@ test("visible respeta el final de la sección y los encabezados", () => {
   const v = visible(l, 0, 10_000, 0);
   assert.deepEqual(v.cells.map((c) => c.index), [0, 1, 2, 3, 4, 5, 6]);
   assert.deepEqual(v.headers.map((h) => h.key), ["2021-2", "2021-1"]);
-  // Primer ítem del segundo mes: debajo de su encabezado.
+  // First item of the second month: below its header.
   const second = v.cells.find((c) => c.index === 5)!;
   assert.deepEqual(second, { index: 5, x: 0, y: l.sections[1].top + 40 });
-  // Con la ventana más abajo del encabezado del primer mes, ese encabezado no se devuelve.
+  // With the window below the first month's header, that header is not returned.
   const w = visible(l, 45, 50, 0);
   assert.equal(w.headers.length, 0);
   assert.equal(visible(l, 99_999, 100, 0).first, null);
@@ -126,7 +126,7 @@ test("los ítems sin fecha son lo que sobra de los meses y su sección se puede 
   assert.equal(undatedCount(buckets, 2), 0, "nunca negativo");
   assert.equal(undatedCount([], 7), 7);
   const layout = buildLayout({ buckets, total: 9, cols: 2, cell: 100, gap: 0, header: 30, grouped: true });
-  // 2020-5: 30 + 2 filas; 2019-1: 30 + 1 fila; luego "Sin fecha".
+  // 2020-5: 30 + 2 rows; 2019-1: 30 + 1 row; then "Sin fecha".
   assert.equal(sectionTop(layout, "undated"), 230 + 130);
   assert.equal(sectionTop(layout, "2019-1"), 230);
   assert.equal(sectionTop(buildLayout({ buckets, total: 5, cols: 2, cell: 100, gap: 0, header: 30, grouped: true }), "undated"), null);

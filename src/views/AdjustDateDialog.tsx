@@ -1,5 +1,5 @@
-// Ajuste de fecha: desfase de reloj (sumar o restar), fecha fija o la fecha del nombre original
-// del archivo, con vista previa.
+// Date adjustment: clock offset (add or subtract), fixed date or the date from the file's original
+// name, with a preview.
 
 import { useEffect, useState } from "react";
 import type { AdjustPreview, AdjustReport, DateAdjustment, ItemSummary, JobProgress } from "../api/types.ts";
@@ -9,16 +9,16 @@ import { Dialog, JobProgressView, Notice } from "../components/ui.tsx";
 import { applyAdjustment, countAdjustable, fromDatetimeLocal, libraryStem, offsetSeconds, type Offset } from "../lib/datetime.ts";
 import { basename, formatCapture, formatCount, plural } from "../lib/format.ts";
 
-/** Ítems que se consultan al backend para la vista previa de "fecha del nombre". */
+/** Items queried from the backend for the "date from name" preview. */
 const NAME_PREVIEW_LIMIT = 500;
-/** Problemas que se listan al terminar. */
+/** Problems listed at the end. */
 const RESULT_SHOWN = 200;
 
 interface Props {
   ids: number[];
-  /** Ítems cargados para la vista previa (puede estar vacío en "seleccionar todo"). */
+  /** Items loaded for the preview (may be empty in "select all"). */
   sample: ItemSummary[];
-  /** La vista está filtrada a "Sin fecha" (con "seleccionar todo" no hay muestra). */
+  /** The view is filtered to "Sin fecha" (with "select all" there is no sample). */
   onlyUndated?: boolean;
   onClose: () => void;
   onDone: () => void;
@@ -87,7 +87,7 @@ export function AdjustDateDialog({ ids, sample, onlyUndated = false, onClose, on
     setBusy(false);
     setProgress(null);
     if (!r) return;
-    // Con problemas, el resultado se muestra en el mismo diálogo antes de cerrar.
+    // With problems, the result is shown in the same dialog before closing.
     if (r.problems.length) setResult(r);
     else onDone();
   };

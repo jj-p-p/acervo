@@ -65,7 +65,7 @@ test("el resumen de la última verificación se guarda, se valida y se lee en le
   assert.equal(lastVerifyText(bad, now, 0), "Última verificación: 12 de octubre, 2 archivos con problemas de 100");
   const cancelled = lastVerifyOf(report({ total: 100, checked: 40, cancelled: true }), Date.UTC(2025, 0, 3, 12));
   assert.equal(lastVerifyText(cancelled, now, 0), "Última verificación: 3 de enero de 2025, cancelada (40 de 100 archivos revisados)");
-  // Lo guardado con otra forma no se muestra.
+  // What was stored with another shape is not shown.
   assert.equal(parseLastVerify(null), null);
   assert.equal(parseLastVerify("{"), null);
   assert.equal(parseLastVerify(JSON.stringify({ at: "ayer", total: 1, checked: 1, problems: 0 })), null);

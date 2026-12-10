@@ -1,19 +1,19 @@
-//! Caché persistente del análisis (ADR-0017).
+//! Persistent analysis cache (ADR-0017).
 //!
-//! Guarda, por archivo de origen, lo que el análisis calculó (hash, metadatos, dHash, medidas
-//! de la miniatura) para que volver a analizar las mismas carpetas, después de cancelar o de
-//! cerrar la app, no relea lo que no cambió. La clave es la ruta normalizada
-//! ([`crate::scan::path_key`]) junto con el tamaño y la fecha de modificación: si cualquiera
-//! de los tres cambia, el archivo se vuelve a leer.
+//! Stores, per source file, what the analysis computed (hash, metadata, dHash, thumbnail
+//! measurements) so that re-analyzing the same folders, after cancelling or
+//! closing the app, does not reread what did not change. The key is the normalized path
+//! ([`crate::scan::path_key`]) together with the size and modification date: if any
+//! of the three changes, the file is read again.
 //!
-//! Es solo una optimización del análisis. La ejecución y Eliminar clones siguen verificando
-//! cada archivo contra el hash o byte a byte como siempre: un dato viejo en la caché hace
-//! fallar la verificación de ese archivo, nunca pasa por bueno.
+//! It is only an optimization of the analysis. Execution and Delete clones keep verifying
+//! each file against the hash or byte by byte as always: a stale entry in the cache makes
+//! that file's verification fail, it never passes as good.
 //!
-//! Robustez: SQLite en modo WAL, escrituras por lotes (cada [`BATCH`] resultados o cada
-//! [`FLUSH_EVERY`]), de modo que un cierre abrupto pierde a lo sumo el último lote. Un archivo
-//! dañado o de un esquema que no se entiende se descarta y se empieza de cero; una versión
-//! distinta del motor de análisis vacía las entradas.
+//! Robustness: SQLite in WAL mode, batched writes (every [`BATCH`] results or every
+//! [`FLUSH_EVERY`]), so an abrupt shutdown loses at most the last batch. A damaged
+//! file or one with a schema that is not understood is discarded and started from scratch; a
+//! different version of the analysis engine empties the entries.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -25,14 +25,14 @@ use serde_json::{json, Map, Value};
 use crate::model::{Analyzed, DateTime, FileClass, Format, Hash32, MediaKind, MediaMeta, SourceFile, Timestamp};
 use acervo_meta::{Exposure, Gps, Preview, RawKind, TimeBasis, TimeOrigin};
 
-/// Esquema de la base de la caché.
+/// Schema of the cache database.
 pub const SCHEMA: i64 = 1;
-/// Revisión del análisis: cambiarla invalida todo lo guardado (por ejemplo, si cambia cómo se
-/// leen los metadatos o cómo se calcula el dHash). Se combina con la versión del núcleo.
+/// Analysis revision: changing it invalidates everything stored (for example, if the way
+/// metadata is read or the dHash is computed changes). It is combined with the core version.
 pub const ANALYSIS_REV: u32 = 1;
-/// Resultados acumulados antes de escribirlos en una transacción.
+/// Results accumulated before writing them in a transaction.
 pub const BATCH: usize = 256;
-/// Tiempo máximo que un resultado espera en memoria antes de escribirse.
+/// Maximum time a result waits in memory before being written.
 pub const FLUSH_EVERY: Duration = Duration::from_secs(5);
 
 fn engine() -> String {
@@ -96,8 +96,8 @@ fn try_open(path: &Path) -> rusqlite::Result<Connection> {
 }
 
 impl AnalysisCache {
-    /// Abre (o crea) la caché. Si el archivo está dañado o es de un esquema desconocido, se
-    /// descarta y se crea de nuevo: es un archivo propio de la app, solo optimización.
+    /// Opens (or creates) the cache. If the file is damaged or has an unknown schema, it is
+    /// discarded and created anew: it is the app's own file, only an optimization.
     pub fn open(path: &Path) -> std::io::Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -119,9 +119,9 @@ impl AnalysisCache {
         Ok(Self { conn: Mutex::new(conn), pending: Mutex::new(Pending { rows: Vec::new(), since: None }) })
     }
 
-    /// Resultado guardado para `file` si su ruta, tamaño y fecha de modificación coinciden,
-    /// la entrada se puede leer y, si tenía miniatura, la miniatura sigue en `thumbs_dir`.
-    /// `content_id` queda en 0 (lo asigna `dedupe`).
+    /// Stored result for `file` if its path, size and modification date match,
+    /// the entry can be read and, if it had a thumbnail, the thumbnail is still in `thumbs_dir`.
+    /// `content_id` is left at 0 (assigned by `dedupe`).
     pub fn get(&self, file: &SourceFile, thumbs_dir: &Path) -> Option<Analyzed> {
         let mtime = file.mtime?;
         let key = crate::scan::path_key(&file.path);
@@ -171,8 +171,8 @@ impl AnalysisCache {
         })
     }
 
-    /// Agrega un resultado. Se escribe en lote; ver [`AnalysisCache::flush`]. Los archivos sin
-    /// fecha de modificación no se guardan (no hay cómo saber si cambiaron).
+    /// Adds a result. It is written in a batch; see [`AnalysisCache::flush`]. Files without a
+    /// modification date are not stored (there is no way to know if they changed).
     pub fn put(&self, a: &Analyzed, had_thumb: bool) {
         let Some(mtime) = a.file.mtime else { return };
         let data = json!({
@@ -195,7 +195,7 @@ impl AnalysisCache {
         }
     }
 
-    /// Escribe lo pendiente en una transacción.
+    /// Writes what is pending in one transaction.
     pub fn flush(&self) -> rusqlite::Result<usize> {
         let rows = {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -219,7 +219,7 @@ impl AnalysisCache {
         Ok(rows.len())
     }
 
-    /// Entradas guardadas (para pruebas y diagnóstico).
+    /// Stored entries (for tests and diagnostics).
     pub fn len(&self) -> usize {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row("SELECT COUNT(*) FROM entries", [], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize
@@ -236,12 +236,12 @@ impl Drop for AnalysisCache {
     }
 }
 
-/// `true` si la caché puede servir a este archivo (medios y compañeros).
+/// `true` if the cache can serve this file (media and companions).
 pub fn cacheable(f: &SourceFile) -> bool {
     !matches!(f.class, FileClass::Other) && f.mtime.is_some()
 }
 
-// ------------------------------------------------------------------ codificación de metadatos
+// ------------------------------------------------------------------ metadata encoding
 
 fn opt_str(v: &Value) -> Option<Option<String>> {
     match v {
@@ -428,7 +428,7 @@ pub(crate) fn meta_from_json(v: &Value) -> Option<MediaMeta> {
     })
 }
 
-/// Tipo de medio que el análisis le daría a un resultado (para buscar el XML de Sony).
+/// Media kind the analysis would give a result (to look up the Sony XML).
 pub(crate) fn is_video(a: &Analyzed) -> bool {
     a.media_kind() == Some(MediaKind::Video) && matches!(a.file.class, FileClass::Media(_))
 }

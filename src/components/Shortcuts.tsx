@@ -1,8 +1,8 @@
-// Atajos de teclado: lista que se abre con "?" y utilidad para no robar teclas mientras se escribe.
+// Keyboard shortcuts: list opened with "?" and a utility to avoid stealing keys while typing.
 
 import { Dialog } from "./ui.tsx";
 
-/** `true` si el foco está en un campo de texto (los atajos de una tecla no deben actuar). */
+/** `true` if focus is in a text field (single-key shortcuts must not act). */
 export function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el || typeof el.tagName !== "string") return false;

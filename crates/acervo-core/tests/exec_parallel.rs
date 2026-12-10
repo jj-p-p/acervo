@@ -1,7 +1,7 @@
-//! Importación en paralelo (ADR-0018): mismo resultado que de a un archivo, compañeros después
-//! de su principal, fallas aisladas, cancelar y pausar a mitad con el diario consistente,
-//! cortes recuperables, el origen nunca se elimina si la copia del disco difiere, avance que
-//! no retrocede y turnos por disco. Solo carpetas temporales; toda espera está acotada.
+//! Parallel import (ADR-0018): same result as one file at a time, companions after
+//! their primary, isolated failures, cancelling and pausing midway with a consistent journal,
+//! recoverable cuts, the source is never deleted if the disk copy differs, progress that
+//! does not go backwards and per-disk turns. Temporary folders only; every wait is bounded.
 
 mod exec_support;
 
@@ -28,8 +28,8 @@ fn xmp(i: usize) -> String {
     format!("IMG_{i:04}.XMP")
 }
 
-/// `n` fotos (contenido distinto y de tamaño variable); las de `with_xmp` llevan un `.xmp`
-/// compañero, y las dos primeras forman una familia (RAW maestro y su JPG).
+/// `n` photos (distinct content and variable size); those of `with_xmp` carry a companion
+/// `.xmp`, and the first two form a family (RAW master and its JPG).
 fn photos(env: &Env, n: usize, with_xmp: &[usize]) -> PlanBuilder {
     let mut b = PlanBuilder::default();
     let mut primary = Vec::new();
@@ -69,7 +69,7 @@ fn pending_ops(env: &Env) -> i64 {
     count(env, "SELECT COUNT(*) FROM ops WHERE state = 'pending'")
 }
 
-/// Espera (acotado) a que se cumpla `cond`.
+/// Waits (bounded) for `cond` to hold.
 fn wait_until(what: &str, cond: impl Fn() -> bool) {
     let start = Instant::now();
     while !cond() {
@@ -82,8 +82,8 @@ fn no_partials(env: &Env) -> bool {
     snapshot(env.lib.root()).keys().all(|k| !k.contains("parcial")) && snapshot(&env.src).keys().all(|k| !k.contains("parcial"))
 }
 
-/// Todo lo observable de una importación, con las rutas relativas a la carpeta temporal
-/// (para comparar dos entornos) y sin identificadores de fila.
+/// Everything observable about an import, with paths relative to the temp folder
+/// (to compare two environments) and without row identifiers.
 type Problems = Vec<(String, String)>;
 type ReportRow = (u64, u64, u64, Problems, bool, u64, Problems);
 type ItemRow = (String, String, Option<i64>, Option<String>, i64, i64, String);
@@ -153,8 +153,8 @@ fn db_rows(env: &Env, batch: i64, rel: &dyn Fn(&str) -> String) -> Rows {
 
 #[test]
 fn parallel_results_are_identical_to_one_file_at_a_time() {
-    // Copiar, mover en el mismo volumen y mover entre volúmenes, con fallas incluidas: una
-    // copia que falla, una que queda dañada y un principal con compañero que falla.
+    // Copy, move on the same volume and move across volumes, with failures included: a
+    // copy that fails, one that ends up damaged and a primary with a companion that fails.
     for (mode, cross) in [(ImportMode::Copy, false), (ImportMode::Move, false), (ImportMode::Move, true)] {
         let run_with = |workers: usize| {
             let env = Env::new();
@@ -175,8 +175,8 @@ fn parallel_results_are_identical_to_one_file_at_a_time() {
         let ctx = format!("{mode:?} entre volúmenes={cross}");
         assert_eq!(one, four, "{ctx}");
         if mode == ImportMode::Copy {
-            // En copia, el fallo de 3, 10 y 7 (y del compañero de 7) lo dejan todo como
-            // estaba; en mover se ve en el informe y en las mismas filas.
+            // In copy mode, the failure of 3, 10 and 7 (and of 7's companion) leaves everything as
+            // it was; in move mode it shows in the report and in the same rows.
             assert_eq!(one.report.0, 9, "{ctx}");
             assert_eq!(one.report.1, 3, "{ctx}");
             let failed: Vec<&str> = one.report.3.iter().map(|(p, _)| p.rsplit('/').next().unwrap()).collect();
@@ -199,7 +199,7 @@ fn a_companion_is_handled_after_its_primary_succeeded() {
         let comp_start = at(&format!("copia+ {}", xmp(i))).unwrap_or_else(|| panic!("no se copió {}", xmp(i)));
         assert!(primary_done < comp_start, "{} empezó antes de que terminara su principal: {ev:?}", xmp(i));
     }
-    // El principal 5 falló: su compañero no se toca y queda informado.
+    // Primary 5 failed: its companion is not touched and is reported.
     assert!(at(&format!("copia+ {}", xmp(5))).is_none(), "{ev:?}");
     assert_eq!(r.imported, 9);
     assert_eq!(r.companions, 4);
@@ -226,7 +226,7 @@ fn one_failing_entry_does_not_affect_the_others() {
     assert!(r.sources_kept.is_empty());
     let failed: Vec<String> = r.failed.iter().map(|p| name_of(Path::new(&p.path))).collect();
     assert_eq!(failed, [img(2), img(5), img(6), xmp(6)]);
-    // Los que fallaron siguen intactos en su lugar; los demás se movieron enteros.
+    // Those that failed remain intact in their place; the others moved whole.
     let after = snapshot(&env.src);
     for i in [2, 5, 6] {
         let k = format!("tarjeta/{}", img(i));
@@ -274,7 +274,7 @@ fn the_source_is_never_removed_when_the_copy_on_disk_differs() {
     assert_eq!(pending_ops(&env), 0);
 }
 
-/// Corre la importación en otro hilo y devuelve el canal del informe y el hilo.
+/// Runs the import in another thread and returns the report channel and the thread.
 fn spawn(
     env: &Arc<Env>,
     b: &Arc<PlanBuilder>,
@@ -300,7 +300,7 @@ fn cancel_mid_run_finishes_what_started_and_leaves_a_consistent_journal() {
     let fs = Arc::new(ParFs { other_volumes: vec![env.src.clone()], gate: Gate::new(false), ..Default::default() });
     let cancel = Arc::new(Cancel::new(false));
     let (rx, h) = spawn(&env, &b, &fs, &cancel, ImportMode::Move);
-    // Cuatro hilos, cada uno con su archivo pendiente en el diario y su copia en curso.
+    // Four threads, each with its file pending in the journal and its copy in progress.
     wait_until("cuatro copias en curso", || pending_ops(&env) == 4 && fs.in_flight.load(Ordering::SeqCst) == 4);
     cancel.cancel();
     fs.gate.open();
@@ -363,7 +363,7 @@ fn a_crash_mid_run_is_recovered_and_undo_restores_every_source() {
     };
     let outcome = catch_unwind(AssertUnwindSafe(|| exec(&env, &b, ImportMode::Move, &fs, 4)));
     assert!(outcome.is_err(), "el pánico de un hilo llega a quien llamó");
-    // Ningún contenido se perdió: cada original está en su lugar o en la biblioteca.
+    // No content was lost: each original is in its place or in the library.
     let lib: Vec<Hash32> = snapshot(env.lib.root()).into_values().collect();
     let src = snapshot(&env.src);
     for (k, h) in &before {
@@ -406,14 +406,14 @@ fn progress_never_goes_back_and_comes_from_the_calling_thread() {
         (done, bytes) = (p.done, p.bytes_done);
     }
     assert_eq!((done, bytes), (total, bytes_total));
-    // Uno al empezar, uno por archivo terminado (con su ruta) y uno al final.
+    // One at the start, one per finished file (with its path) and one at the end.
     assert_eq!(ev.iter().filter(|p| p.detail.is_some()).count() as u64, total);
     assert_eq!(ev.len() as u64, total + 2);
 }
 
 #[test]
 fn a_rotational_disk_does_one_heavy_operation_at_a_time() {
-    // Origen y biblioteca en el mismo disco mecánico: copiar y releer nunca se superponen.
+    // Source and library on the same mechanical disk: copying and rereading never overlap.
     let env = Env::new();
     let b = photos(&env, 6, &[]);
     let fs = ParFs {

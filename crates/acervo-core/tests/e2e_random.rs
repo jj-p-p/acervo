@@ -1,7 +1,7 @@
-//! Pista G2, escenario 9: invariantes sobre árboles generados al azar con semilla fija.
-//! En cada mundo: (a) importar y deshacer deja los orígenes idénticos; (b) importar y
-//! eliminar clones conserva toda foto (al menos una versión de cada toma en la biblioteca) y
-//! solo elimina clones cuyo maestro está en la biblioteca con su hash.
+//! Track G2, scenario 9: invariants over randomly generated trees with a fixed seed.
+//! In each world: (a) importing and undoing leaves the sources identical; (b) importing and
+//! deleting clones keeps every photo (at least one version of each shot in the library) and
+//! only deletes clones whose master is in the library with its hash.
 
 mod e2e_support;
 
@@ -30,8 +30,8 @@ impl Rng {
     }
 }
 
-/// Genera un mundo al azar. Devuelve las raíces y, por hash de contenido, la toma (semilla)
-/// a la que pertenece cada archivo.
+/// Generates a random world. Returns the roots and, by content hash, the shot (seed)
+/// each file belongs to.
 fn random_world(w: &World, rng: &mut Rng) -> (Vec<PathBuf>, HashMap<Hash32, u64>) {
     let disks = ["D1", "D2", "D3"];
     for d in disks {
@@ -49,7 +49,7 @@ fn random_world(w: &World, rng: &mut Rng) -> (Vec<PathBuf>, HashMap<Hash32, u64>
         let folder = ["DCIM", "respaldo", "WhatsApp", "varios"][rng.below(4) as usize];
         let path = w.put(&format!("{disk}/{folder}/f{n:04}.{ext}"), data);
         owner.insert(acervo_core::hash::hash_file(&path).unwrap(), seed);
-        // Duplicados exactos con otro nombre.
+        // Exact duplicates with another name.
         for _ in 0..rng.below(3) {
             let n = next();
             let disk = disks[rng.below(3) as usize];
@@ -89,7 +89,7 @@ fn random_world(w: &World, rng: &mut Rng) -> (Vec<PathBuf>, HashMap<Hash32, u64>
             put(w, rng, &mut owner, seed, "jpg", &jpeg(&Shot::bare(1200, 800, seed)));
         }
     }
-    // Algunas imágenes sin fecha.
+    // Some images without a date.
     for i in 0..rng.below(3) {
         put(w, rng, &mut owner, 9000 + i, "png", &png(&Shot::bare(640, 480, 9000 + i)));
     }
@@ -149,7 +149,7 @@ fn random_worlds_deleting_clones_keeps_every_photo() {
 
         let lib = library_files(&w);
         let lib_hashes: HashSet<Hash32> = lib.values().copied().collect();
-        // Cada eliminado era candidato con su maestro en la biblioteca con ese hash.
+        // Each deleted file was a candidate with its master in the library with that hash.
         let cand_by_hash: HashMap<Hash32, &acervo_core::release::ReleaseCandidate> =
             cands.iter().map(|c| (c.hash, c)).collect();
         let after = sources_snapshot(&w);
@@ -161,7 +161,7 @@ fn random_worlds_deleting_clones_keeps_every_photo() {
             let c = cand_by_hash.get(h).unwrap_or_else(|| panic!("{ctx}: se perdió {rel}, que no era clon"));
             assert_eq!(lib.get(&c.keeper_rel), Some(&c.keeper_hash), "{ctx}: {rel} eliminado sin su maestro");
         }
-        // Toda toma conserva al menos una versión en la biblioteca.
+        // Every shot keeps at least one version in the library.
         let seeds: HashSet<u64> = owner.values().copied().collect();
         let kept: HashSet<u64> = lib_hashes.iter().filter_map(|h| owner.get(h)).copied().collect();
         for seed in seeds {

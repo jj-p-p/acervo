@@ -1,5 +1,5 @@
-//! Miniaturas del Shell de Windows (`IShellItemImageFactory`), que para video usa Media
-//! Foundation. También sirve de último recurso para formatos sin códec WIC.
+//! Windows Shell thumbnails (`IShellItemImageFactory`), which for video uses Media
+//! Foundation. It also serves as a last resort for formats without a WIC codec.
 
 use std::io;
 use std::path::Path;
@@ -18,7 +18,7 @@ use windows::Win32::UI::Shell::{
 
 use crate::util::{ensure_com, to_io, wide};
 
-/// Libera el HBITMAP al salir, pase lo que pase.
+/// Releases the HBITMAP on exit, no matter what.
 struct OwnedBitmap(HBITMAP);
 
 impl Drop for OwnedBitmap {
@@ -29,8 +29,8 @@ impl Drop for OwnedBitmap {
     }
 }
 
-/// Convierte filas BGRA de un DIB de arriba hacia abajo en RGB compacto, descartando alfa
-/// (los cuadros de video son opacos; algunos proveedores dejan alfa en 0).
+/// Converts BGRA rows of a top-down DIB into packed RGB, discarding alpha
+/// (video frames are opaque; some providers leave alpha at 0).
 pub fn bgra_top_down_to_rgb(buf: &[u8], w: u32, h: u32) -> RgbImage {
     let mut data = Vec::with_capacity((w * h * 3) as usize);
     for px in buf[..(w * h * 4) as usize].chunks_exact(4) {
@@ -65,7 +65,7 @@ fn bitmap_to_rgb(bmp: &OwnedBitmap) -> io::Result<RgbImage> {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w as i32,
-                // Alto negativo: pide las filas de arriba hacia abajo.
+                // Negative height: asks for the rows top to bottom.
                 biHeight: -(h as i32),
                 biPlanes: 1,
                 biBitCount: 32,
@@ -93,9 +93,9 @@ fn bitmap_to_rgb(bmp: &OwnedBitmap) -> io::Result<RgbImage> {
     }
 }
 
-/// Miniatura que entrega el Shell para `path`, de lado aproximado `size` (puede ser mayor;
-/// el llamador la reduce). Solo acepta una miniatura real (el cuadro del video, la imagen):
-/// nunca el ícono del tipo de archivo, que no representa el contenido.
+/// Thumbnail the Shell delivers for `path`, of approximate side `size` (may be larger;
+/// the caller reduces it). It only accepts a real thumbnail (the video frame, the image):
+/// never the file type's icon, which does not represent the content.
 pub fn thumbnail(path: &Path, size: u32) -> io::Result<RgbImage> {
     ensure_com();
     let abs = std::path::absolute(path)?;
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn bgra_to_rgb_keeps_row_order_and_drops_alpha() {
-        // 2x2 de arriba hacia abajo: fila 0 = rojo, azul; fila 1 = verde, blanco.
+        // 2x2 top to bottom: row 0 = red, blue; row 1 = green, white.
         let buf = [
             0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 0, 255, 255, 255, 255, 128,
         ];

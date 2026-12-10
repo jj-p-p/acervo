@@ -1,5 +1,5 @@
-// Eliminar clones (ADR-0014 y ADR-0015): elegir clases, revisar lado a lado (cada maestro con sus
-// clones) las que lo exigen, preparar (deshacible) y, en un paso aparte, eliminar con confirmación escrita.
+// Delete clones (ADR-0014 and ADR-0015): choose classes, review side by side (each master with its
+// clones) those that require it, stage (undoable) and, in a separate step, delete with typed confirmation.
 
 import { useEffect, useState } from "react";
 import type { ImportMode, JobProgress, ReleaseClass, ReleaseGroup, ReleaseOverview, ReleasePending, ReleaseReport } from "../api/types.ts";
@@ -38,7 +38,7 @@ const CLASS_HELP: Record<ReleaseClass, string> = {
   in_library: "Importaste copiando, así que los originales siguen en su carpeta. Si los eliminas, la única copia será la de la biblioteca.",
 };
 
-/** Título de la pantalla; el botón que la abre desde el Historial dice "Liberar espacio". */
+/** Screen title; the button that opens it from the History says "Liberar espacio". */
 export const RELEASE_TITLE = "Liberar espacio en los discos de origen";
 
 const FOLDER = "Acervo - clones por eliminar";
@@ -48,15 +48,15 @@ type Phase = "choose" | "staging" | "staged" | "deleting" | "deleted";
 interface Props {
   importBatchId: number;
   mode: ImportMode | null;
-  /** Nombre humano de la importación ("Importación del 3 de octubre"). */
+  /** Human name of the import ("Importación del 3 de octubre"). */
   title: string;
-  /** Preparación de otro día que espera la eliminación definitiva: abre en el paso 2. */
+  /** Staging from another day awaiting final deletion: it opens at step 2. */
   resume?: ReleasePending | null;
   onChanged(): void;
   onBack(): void;
 }
 
-/** Informe de preparación equivalente a una preparación pendiente del diario. */
+/** Staging report equivalent to a pending journal staging. */
 function pendingReport(p: ReleasePending): ReleaseReport {
   return { releaseBatchId: p.releaseBatchId, staged: p.staged, deleted: 0, bytes: p.stagedBytes, skipped: [], cancelled: false };
 }
@@ -437,10 +437,10 @@ function Skipped({ report }: { report: ReleaseReport }) {
   );
 }
 
-/** Grupos (maestros) por página de revisión. */
+/** Groups (masters) per review page. */
 const REVIEW_PAGE = 100;
 
-/** Revisión lado a lado: cada maestro que queda en la biblioteca junto a los clones que se eliminarían. */
+/** Side-by-side review: each master that stays in the library next to the clones that would be deleted. */
 function ReviewDialog(props: { importBatchId: number; cls: ReleaseClass; onClose: () => void; onReviewed: () => void }) {
   const { backend } = useApp();
   const [page, setPage] = useState(0);
@@ -464,10 +464,10 @@ function ReviewDialog(props: { importBatchId: number; cls: ReleaseClass; onClose
   }, [backend, props.importBatchId, props.cls, page]);
 
   const pages = data ? Math.max(1, Math.ceil(data.total / REVIEW_PAGE)) : 1;
-  // Para las clases de revisión obligatoria hay que pasar por todas las páginas.
+  // For the classes of mandatory review all the pages must be visited.
   const allSeen = !NEEDS_REVIEW.has(props.cls) || seen.size >= pages;
 
-  // Re Pág / Av Pág cambian de página sin buscar los botones.
+  // Page Up / Page Down change page without looking for the buttons.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "PageDown" && e.key !== "PageUp") return;

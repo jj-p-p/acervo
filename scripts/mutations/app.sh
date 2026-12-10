@@ -1,12 +1,12 @@
-# Mutaciones de src-tauri (pista G1): protocolo, sesión de importación, trabajador y
-# configuración. Cada una rompe una garantía y alguna prueba de `acervo-app` debe fallar.
+# Mutations of src-tauri (track G1): protocol, import session, worker and
+# configuration. Each one breaks a guarantee and some `acervo-app` test must fail.
 P=src-tauri/src/protocol.rs
 S=src-tauri/src/session.rs
 W=src-tauri/src/worker.rs
 C=src-tauri/src/config.rs
 K=src-tauri/src/commands.rs
 
-# --- protocolo: solo identificadores, rangos válidos, caché acotada
+# --- protocol: only identifiers, valid ranges, bounded cache
 run_mutation "hash de miniatura acepta mayúsculas" $P \
   "arg.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))" "arg.bytes().all(|b| b.is_ascii_hexdigit())" "$APP"
 run_mutation "hash de miniatura de cualquier largo" $P \
@@ -34,7 +34,7 @@ run_mutation "caché recorta archivos que no son jpg" $P \
 run_mutation "recorte de cara con NaN" $P \
   'if ![x, y, w, h, margin].iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 || margin < 0.0 {' 'if false {' "$APP"
 
-# --- sesión de importación
+# --- import session
 run_mutation "quitar la única versión conservada" $S \
   'if kept == Some(false) && self.kept_in_plan(i) == Some(true) {' 'if false {' "$APP"
 run_mutation "decisión de parecidas con archivos ajenos al grupo" $S \
@@ -56,7 +56,7 @@ run_mutation "política inválida aceptada" $S \
 run_mutation "maestro fuera de la familia aceptado" $S \
   'if index < 0 || !fam.members.iter().any(|m| m.index as i64 == index) {' 'if index < 0 {' "$APP"
 
-# --- trabajador: caras
+# --- worker: faces
 run_mutation "caras descartadas se vuelven a agrupar" $W \
   '.filter(|r| r.person_id.is_none() && r.cluster_id.is_none() && !r.dismissed)' '.filter(|r| r.person_id.is_none() && r.cluster_id.is_none())' "$APP"
 run_mutation "grupo nuevo reutiliza un id existente" $W \
@@ -66,7 +66,7 @@ run_mutation "se sugieren personas rechazadas" $W \
 run_mutation "sugerencia sin umbral" $W \
   '.filter(|(_, s)| *s >= SUGGEST_THRESHOLD)' '.filter(|_| true)' "$APP"
 
-# --- configuración y validación de rutas
+# --- configuration and path validation
 run_mutation "recientes duplicados" $C \
   'self.recent_libraries.retain(|p| p.to_lowercase() != key);' '' "$APP"
 run_mutation "hilos sin tope" $C \

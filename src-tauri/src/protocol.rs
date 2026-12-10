@@ -1,6 +1,6 @@
-//! Protocolo `acervo://` (en Windows, `http://acervo.localhost/...`). Sirve medios solo por
-//! identificador (hash de contenido o id de ítem o de cara), nunca por una ruta que venga en
-//! la URL: la interfaz no puede pedir archivos arbitrarios del disco.
+//! `acervo://` protocol (on Windows, `http://acervo.localhost/...`). It serves media only by
+//! identifier (content hash or item or face id), never by a path coming in
+//! the URL: the interface cannot ask for arbitrary files from the disk.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -8,22 +8,22 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-/// Recurso pedido.
+/// Requested resource.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Thumb(String),
     Preview(i64),
-    /// Imagen a resolución completa (zoom del visor).
+    /// Full-resolution image (viewer zoom).
     Full(i64),
     Video(i64),
-    /// Copia compatible de un video (ADR-0021).
+    /// Compatible copy of a video (ADR-0021).
     Proxy(i64),
     Face(i64),
 }
 
-/// Interpreta la ruta de la URL (`/thumb/<64 hex>`, `/preview/<id>`, `/full/<id>`, `/video/<id>`,
-/// `/proxy/<id>`, `/face/<id>`). Rechaza todo lo demás, incluidos `..`, barras extra, mayúsculas en el hash
-/// e ids no positivos.
+/// Interprets the URL path (`/thumb/<64 hex>`, `/preview/<id>`, `/full/<id>`, `/video/<id>`,
+/// `/proxy/<id>`, `/face/<id>`). It rejects everything else, including `..`, extra slashes, uppercase in the hash
+/// and non-positive ids.
 pub fn parse_route(path: &str) -> Option<Route> {
     let path = path.split(['?', '#']).next().unwrap_or("");
     let mut parts = path.strip_prefix('/')?.split('/');
@@ -46,8 +46,8 @@ pub fn parse_route(path: &str) -> Option<Route> {
     }
 }
 
-/// Tipo MIME de una imagen que WebView2 muestra tal cual, con su orientación EXIF; `None`
-/// si hay que decodificarla (RAW, HEIC, TIFF y demás).
+/// MIME type of an image WebView2 displays as is, with its EXIF orientation; `None`
+/// if it must be decoded (RAW, HEIC, TIFF and others).
 pub fn native_image_mime(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
@@ -60,31 +60,31 @@ pub fn native_image_mime(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// Rango de bytes a servir (inclusivo).
+/// Byte range to serve (inclusive).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ByteRange {
     pub start: u64,
     pub end: u64,
 }
 
-/// Bytes máximos por respuesta de video: toda petición (abierta, cerrada o de sufijo) se
-/// recorta a un bloque; el `Content-Range` dice lo que se entregó (ADR-0024).
+/// Maximum bytes per video response: every request (open, closed or suffix) is
+/// trimmed to one block; the `Content-Range` says what was delivered (ADR-0024).
 pub const VIDEO_CHUNK: u64 = 4 << 20;
 
-/// Interpreta un encabezado `Range` de un solo rango para un archivo de `len` bytes.
-/// `Ok(None)` = sin rango (respuesta completa); `Err(())` = rango no satisfacible (416).
+/// Interprets a single-range `Range` header for a file of `len` bytes.
+/// `Ok(None)` = no range (full response); `Err(())` = unsatisfiable range (416).
 #[allow(clippy::result_unit_err)]
 pub fn parse_range(header: Option<&str>, len: u64) -> Result<Option<ByteRange>, ()> {
     let Some(h) = header else { return Ok(None) };
     let spec = h.trim().strip_prefix("bytes=").ok_or(())?;
-    // Varios rangos ("0-1,4-5") no se interpretan como números y caen en el error de abajo.
+    // Several ranges ("0-1,4-5") are not parsed as numbers and fall into the error below.
     let (a, b) = spec.split_once('-').ok_or(())?;
     let (a, b) = (a.trim(), b.trim());
     if len == 0 {
         return Err(());
     }
     let r = if a.is_empty() {
-        // Sufijo: los últimos N bytes.
+        // Suffix: the last N bytes.
         let n: u64 = b.parse().map_err(|_| ())?;
         if n == 0 {
             return Err(());
@@ -110,9 +110,9 @@ pub fn parse_range(header: Option<&str>, len: u64) -> Result<Option<ByteRange>, 
     Ok(Some(r))
 }
 
-/// Tipo MIME de un video por su extensión. MOV y 3GP son la misma familia ISO BMFF que MP4
-/// y se anuncian como `video/mp4`: WebView2 rechaza `video/quicktime` aunque el contenido
-/// sea H.264 que sabe reproducir (ADR-0021).
+/// MIME type of a video by its extension. MOV and 3GP are the same ISO BMFF family as MP4
+/// and are announced as `video/mp4`: WebView2 rejects `video/quicktime` even if the content
+/// is H.264 it knows how to play (ADR-0021).
 pub fn video_mime(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("mp4" | "m4v" | "mov" | "3gp" | "3g2") => "video/mp4",
@@ -124,7 +124,7 @@ pub fn video_mime(path: &Path) -> &'static str {
     }
 }
 
-/// Archivo de la caché con su tamaño y fecha de modificación.
+/// Cache file with its size and modification date.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CacheEntry {
     pub path: PathBuf,
@@ -132,7 +132,7 @@ pub struct CacheEntry {
     pub modified: SystemTime,
 }
 
-/// Qué archivos borrar para que el total no supere `cap`: los más antiguos primero.
+/// Which files to delete so that the total does not exceed `cap`: the oldest first.
 pub fn prune_selection(mut entries: Vec<CacheEntry>, cap: u64) -> Vec<PathBuf> {
     let total: u64 = entries.iter().map(|e| e.size).sum();
     if total <= cap {
@@ -151,13 +151,13 @@ pub fn prune_selection(mut entries: Vec<CacheEntry>, cap: u64) -> Vec<PathBuf> {
     out
 }
 
-/// Recorta la caché de `dir` (solo archivos `.jpg` directamente dentro, que son de la app)
-/// hasta `cap` bytes. Nunca toca nada fuera de `dir`.
+/// Trims the cache in `dir` (only `.jpg` files directly inside, which belong to the app)
+/// to `cap` bytes. It never touches anything outside `dir`.
 pub fn prune_cache_dir(dir: &Path, cap: u64) {
     prune_cache_dir_ext(dir, cap, "jpg");
 }
 
-/// Archivos `.<ext>` directamente dentro de `dir`.
+/// `.<ext>` files directly inside `dir`.
 pub fn cache_entries(dir: &Path, ext: &str) -> Vec<CacheEntry> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     rd.filter_map(|e| e.ok())
@@ -171,7 +171,7 @@ pub fn cache_entries(dir: &Path, ext: &str) -> Vec<CacheEntry> {
         .collect()
 }
 
-/// Como `prune_cache_dir`, para los archivos `.<ext>` de `dir`.
+/// Like `prune_cache_dir`, for the `.<ext>` files of `dir`.
 pub fn prune_cache_dir_ext(dir: &Path, cap: u64, ext: &str) {
     let entries = cache_entries(dir, ext);
     for p in prune_selection(entries, cap) {
@@ -181,8 +181,8 @@ pub fn prune_cache_dir_ext(dir: &Path, cap: u64, ext: &str) {
     }
 }
 
-/// Recorte de una cara con margen, en píxeles de la imagen: caja normalizada `(x, y, w, h)`
-/// agrandada un `margin` por lado y ajustada a los bordes. `None` si queda vacía.
+/// Crop of a face with margin, in image pixels: normalized box `(x, y, w, h)`
+/// enlarged by `margin` per side and clamped to the edges. `None` if it ends up empty.
 pub fn face_crop(img_w: u32, img_h: u32, x: f32, y: f32, w: f32, h: f32, margin: f32) -> Option<(u32, u32, u32, u32)> {
     if ![x, y, w, h, margin].iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 || margin < 0.0 {
         return None;
@@ -208,8 +208,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
-/// Grupo fijo de hilos con una cola: el protocolo no crea un hilo por petición (ADR-0024).
-/// Un pánico en una tarea no mata al hilo.
+/// Fixed pool of threads with a queue: the protocol does not create a thread per request (ADR-0024).
+/// A panic in a task does not kill the thread.
 pub struct Pool {
     tx: Mutex<mpsc::Sender<Job>>,
 }
@@ -233,7 +233,7 @@ impl Pool {
         Self { tx: Mutex::new(tx) }
     }
 
-    /// Encola una tarea. Si el grupo ya no existe, la corre en este hilo.
+    /// Enqueues a task. If the pool no longer exists, it runs it on this thread.
     pub fn submit(&self, job: Job) {
         if let Err(mpsc::SendError(job)) = lock(&self.tx).send(job) {
             job();
@@ -241,7 +241,7 @@ impl Pool {
     }
 }
 
-/// Semáforo contable simple (decodificaciones pesadas a la vez).
+/// Simple counting semaphore (heavy decodes at once).
 pub struct Semaphore {
     free: Mutex<usize>,
     cv: Condvar,
@@ -271,8 +271,8 @@ impl Drop for Permit<'_> {
     }
 }
 
-/// Claves en preparación: dos peticiones del mismo recurso no lo decodifican dos veces; la
-/// segunda espera y después lo encuentra en la caché.
+/// Keys in preparation: two requests for the same resource do not decode it twice; the
+/// second waits and then finds it in the cache.
 pub struct InFlight {
     keys: Mutex<HashSet<String>>,
     cv: Condvar,
@@ -317,7 +317,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    /// Máximo de tareas simultáneas observado al encolar 12 tareas lentas.
+    /// Maximum simultaneous tasks observed when enqueuing 12 slow tasks.
     fn max_concurrency(run: impl Fn(Box<dyn FnOnce() + Send>) + Sync, n: usize) -> usize {
         let now = Arc::new(AtomicUsize::new(0));
         let max = Arc::new(AtomicUsize::new(0));
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(parse_range(Some("bytes=-10"), 100), Ok(Some(ByteRange { start: 90, end: 99 })));
         assert_eq!(parse_range(Some("bytes=-500"), 100), Ok(Some(ByteRange { start: 0, end: 99 })));
         assert_eq!(parse_range(Some("bytes=50-"), 100), Ok(Some(ByteRange { start: 50, end: 99 })));
-        // Toda forma se recorta a un bloque: abierta, cerrada y de sufijo.
+        // Every form is trimmed to one block: open, closed and suffix.
         let big = VIDEO_CHUNK * 3;
         assert_eq!(parse_range(Some("bytes=0-"), big), Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 })));
         assert_eq!(
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn video_types_by_extension() {
         assert_eq!(video_mime(Path::new("a.MP4")), "video/mp4");
-        // MOV y 3GP se anuncian como MP4: WebView2 no acepta video/quicktime.
+        // MOV and 3GP are announced as MP4: WebView2 does not accept video/quicktime.
         assert_eq!(video_mime(Path::new("a.mov")), "video/mp4");
         assert_eq!(video_mime(Path::new("a.MOV")), "video/mp4");
         assert_eq!(video_mime(Path::new("a.3gp")), "video/mp4");
@@ -516,9 +516,9 @@ mod tests {
 
     #[test]
     fn face_crops_are_square_with_margin_and_clamped() {
-        // Caja de 100x100 en el centro de 1000x1000, 20 % de margen: 140 px.
+        // 100x100 box in the center of 1000x1000, 20 % margin: 140 px.
         assert_eq!(face_crop(1000, 1000, 0.45, 0.45, 0.1, 0.1, 0.2), Some((430, 430, 140, 140)));
-        // En la esquina se recorta al borde.
+        // At the corner it is clamped to the edge.
         let (x, y, w, h) = face_crop(1000, 500, 0.0, 0.0, 0.1, 0.2, 0.2).unwrap();
         assert_eq!((x, y), (0, 0));
         assert!(w <= 1000 && h <= 500 && w > 0 && h > 0);

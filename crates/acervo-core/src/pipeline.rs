@@ -1,24 +1,24 @@
-//! Análisis de los archivos escaneados (docs/01-arquitectura.md, pasos 2 a 4).
+//! Analysis of the scanned files (docs/01-arquitectura.md, steps 2 to 4).
 //!
-//! Solo lectura sobre los orígenes: hash, metadatos y miniatura. Lo único que se escribe son
-//! las miniaturas en la caché (`thumbs_dir`), direccionadas por hash de contenido.
+//! Read-only on the sources: hash, metadata and thumbnail. The only things written are
+//! the thumbnails in the cache (`thumbs_dir`), addressed by content hash.
 //!
-//! Organización para que el disco sea el único límite:
-//! - **Lectores por disco físico.** Los archivos se agrupan por disco (`FsOps::device_key`) y
-//!   cada disco tiene sus propios lectores, todos en paralelo: uno solo en un disco mecánico
-//!   (dos lectores a la vez obligan al cabezal a saltar y rinden menos que uno) y varios en un
-//!   SSD. Cada lector recorre sus archivos en orden de ruta, que aproxima el orden físico.
-//! - **Lectura única.** Los archivos de hasta [`READ_ONCE_MAX`] se leen enteros una sola vez;
-//!   de ese búfer salen el hash, los metadatos y la miniatura. Los mayores (videos) los
-//!   hashea el lector en streaming y el resto va por ruta.
-//! - **Hilos de CPU aparte.** Los lectores solo leen; hash, metadatos, decodificación y dHash
-//!   los hace un grupo de hilos de CPU. La memoria en vuelo está acotada
-//!   ([`DEFAULT_IN_FLIGHT`]): un lector espera si los hilos de CPU no dan abasto.
-//! - **Determinismo.** Cada resultado se guarda en la posición de su archivo de entrada: el
-//!   orden de llegada no influye en nada.
-//! - **Pausa y caché (ADR-0017).** Lectores e hilos de CPU respetan la pausa entre archivos.
-//!   Con una [`AnalysisCache`], los archivos cuya ruta, tamaño y fecha coinciden se toman de
-//!   ella sin leerlos, y cada resultado nuevo se guarda allí a medida que sale.
+//! Organization so that the disk is the only limit:
+//! - **Readers per physical disk.** Files are grouped by disk (`FsOps::device_key`) and
+//!   each disk has its own readers, all in parallel: a single one on a mechanical disk
+//!   (two readers at once force the head to jump and perform worse than one) and several on an
+//!   SSD. Each reader walks its files in path order, which approximates physical order.
+//! - **Single read.** Files up to [`READ_ONCE_MAX`] are read whole just once;
+//!   the hash, metadata and thumbnail come from that buffer. Larger ones (videos) are
+//!   hashed by the reader in streaming and the rest goes by path.
+//! - **Separate CPU threads.** Readers only read; hash, metadata, decoding and dHash
+//!   are done by a pool of CPU threads. In-flight memory is bounded
+//!   ([`DEFAULT_IN_FLIGHT`]): a reader waits if the CPU threads cannot keep up.
+//! - **Determinism.** Each result is stored at the position of its input file: the
+//!   order of arrival has no influence.
+//! - **Pause and cache (ADR-0017).** Readers and CPU threads honor the pause between files.
+//!   With an [`AnalysisCache`], files whose path, size and date match are taken from
+//!   it without reading them, and each new result is saved there as it comes out.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -31,17 +31,17 @@ use crate::analysis_cache::{self, AnalysisCache};
 use crate::model::{Analyzed, Cancel, FileClass, Hash32, LibraryIndex, MediaKind, NearGroup, Progress, SourceFile};
 use crate::platform::{FsOps, Platform};
 
-/// Lado mayor de las miniaturas de la caché.
+/// Long side of the cache thumbnails.
 pub const THUMB_PX: u32 = 320;
-/// Lado mayor al releer una miniatura existente solo para el dHash.
+/// Long side when rereading an existing thumbnail only for the dHash.
 const REREAD_PX: u32 = 64;
-/// Archivos hasta este tamaño se leen enteros a memoria una sola vez.
+/// Files up to this size are read whole into memory just once.
 pub const READ_ONCE_MAX: u64 = 256 * 1024 * 1024;
-/// Tope por defecto de bytes leídos y todavía no procesados.
+/// Default cap on bytes read and not yet processed.
 pub const DEFAULT_IN_FLIGHT: u64 = 512 * 1024 * 1024;
-/// Lectores por disco sin penalización por búsqueda (SSD).
+/// Readers per disk with no seek penalty (SSD).
 pub const SSD_READERS: usize = 4;
-/// Lectores por disco mecánico o desconocido.
+/// Readers per mechanical or unknown disk.
 pub const HDD_READERS: usize = 1;
 
 pub struct AnalyzeContext<'a> {
@@ -50,31 +50,31 @@ pub struct AnalyzeContext<'a> {
     pub library: &'a LibraryIndex,
     pub library_root: &'a Path,
     pub thumbs_dir: &'a Path,
-    /// Hilos de CPU (hash, metadatos, miniaturas). 0 = automático: núcleos lógicos menos
-    /// dos, mínimo dos.
+    /// CPU threads (hash, metadata, thumbnails). 0 = automatic: logical cores minus
+    /// two, minimum two.
     pub threads: usize,
-    /// Tope de bytes leídos a memoria y todavía no procesados. 0 = [`DEFAULT_IN_FLIGHT`].
+    /// Cap on bytes read into memory and not yet processed. 0 = [`DEFAULT_IN_FLIGHT`].
     pub max_in_flight: u64,
-    /// Caché persistente del análisis, si hay (ADR-0017).
+    /// Persistent analysis cache, if any (ADR-0017).
     pub cache: Option<&'a AnalysisCache>,
 }
 
 #[derive(Debug, Default)]
 pub struct Analysis {
-    /// Medios y compañeros analizados, en el orden recibido (sin los que fallaron).
+    /// Media and companions analyzed, in the order received (excluding those that failed).
     pub analyzed: Vec<Analyzed>,
-    /// Archivos que no son medios ni compañeros.
+    /// Files that are neither media nor companions.
     pub others: Vec<SourceFile>,
-    /// Archivos que no se pudieron leer y fallos de comparación.
+    /// Files that could not be read and comparison failures.
     pub errors: Vec<(PathBuf, String)>,
     pub near_groups: Vec<NearGroup>,
     pub library_items_by_content: HashMap<u32, i64>,
-    /// `true` si se canceló: el análisis está incompleto y no debe usarse para un plan.
+    /// `true` if cancelled: the analysis is incomplete and must not be used for a plan.
     pub cancelled: bool,
 }
 
-/// Escritura atómica para las plataformas falsas de las pruebas: como la real, nunca deja ver
-/// una miniatura a medio escribir a otro hilo.
+/// Atomic write for the fake platforms of the tests: like the real one, it never lets another thread see
+/// a half-written thumbnail.
 #[cfg(test)]
 pub(crate) fn write_atomic_for_tests(out: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -84,20 +84,20 @@ pub(crate) fn write_atomic_for_tests(out: &Path, bytes: &[u8]) -> std::io::Resul
     std::fs::rename(&tmp, out)
 }
 
-/// Ruta de la miniatura en caché: `<thumbs>/<2 primeros hex>/<hash>.jpg`.
+/// Path of the cached thumbnail: `<thumbs>/<first 2 hex>/<hash>.jpg`.
 pub fn thumb_path(thumbs_dir: &Path, hash: &Hash32) -> PathBuf {
     let hex = hash.to_hex();
     thumbs_dir.join(&hex[..2]).join(format!("{hex}.jpg"))
 }
 
-/// XML compañero de Sony (`C0001.MP4` → `C0001M01.XML` en la misma carpeta).
+/// Companion Sony XML (`C0001.MP4` → `C0001M01.XML` in the same folder).
 fn sony_xml_for(path: &Path) -> Option<PathBuf> {
     let stem = path.file_stem()?.to_str()?;
     let xml = path.with_file_name(format!("{stem}M01.XML"));
     xml.is_file().then_some(xml)
 }
 
-/// Hilos de CPU efectivos.
+/// Effective CPU threads.
 pub fn cpu_threads(requested: usize) -> usize {
     if requested > 0 {
         return requested;
@@ -105,23 +105,23 @@ pub fn cpu_threads(requested: usize) -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(2).max(2)
 }
 
-/// Lo que el lector entrega a los hilos de CPU.
+/// What the reader hands to the CPU threads.
 enum Payload {
-    /// Contenido completo en memoria.
+    /// Full content in memory.
     Bytes(Vec<u8>),
-    /// Archivo grande: el lector ya calculó el hash en streaming; lo demás va por ruta.
+    /// Large file: the reader already computed the hash in streaming; the rest goes by path.
     Streamed(Hash32),
 }
 
 struct Item {
     index: usize,
     payload: Result<Payload, String>,
-    /// Bytes reservados en el presupuesto, a devolver al terminar.
+    /// Bytes reserved in the budget, to be returned when finished.
     reserved: u64,
 }
 
-/// Presupuesto de memoria en vuelo. Una reserva mayor que el tope pasa si no hay nada más
-/// reservado, para que un archivo grande nunca quede esperando para siempre.
+/// In-flight memory budget. A reservation larger than the cap goes through if nothing else is
+/// reserved, so that a large file never waits forever.
 struct Budget {
     cap: u64,
     used: Mutex<u64>,
@@ -133,7 +133,7 @@ impl Budget {
         Self { cap, used: Mutex::new(0), freed: Condvar::new() }
     }
 
-    /// Reserva `n` bytes; devuelve `false` si se canceló mientras esperaba.
+    /// Reserves `n` bytes; returns `false` if cancelled while waiting.
     fn acquire(&self, n: u64, cancel: &Cancel) -> bool {
         let mut used = self.used.lock().unwrap();
         loop {
@@ -162,7 +162,7 @@ impl Budget {
     }
 }
 
-/// Reserva del presupuesto que se devuelve al soltarse, también ante un pánico (ADR-0024).
+/// Budget reservation that is returned on drop, also on a panic (ADR-0024).
 struct Reserved<'a>(&'a Budget, u64);
 
 impl Drop for Reserved<'_> {
@@ -171,16 +171,16 @@ impl Drop for Reserved<'_> {
     }
 }
 
-/// Un grupo de lectura: los archivos de un disco, en orden de ruta, y cuántos lectores.
+/// A read group: the files of one disk, in path order, and how many readers.
 #[derive(Debug, PartialEq, Eq)]
 struct DiskGroup {
     key: String,
     readers: usize,
-    /// Índices en el vector de trabajo.
+    /// Indexes into the work vector.
     files: Vec<usize>,
 }
 
-/// Agrupa por disco físico. La identidad del disco se consulta una vez por carpeta.
+/// Groups by physical disk. The disk identity is queried once per folder.
 fn disk_groups(work: &[SourceFile], fs: &dyn FsOps) -> Vec<DiskGroup> {
     let mut by_dir: HashMap<PathBuf, (String, bool)> = HashMap::new();
     let mut groups: Vec<DiskGroup> = Vec::new();
@@ -191,7 +191,7 @@ fn disk_groups(work: &[SourceFile], fs: &dyn FsOps) -> Vec<DiskGroup> {
             .entry(dir)
             .or_insert_with_key(|d| {
                 let key = fs.device_key(d).unwrap_or_else(|| drive_of(d));
-                // Desconocido cuenta como mecánico: un lector nunca rinde peor que varios.
+                // Unknown counts as mechanical: one reader never performs worse than several.
                 (key, fs.is_rotational(d).unwrap_or(true))
             })
             .clone();
@@ -212,7 +212,7 @@ fn disk_groups(work: &[SourceFile], fs: &dyn FsOps) -> Vec<DiskGroup> {
     groups
 }
 
-/// Unidad de una ruta (`c:`), o la ruta entera en minúsculas si no tiene.
+/// Drive of a path (`c:`), or the whole lowercase path if it has none.
 pub(crate) fn drive_of(p: &Path) -> String {
     match p.components().next() {
         Some(std::path::Component::Prefix(pre)) => pre.as_os_str().to_string_lossy().to_lowercase(),
@@ -220,7 +220,7 @@ pub(crate) fn drive_of(p: &Path) -> String {
     }
 }
 
-/// Lee un archivo para el análisis: entero si es chico, hasheado en streaming si no.
+/// Reads a file for the analysis: whole if small, hashed in streaming if not.
 fn read_payload(path: &Path, size: u64, fs: &dyn FsOps) -> Result<Payload, String> {
     if size <= READ_ONCE_MAX {
         fs.read_all(path).map(Payload::Bytes).map_err(|e| e.to_string())
@@ -229,7 +229,7 @@ fn read_payload(path: &Path, size: u64, fs: &dyn FsOps) -> Result<Payload, Strin
     }
 }
 
-/// Procesa un archivo ya leído: hash, metadatos, XML de Sony, miniatura y dHash.
+/// Processes an already-read file: hash, metadata, Sony XML, thumbnail and dHash.
 fn process(file: SourceFile, payload: Payload, ctx: &AnalyzeContext) -> Analyzed {
     let (hash, bytes) = match payload {
         Payload::Bytes(b) => (crate::hash::hash_bytes(&b), Some(b)),
@@ -248,7 +248,7 @@ fn process(file: SourceFile, payload: Payload, ctx: &AnalyzeContext) -> Analyzed
     if !matches!(a.file.class, FileClass::Media(_)) {
         return a;
     }
-    // La misma extensión que usaría `read_meta` con la ruta.
+    // The same extension `read_meta` would use with the path.
     let ext = a.file.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
     let meta = match &bytes {
         Some(b) => acervo_meta::read_meta_from(Cursor::new(b.as_slice()), &ext),
@@ -272,7 +272,7 @@ fn process(file: SourceFile, payload: Payload, ctx: &AnalyzeContext) -> Analyzed
             let previews = a.meta.as_ref().map(|m| m.previews.as_slice()).unwrap_or(&[]);
             ctx.platform.thumbnail(&a.file.path, kind, previews, &out, THUMB_PX)
         };
-        // Una miniatura fallida no impide importar: solo deja al archivo sin dHash.
+        // A failed thumbnail does not prevent importing: it only leaves the file without a dHash.
         if let Ok(img) = img {
             if kind != MediaKind::Video && img.width > 0 && img.height > 0 {
                 a.dhash = Some(crate::phash::dhash(&img));
@@ -283,7 +283,7 @@ fn process(file: SourceFile, payload: Payload, ctx: &AnalyzeContext) -> Analyzed
     a
 }
 
-/// "1.5 GB" aproximado, para el registro.
+/// Approximate "1.5 GB", for the log.
 pub(crate) fn human_bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = n as f64;
@@ -299,13 +299,13 @@ pub(crate) fn human_bytes(n: u64) -> String {
     }
 }
 
-/// Avance serializado: los eventos salen en orden y los contadores nunca retroceden.
+/// Serialized progress: events come out in order and the counters never go backwards.
 struct Tally {
     done: u64,
     bytes: u64,
 }
 
-/// Analiza en paralelo, confirma duplicados byte a byte y agrupa parecidas.
+/// Analyzes in parallel, confirms duplicates byte by byte and groups look-alikes.
 pub fn analyze(
     files: Vec<SourceFile>,
     ctx: &AnalyzeContext,
@@ -328,8 +328,8 @@ pub fn analyze(
         human_bytes(bytes_all),
         out.others.len()
     ));
-    // Caché: lo que no cambió no se lee. Los totales del avance cuentan solo lo que se lee,
-    // para que el tiempo restante mida trabajo de verdad.
+    // Cache: what did not change is not read. The progress totals count only what is read,
+    // so that the remaining time measures real work.
     let mut cached: Vec<Option<Analyzed>> = (0..work.len()).map(|_| None).collect();
     if let Some(cache) = ctx.cache {
         for (i, f) in work.iter().enumerate() {
@@ -380,7 +380,7 @@ pub fn analyze(
                 let next = next.clone();
                 let (slots, budget) = (&slots, &budget);
                 s.spawn(move || loop {
-                    // Pausa entre archivos; cancelar la interrumpe.
+                    // Pause between files; cancelling interrupts it.
                     if !cancel.wait_if_paused() {
                         break;
                     }
@@ -415,14 +415,14 @@ pub fn analyze(
                 let reserved = Reserved(budget, item.reserved);
                 let file = slots[item.index].lock().unwrap().take().expect("cada archivo se procesa una vez");
                 if !cancel.wait_if_paused() {
-                    // Se vacía la cola sin procesar para que los lectores terminen.
+                    // The queue is emptied without processing so the readers can finish.
                     continue;
                 }
                 let (size, detail) = (file.size, file.path.to_string_lossy().into_owned());
                 let path = file.path.clone();
                 let r = match item.payload {
-                    // Un pánico con un archivo (un códec, un formato raro) es un error de ese
-                    // archivo, no el fin del análisis (ADR-0024).
+                    // A panic on a file (a codec, an odd format) is an error of that
+                    // file, not the end of the analysis (ADR-0024).
                     Ok(p) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| process(file, p, ctx))) {
                         Ok(a) => {
                             if let Some(cache) = ctx.cache {
@@ -554,8 +554,8 @@ mod tests {
     use acervo_meta::Preview;
     use std::io;
 
-    /// `Platform` falso: la "miniatura" es una imagen 8x6 cuyo contenido depende de los bytes
-    /// del archivo, y la escribe en la caché como un archivo cualquiera.
+    /// Fake `Platform`: the "thumbnail" is an 8x6 image whose content depends on the file's
+    /// bytes, and it writes it to the cache like any file.
     struct FakePlatform {
         thumbs: AtomicUsize,
         decodes: AtomicUsize,
@@ -646,27 +646,27 @@ mod tests {
         assert_eq!(a.others.len(), 1);
         assert_eq!(a.analyzed.len(), 41);
         assert!(a.errors.is_empty(), "{:?}", a.errors);
-        // Orden de entrada preservado.
+        // Input order preserved.
         let expected: Vec<&PathBuf> = files.iter().filter(|f| f.ext != "txt").map(|f| &f.path).collect();
         let got: Vec<&PathBuf> = a.analyzed.iter().map(|x| &x.file.path).collect();
         assert_eq!(got, expected);
-        // Diez contenidos distintos repetidos: mismo content_id entre copias.
+        // Ten distinct contents repeated: same content_id across copies.
         let mut ids: Vec<u32> = a.analyzed.iter().filter(|x| x.file.ext == "jpg").map(|x| x.content_id).collect();
         assert_eq!(a.analyzed[0].content_id, a.analyzed[10].content_id);
         assert_ne!(a.analyzed[0].content_id, a.analyzed[1].content_id);
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), 10);
-        // Miniaturas por contenido, en la caché por hash, y dHash calculado.
+        // Thumbnails per content, in the cache by hash, and dHash computed.
         for x in a.analyzed.iter().filter(|x| x.file.ext == "jpg") {
             assert!(thumb_path(&thumbs, &x.hash).is_file());
             assert_eq!(x.thumb_dims, Some((8, 6)));
             assert!(x.dhash.is_some());
         }
-        // El compañero no tiene miniatura ni metadatos.
+        // The companion has no thumbnail or metadata.
         let xmp = a.analyzed.iter().find(|x| x.file.ext == "xmp").unwrap();
         assert!(xmp.dhash.is_none() && xmp.meta.is_none() && xmp.meta_error.is_none());
-        // Segunda pasada: reutiliza la caché en vez de regenerar.
+        // Second pass: it reuses the cache instead of regenerating.
         let plat2 = platform();
         let b = run(files, &plat2, &thumbs, 2, &Cancel::new(false));
         assert_eq!(plat2.thumbs.load(Ordering::SeqCst), 0);
@@ -690,7 +690,7 @@ mod tests {
         assert!(a.errors[0].0.ends_with("no-existe.jpg"));
         let raw = a.analyzed.iter().find(|x| x.file.ext == "arw").unwrap();
         assert!(raw.dhash.is_none());
-        // `acervo-meta` no reconoce estos bytes: queda el error, pero se analizó igual.
+        // `acervo-meta` does not recognize these bytes: the error remains, but it was analyzed anyway.
         assert!(raw.meta.is_none() && raw.meta_error.is_some());
     }
 
@@ -703,7 +703,7 @@ mod tests {
         assert_eq!(sony_xml_for(&v.path), Some(s.join("C0001M01.XML")));
         let other = src(&write(&s, "C0002.MP4", &[8]));
         assert_eq!(sony_xml_for(&other.path), None);
-        // La lectura misma la hace acervo-meta (pista A); aquí solo se comprueba que no falla.
+        // The read itself is done by acervo-meta (track A); here we only check that it does not fail.
         let a = run(vec![v], &platform(), &t.path().join("th"), 1, &Cancel::new(false));
         assert_eq!(a.analyzed.len(), 1);
     }
@@ -720,7 +720,7 @@ mod tests {
     #[test]
     fn near_groups_are_computed() {
         let t = tempfile::tempdir().unwrap();
-        // Semillas 10 y 11 dan imágenes casi iguales en el doble.
+        // Seeds 10 and 11 give almost equal images at double size.
         let f1 = src(&write(t.path(), "a.jpg", &[10, 0]));
         let f2 = src(&write(t.path(), "b.jpg", &[10, 1]));
         let a = run(vec![f1, f2], &platform(), &t.path().join("th"), 1, &Cancel::new(false));

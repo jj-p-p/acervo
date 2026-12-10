@@ -1,15 +1,15 @@
-//! Registro de actividad de los trabajos largos (ADR-0017): análisis, importación y Eliminar
+//! Activity log of long jobs (ADR-0017): analysis, import and Delete
 //! clones.
 //!
-//! Cada línea va a dos lugares:
-//! - Un archivo de texto por trabajo en `%LOCALAPPDATA%\com.kakas.acervo\registros\`, junto al
-//!   registro de diagnóstico. Se conservan los últimos [`KEEP_FILES`].
-//! - La interfaz, por el evento `job-log`, en lotes cada [`EMIT_EVERY`] para que 95 000
-//!   archivos no saturen el canal. Si en un intervalo llegan más de [`MAX_PENDING`] líneas, a
-//!   la interfaz solo van las últimas y una línea que dice cuántas se omitieron (en el archivo
-//!   están todas).
+//! Each line goes to two places:
+//! - A text file per job in `%LOCALAPPDATA%\com.kakas.acervo\registros\`, next to the
+//!   diagnostic log. The last [`KEEP_FILES`] are kept.
+//! - The interface, through the `job-log` event, in batches every [`EMIT_EVERY`] so that 95,000
+//!   files do not saturate the channel. If more than [`MAX_PENDING`] lines arrive in an interval,
+//!   only the last ones go to the interface plus a line saying how many were omitted (the file
+//!   has them all).
 //!
-//! Nunca se registra el contenido de un archivo: solo rutas, cantidades y motivos.
+//! The content of a file is never logged: only paths, counts and reasons.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -20,23 +20,23 @@ use std::time::{Duration, Instant};
 use acervo_core::model::{DateTime, LogLevel};
 use serde::Serialize;
 
-/// Intervalo mínimo entre lotes enviados a la interfaz.
+/// Minimum interval between batches sent to the interface.
 pub const EMIT_EVERY: Duration = Duration::from_millis(200);
-/// Líneas que esperan su lote como mucho; las más viejas se omiten en la interfaz.
+/// Lines waiting for their batch at most; the oldest are omitted in the interface.
 pub const MAX_PENDING: usize = 2000;
-/// Archivos de registro que se conservan.
+/// Log files that are kept.
 pub const KEEP_FILES: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogLine {
-    /// Milisegundos Unix (UTC).
+    /// Unix milliseconds (UTC).
     pub t: i64,
     pub level: LogLevel,
     pub text: String,
 }
 
-/// Evento `job-log`.
+/// `job-log` event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogBatch {
@@ -44,7 +44,7 @@ pub struct LogBatch {
     pub lines: Vec<LogLine>,
 }
 
-/// Agrupa líneas en lotes por tiempo, con tope de memoria. Lógica pura: el reloj se inyecta.
+/// Groups lines into batches by time, with a memory cap. Pure logic: the clock is injected.
 #[derive(Debug)]
 pub struct Batcher {
     pending: std::collections::VecDeque<LogLine>,
@@ -67,7 +67,7 @@ impl Batcher {
         self.pending.push_back(line);
     }
 
-    /// El lote a enviar si ya pasó el intervalo desde el anterior (o si es el primero).
+    /// The batch to send if the interval since the previous one has passed (or if it is the first).
     pub fn take_due(&mut self, now: Instant) -> Option<Vec<LogLine>> {
         if self.pending.is_empty() {
             return None;
@@ -79,7 +79,7 @@ impl Batcher {
         Some(self.drain())
     }
 
-    /// Todo lo pendiente, sin mirar el reloj (al terminar el trabajo).
+    /// Everything pending, without looking at the clock (when the job ends).
     pub fn take_all(&mut self) -> Option<Vec<LogLine>> {
         (!self.pending.is_empty()).then(|| self.drain())
     }
@@ -100,8 +100,8 @@ impl Batcher {
     }
 }
 
-/// Deja en `dir` solo los `keep` registros más recientes (`*.log`, por nombre, que empieza
-/// con la fecha). Devuelve los eliminados. Solo toca archivos `.log` de esa carpeta.
+/// Leaves in `dir` only the `keep` most recent logs (`*.log`, by name, which starts
+/// with the date). Returns the deleted ones. It only touches `.log` files in that folder.
 pub fn rotate(dir: &Path, keep: usize) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut logs: Vec<PathBuf> = rd
@@ -120,7 +120,7 @@ pub fn rotate(dir: &Path, keep: usize) -> Vec<PathBuf> {
     removed
 }
 
-/// Nombre del archivo de un trabajo: `2026-10-28 14.03.12 analisis.log`.
+/// Name of a job's file: `2026-10-28 14.03.12 analisis.log`.
 pub fn file_name(job: &str, local: DateTime) -> String {
     let label = match job {
         "analyze" => "analisis",
@@ -151,8 +151,8 @@ struct Inner {
     batcher: Batcher,
 }
 
-/// Registro de un trabajo en curso. Un hilo envía los lotes a la interfaz; [`JobLog::finish`]
-/// lo detiene y envía lo que quede.
+/// Log of a job in progress. A thread sends the batches to the interface; [`JobLog::finish`]
+/// stops it and sends what remains.
 pub struct JobLog {
     job: &'static str,
     inner: Arc<Mutex<Inner>>,
@@ -168,15 +168,15 @@ fn now_ms() -> i64 {
 }
 
 impl JobLog {
-    /// Crea el archivo en `dir` (si se puede: sin archivo, el registro sigue en la interfaz),
-    /// rota los viejos y arranca el envío por lotes.
+    /// Creates the file in `dir` (if possible: without a file, the log continues in the interface),
+    /// rotates the old ones and starts the batched sending.
     pub fn start(dir: &Path, job: &'static str, emit: Emit, to_local: ToLocal) -> Arc<Self> {
         let local = to_local(now_ms() / 1000);
         let path = std::fs::create_dir_all(dir).ok().map(|_| dir.join(file_name(job, local)));
         let file = path.as_ref().and_then(|p| {
             std::fs::OpenOptions::new().create(true).append(true).open(p).ok().map(std::io::BufWriter::new)
         });
-        // Rotar después de crear el nuevo: quedan los últimos KEEP_FILES contando este.
+        // Rotate after creating the new one: the last KEEP_FILES remain counting this one.
         rotate(dir, KEEP_FILES);
         let inner = Arc::new(Mutex::new(Inner { file, batcher: Batcher::new(EMIT_EVERY, MAX_PENDING) }));
         let emit = Arc::new(emit);
@@ -198,7 +198,7 @@ impl JobLog {
                     }
                 };
                 if let Some(lines) = batch {
-                    // Un fallo al enviar a la interfaz no detiene el registro.
+                    // A failure sending to the interface does not stop the log.
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| e2(LogBatch { job, lines })));
                 }
                 if stop {
@@ -239,7 +239,7 @@ impl JobLog {
         g.batcher.push(LogLine { t, level, text: text.to_string() });
     }
 
-    /// Detiene el envío por lotes, envía lo pendiente y cierra el archivo. Idempotente.
+    /// Stops the batched sending, sends what is pending and closes the file. Idempotent.
     pub fn finish(&self) {
         let tx = self.stop.lock().unwrap_or_else(|e| e.into_inner()).take();
         let handle = self.flusher.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -249,7 +249,7 @@ impl JobLog {
                 let _ = h.join();
             }
             None => {
-                // Sin hilo (no se pudo crear): se envía aquí.
+                // Without a thread (it could not be created): it is sent here.
                 let lines = self.inner.lock().unwrap_or_else(|e| e.into_inner()).batcher.take_all();
                 if let Some(lines) = lines {
                     (self.emit)(LogBatch { job: self.job, lines });

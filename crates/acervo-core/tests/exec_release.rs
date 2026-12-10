@@ -1,5 +1,5 @@
-//! Eliminar clones (ADR-0014/0015) de punta a punta. La "raíz del volumen" se inyecta como la
-//! carpeta temporal de la prueba: nada se escribe fuera de ella.
+//! Delete clones (ADR-0014/0015) end to end. The "volume root" is injected as the
+//! test's temp folder: nothing is written outside it.
 
 mod exec_support;
 
@@ -17,9 +17,9 @@ struct Fixture {
     b: PlanBuilder,
 }
 
-/// Importación en modo copiar con un maestro de cada tipo de clon:
-/// 0 RAW maestro, 1 JPG gemelo, 2 duplicado del RAW, 3 exportación, 4 reescalada,
-/// 5 parecida descartada, 6 foto suelta.
+/// Import in copy mode with a master of each kind of clone:
+/// 0 RAW master, 1 twin JPG, 2 duplicate of the RAW, 3 export, 4 rescaled,
+/// 5 dismissed look-alike, 6 loose photo.
 fn fixture() -> Fixture {
     let env = Env::new();
     let mut b = PlanBuilder::default();
@@ -79,14 +79,14 @@ fn candidates_are_split_by_class_and_only_what_is_asked() {
     assert_eq!(twin.size, 10);
     let o = release_overview(lib, f.import).unwrap();
     assert_eq!(o.classes.iter().map(|c| c.count).sum::<u64>(), 7);
-    // Un solo disco: una entrada por clase, con los mismos bytes que el resumen de la clase.
+    // A single disk: one entry per class, with the same bytes as the class summary.
     assert_eq!(o.per_volume.len(), o.classes.len());
     for c in &o.classes {
         let v: Vec<_> = o.per_volume.iter().filter(|v| v.class == c.class).collect();
         assert_eq!(v.len(), 1, "{:?}", c.class);
         assert_eq!(v[0].bytes, c.bytes, "{:?}", c.class);
     }
-    // Solo desde lotes de importación terminados.
+    // Only from finished import batches.
     assert!(release_candidates(lib, 999, &ALL_CLASSES).is_err());
 }
 
@@ -105,7 +105,7 @@ fn staging_moves_clones_aside_and_undo_puts_them_back_bit_for_bit() {
     assert!(staged.contains_key("gemelos JPG/origen/tarjeta/DSC1.JPG"), "{staged:?}");
     assert!(staged.contains_key("duplicados/origen/respaldo/DSC1 copia.ARW"));
     assert_eq!(snapshot(f.env.lib.root()), lib_before, "la biblioteca no cambia");
-    // Lo ya preparado no vuelve a ser candidato.
+    // What was already staged is no longer a candidate.
     assert!(release_candidates(&f.env.lib, f.import, &ALL_CLASSES).unwrap().is_empty());
 
     let undo = undo_batch(&f.env.lib, r.release_batch_id, &fs, &no_progress).unwrap();
@@ -136,7 +136,7 @@ fn delete_rechecks_every_file_and_removes_only_verified_clones() {
     let lib_before = snapshot(f.env.lib.root());
     let r = f.stage(&ALL_CLASSES, &fs);
     let staging = f.staging(r.release_batch_id);
-    // Un archivo preparado cambia antes de eliminar: se conserva.
+    // A staged file changes before deleting: it is kept.
     let edited = staging.join("exportaciones").join("origen").join("export").join("DSC1.jpg");
     std::fs::write(&edited, b"exportacion retocada").unwrap();
     let d = release_delete(&f.env.lib, r.release_batch_id, 7, &fs, &no_progress, &not_cancelled()).unwrap();
@@ -150,17 +150,17 @@ fn delete_rechecks_every_file_and_removes_only_verified_clones() {
         assert!(p.starts_with(&staging), "solo dentro de la preparación del lote: {}", p.display());
     }
     assert_eq!(snapshot(f.env.lib.root()), lib_before, "la biblioteca intacta");
-    // Las carpetas que quedaron vacías se eliminan; la que tiene el editado, no.
+    // The folders left empty are deleted; the one with the edited file, not.
     assert!(!staging.join("duplicados").exists());
     assert!(staging.join("exportaciones").exists());
-    // Lo eliminado ya no se puede restaurar y se informa; lo que queda vuelve.
+    // What was deleted can no longer be restored and is reported; what remains comes back.
     let undo = undo_batch(&f.env.lib, r.release_batch_id, &fs, &no_progress).unwrap();
     assert_eq!(undo.problems.len(), 6);
     assert_eq!(undo.restored, 1);
     assert_eq!(std::fs::read(&f.b.analyzed[3].file.path).unwrap(), b"exportacion retocada");
 }
 
-/// Marca `p` como modificado `secs` segundos en el futuro (una edición posterior a preparar).
+/// Marks `p` as modified `secs` seconds in the future (an edit after staging).
 fn touch_later(p: &Path, secs: u64) {
     let f = std::fs::File::options().write(true).open(p).unwrap();
     f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(secs)).unwrap();
@@ -173,7 +173,7 @@ fn delete_skips_same_size_edits_of_the_clone_or_the_master_without_rereading() {
     let r = f.stage(&[ReleaseClass::Duplicates, ReleaseClass::RawTwins, ReleaseClass::Resized], &fs);
     assert_eq!(r.staged, 3, "{:?}", r.skipped);
     let staging = f.staging(r.release_batch_id);
-    // El duplicado preparado se reescribe con el mismo tamaño: se conserva.
+    // The staged duplicate is rewritten with the same size: it is kept.
     let dup = staging.join("duplicados").join("origen").join("respaldo").join("DSC1 copia.ARW");
     std::fs::write(&dup, b"raw ORIGINAL").unwrap();
     touch_later(&dup, 120);
@@ -183,7 +183,7 @@ fn delete_skips_same_size_edits_of_the_clone_or_the_master_without_rereading() {
     assert!(d.skipped[0].error.contains("se modificó después de prepararlo"), "{:?}", d.skipped);
     assert!(dup.exists());
 
-    // El maestro se edita con el mismo tamaño después de preparar: ninguno de sus clones se va.
+    // The master is edited with the same size after staging: none of its clones go.
     let f = fixture();
     let fs = TestFs::default();
     let r = f.stage(&[ReleaseClass::RawTwins, ReleaseClass::Exports], &fs);
@@ -196,7 +196,7 @@ fn delete_skips_same_size_edits_of_the_clone_or_the_master_without_rereading() {
     assert_eq!(d.deleted, 0);
     assert!(d.skipped.iter().all(|p| p.error.contains("se modificó después de preparar")), "{:?}", d.skipped);
     assert!(fs.removed.lock().unwrap().is_empty());
-    // Eliminar no vuelve a calcular hashes: la preparación ya comparó el contenido.
+    // Deleting does not compute hashes again: the staging already compared the content.
     assert_eq!(fs.hashed.lock().unwrap().len(), hashed_before, "{:?}", fs.hashed.lock().unwrap());
 }
 
@@ -211,7 +211,7 @@ fn a_failed_removal_in_a_group_keeps_that_file_staged_and_the_rest_are_deleted()
     assert_eq!(d.skipped.len(), 1);
     assert!(d.skipped[0].error.contains("no se pudo eliminar"), "{:?}", d.skipped);
     assert!(Path::new(&d.skipped[0].path).exists(), "el que falló sigue en la preparación");
-    // El diario no queda con nada pendiente y lo que falló se puede terminar después.
+    // The journal is left with nothing pending and what failed can be finished later.
     let pending: i64 = f.env.lib.db().conn().query_row("SELECT COUNT(*) FROM ops WHERE state = 'pending'", [], |r| r.get(0)).unwrap();
     assert_eq!(pending, 0);
     let p = release_pending(&f.env.lib).unwrap();
@@ -225,7 +225,7 @@ fn a_failed_removal_in_a_group_keeps_that_file_staged_and_the_rest_are_deleted()
 fn a_missing_master_blocks_its_clones() {
     let f = fixture();
     let fs = TestFs::default();
-    // El maestro desaparece de la biblioteca antes de preparar.
+    // The master disappears from the library before staging.
     let master = f.env.lib.abs("2019/03/2019-03-12 18.42.07.arw");
     let hidden = master.with_extension("oculto");
     std::fs::rename(&master, &hidden).unwrap();
@@ -234,7 +234,7 @@ fn a_missing_master_blocks_its_clones() {
     assert_eq!(r.skipped.len(), 3);
     assert!(f.b.analyzed[1].file.path.exists());
 
-    // Y si desaparece entre preparar y eliminar, tampoco se elimina nada.
+    // And if it disappears between staging and deleting, nothing is deleted either.
     std::fs::rename(&hidden, &master).unwrap();
     let r = f.stage(&[ReleaseClass::RawTwins, ReleaseClass::Resized], &fs);
     assert_eq!(r.staged, 2);
@@ -248,7 +248,7 @@ fn a_missing_master_blocks_its_clones() {
 #[test]
 fn a_duplicate_that_differs_from_the_library_copy_is_not_staged() {
     let f = fixture();
-    // Mismo tamaño, contenido distinto: el diario dice duplicado pero los bytes no.
+    // Same size, different content: the journal says duplicate but the bytes say otherwise.
     std::fs::write(&f.b.analyzed[2].file.path, b"raw ORIGINAL").unwrap();
     let r = f.stage(&[ReleaseClass::Duplicates], &StdFs);
     assert_eq!(r.staged, 0);
@@ -261,7 +261,7 @@ fn the_path_guard_refuses_anything_outside_the_batch_staging_folder() {
     let fs = TestFs::default();
     let r = f.stage(&[ReleaseClass::Duplicates], &fs);
     let batch = r.release_batch_id;
-    // Se manipula el diario para que apunte a un archivo del usuario fuera de la preparación.
+    // The journal is manipulated to point to a user file outside the staging.
     let outsider = f.env.file("importante/no borrar.ARW", b"raw original");
     f.env
         .lib
@@ -275,7 +275,7 @@ fn the_path_guard_refuses_anything_outside_the_batch_staging_folder() {
     assert!(outsider.exists());
     assert!(fs.removed.lock().unwrap().is_empty());
 
-    // Una carpeta de preparación con otro nombre tampoco sirve.
+    // A staging folder with another name is no good either.
     let fake = f.root().join("otra carpeta").join(batch.to_string());
     std::fs::create_dir_all(&fake).unwrap();
     let victim = fake.join("x.ARW");
@@ -290,7 +290,7 @@ fn the_path_guard_refuses_anything_outside_the_batch_staging_folder() {
         )
         .unwrap();
     assert!(check_deletable(&f.env.lib, batch, &victim.display().to_string()).is_err());
-    // Y una ruta que no figura en el diario, aunque esté dentro de la preparación.
+    // And a path that does not appear in the journal, even if it is inside the staging.
     let inside = f.staging(batch).join("intrusa.ARW");
     std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
     std::fs::write(&inside, b"x").unwrap();
@@ -329,7 +329,7 @@ fn pending_reports_what_is_staged_until_it_is_deleted_or_undone() {
     let lib = &f.env.lib;
     assert!(release_pending(lib).unwrap().is_empty(), "sin liberaciones no hay nada pendiente");
 
-    // Preparar: todo queda pendiente, con sus bytes, y apunta a la importación de origen.
+    // Stage: everything stays pending, with its bytes, and points to the source import.
     let r = f.stage(&[ReleaseClass::Duplicates, ReleaseClass::RawTwins, ReleaseClass::Exports], &fs);
     assert_eq!(r.staged, 3);
     let p = release_pending(lib).unwrap();
@@ -339,11 +339,11 @@ fn pending_reports_what_is_staged_until_it_is_deleted_or_undone() {
     assert_eq!((p[0].staged, p[0].staged_bytes), (3, r.bytes));
     assert_eq!((p[0].deleted, p[0].deleted_bytes), (0, 0));
 
-    // Una confirmación equivocada no cambia nada.
+    // A wrong confirmation changes nothing.
     assert!(release_delete(lib, r.release_batch_id, 2, &fs, &no_progress, &not_cancelled()).is_err());
     assert_eq!(release_pending(lib).unwrap()[0].staged, 3);
 
-    // Eliminar con un archivo cambiado: ese sigue pendiente y los demás cuentan como eliminados.
+    // Deleting with a changed file: that one stays pending and the others count as deleted.
     let edited = f.staging(r.release_batch_id).join("exportaciones").join("origen").join("export").join("DSC1.jpg");
     std::fs::write(&edited, b"exportacion retocada").unwrap();
     let d = release_delete(lib, r.release_batch_id, 3, &fs, &no_progress, &not_cancelled()).unwrap();
@@ -355,7 +355,7 @@ fn pending_reports_what_is_staged_until_it_is_deleted_or_undone() {
     assert_eq!(p[0].deleted, 2);
     assert_eq!(p[0].deleted_bytes, r.bytes - 11);
 
-    // Una segunda preparación deshecha no aparece; la primera sigue.
+    // A second, undone staging does not appear; the first remains.
     let r2 = f.stage(&[ReleaseClass::Resized], &fs);
     assert_eq!(r2.staged, 1);
     let ids: Vec<i64> = release_pending(lib).unwrap().iter().map(|p| p.release_batch_id).collect();

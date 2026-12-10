@@ -1,5 +1,5 @@
-// Editor de la política de conservación (ADR-0016): ajustes rápidos, personalizado con
-// prioridad reordenable y reglas por tipo, y vista previa en vivo con la familia de ejemplo.
+// Retention policy editor (ADR-0016): quick settings, custom with
+// reorderable priority and per-kind rules, and live preview with the example family.
 
 import { useState } from "react";
 import type { KeepRule, RetentionPolicy, VersionKind } from "../api/types.ts";

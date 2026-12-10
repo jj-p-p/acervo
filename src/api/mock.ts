@@ -1,6 +1,6 @@
-// Backend en memoria para desarrollar la interfaz en el navegador (`pnpm dev`) sin Tauri.
-// Datos deterministas (semilla fija), latencia y progreso simulados. Imita la semántica del
-// contrato: orden por fecha con los sin fecha al final, filtros combinados con Y, etc.
+// In-memory backend to develop the interface in the browser (`pnpm dev`) without Tauri.
+// Deterministic data (fixed seed), simulated latency and progress. It imitates the contract's
+// semantics: date order with undated ones last, filters combined with AND, etc.
 
 import type { Backend } from "./backend.ts";
 import type { MediaUrls } from "./media.ts";
@@ -59,7 +59,7 @@ import { groupByKeeper } from "../lib/release.ts";
 import { filterFamilies } from "../lib/clones.ts";
 import { DEFAULT_POLICY, evaluate, isValidPolicy, type VersionCandidate } from "../lib/retention.ts";
 
-// ------------------------------------------------------------------ utilidades
+// ------------------------------------------------------------------ utilities
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -73,8 +73,8 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Bytes acumulados de los primeros `done` de `total` archivos: fotos de ~9 MB y unos pocos
- * videos de ~600 MB repartidos, para que el avance por bytes difiera del avance por cantidad.
+ * Accumulated bytes of the first `done` of `total` files: photos of ~9 MB and a few
+ * videos of ~600 MB spread around, so that progress by bytes differs from progress by count.
  */
 function mockBytes(done: number, total: number): number {
   if (total <= 0) return 0;
@@ -92,7 +92,7 @@ function hashHue(hash: string, at: number): number {
   return parseInt(hash.slice(at, at + 2), 16) / 255 * 360;
 }
 
-/** Paisaje SVG estilizado y determinista a partir del hash. */
+/** Stylized, deterministic SVG landscape from the hash. */
 function landscapeSvg(hash: string, w: number, h: number, kind: MediaKind | null): string {
   const h1 = Math.round(hashHue(hash, 0));
   const h2 = Math.round(hashHue(hash, 2));
@@ -140,7 +140,7 @@ function faceSvg(seed: number): string {
 
 const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 
-// ------------------------------------------------------------------ datos
+// ------------------------------------------------------------------ data
 
 const CAMERAS = [
   { make: "Sony", model: "ILCE-6000", lens: "E 16-50mm F3.5-5.6 OSS", w: 6000, h: 4000 },
@@ -250,7 +250,7 @@ function buildDb(): Db {
       versionKind: kind === "raw" ? "raw" : kind === "image" && cam ? "camera_jpeg" : null,
       versions: [],
     });
-    // Algunas tomas de la Sony conservan también su JPG como versión (ADR-0016).
+    // Some Sony shots also keep their JPG as a version (ADR-0016).
     if (kind === "raw" && rng() < 0.3) {
       const jpg = db.items[db.items.length - 1];
       jpg.familyId = id;
@@ -294,7 +294,7 @@ function buildDb(): Db {
   return db;
 }
 
-// ------------------------------------------------------------------ consultas
+// ------------------------------------------------------------------ queries
 
 function compareItems(sort: MediaQuery["sort"]) {
   return (a: ItemDetail, b: ItemDetail): number => {
@@ -372,7 +372,7 @@ function countFacet(values: (string | null)[]): Facet[] {
   return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([value, count]) => ({ value, label: value, count }));
 }
 
-// ------------------------------------------------------------------ importación simulada
+// ------------------------------------------------------------------ simulated import
 
 interface MockMember {
   base: Omit<FamilyMember, "master" | "kept" | "manual" | "reason">;
@@ -395,7 +395,7 @@ interface MockPlan {
   families: MockFamily[];
 }
 
-/** Clase de clon de un miembro que no se conserva. */
+/** Clone class of a member that is not kept. */
 function cloneReason(m: MockMember): ExclusionReason {
   if (m.duplicate) return "duplicate";
   if (m.base.kind === "export") return "export";
@@ -403,7 +403,7 @@ function cloneReason(m: MockMember): ExclusionReason {
   return "raw_twin";
 }
 
-/** Vista de una familia aplicando la política y las decisiones manuales (mismo algoritmo que la UI). */
+/** View of a family applying the policy and the manual decisions (same algorithm as the UI). */
 export function familyView(f: MockFamily, policy: RetentionPolicy): CloneFamily {
   const cands: VersionCandidate[] = f.members.map((m) => ({
     index: m.base.index,
@@ -424,7 +424,7 @@ export function familyView(f: MockFamily, policy: RetentionPolicy): CloneFamily 
   return { id: f.id, members };
 }
 
-/** Familias verosímiles: copias idénticas, RAW + JPG, exportaciones y reescaladas (ADR-0015/0016). */
+/** Plausible families: identical copies, RAW + JPG, exports and rescaled versions (ADR-0015/0016). */
 function makeFamilies(src: string, rng: () => number): MockFamily[] {
   const out: MockFamily[] = [];
   let index = 5000;
@@ -449,7 +449,7 @@ function makeFamilies(src: string, rng: () => number): MockFamily[] {
         members.push(member({ ...jpg.base, index: index++, source: `${src}\\Respaldo ${2019 + k}\\fotos viejas\\${k ? `copia de DSC0${n}` : `DSC0${n}`}.JPG` }, true));
       }
     } else if (kind === 1 || kind === 2) {
-      // El ejemplo del usuario: RAW, su JPG, un export del RAW y (a veces) uno del JPG.
+      // The user's example: RAW, its JPG, an export of the RAW and (sometimes) one of the JPG.
       members.push(member({ kind: "raw", source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.ARW`, size: 24_100_000, width: 6000, height: 4000, capture, ...sony }));
       members.push(member({ kind: "camera_jpeg", source: `${src}\\DCIM\\100MSDCF\\DSC0${n}.JPG`, size: 7_600_000, width: 6000, height: 4000, capture, ...sony }));
       if (kind === 2) {
@@ -520,7 +520,7 @@ function recompute(p: MockPlan): void {
     else included += count;
   }
   const discarded = p.near.reduce((n, g) => n + g.members.filter((m) => m.discarded).length, 0);
-  // Las familias de muestra se escalan al tamaño del análisis simulado.
+  // The sample families are scaled to the size of the simulated analysis.
   const views = p.families.map((f) => familyView(f, p.view.retention));
   const clonesBy = (reason: string) => views.reduce((n, f) => n + f.members.filter((m) => !m.kept && m.reason === reason).length, 0);
   const keptVersions = views.reduce((n, f) => n + f.members.filter((m) => m.kept).length, 0);
@@ -629,11 +629,11 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     importThreads: 4,
     videoProxiesBackground: false,
   };
-  // Copias compatibles simuladas: avanzan un 20 % por consulta (ADR-0021).
+  // Simulated compatible copies: they advance 20 % per query (ADR-0021).
   const proxies = new Map<number, ProxyStatus>();
   let plan: MockPlan | null = null;
   let cancel = false;
-  // Pausa del trabajo en curso (ADR-0017): los bucles simulados esperan entre pasos.
+  // Pause of the job in progress (ADR-0017): the simulated loops wait between steps.
   let jobPaused = false;
   let lastProgress: JobProgress | null = null;
   const logListeners = new Set<(b: LogBatch) => void>();
@@ -715,7 +715,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     if (!facesPaused && settings.facesEnabled && facesPending > 0) facesPending = Math.max(0, facesPending - 7);
   }, 1000);
 
-  /** Ajuste de fecha del simulador; el real (y su lectura de nombres) está en Rust. */
+  /** Date adjustment of the simulator; the real one (and its name reading) is in Rust. */
   const mockAdjust = (
     capture: string | null,
     originalPath: string,
@@ -895,7 +895,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
       if (!cur) return { state: "none", progress: 0, error: null };
       if (cur.state === "running") {
         const progress = Math.min(1, cur.progress + 0.2);
-        // Sin archivo real que reproducir: la simulación termina en error para mostrar ese estado.
+        // Without a real file to play: the simulation ends in error to show that state.
         const next: ProxyStatus =
           progress >= 1 ? { state: "failed", progress: 0, error: "no se pudo preparar una copia compatible: simulación" } : { ...cur, progress };
         proxies.set(id, next);
@@ -1004,7 +1004,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
             done: total === 0 ? k * 37 : Math.round((total * k) / steps),
             total,
             detail: `${sources[0]}\\DCIM\\100MSDCF\\DSC0${1200 + k}.ARW`,
-            // Solo el análisis lee archivos completos: mide bytes, con videos repartidos.
+            // Only the analysis reads whole files: it measures bytes, with videos spread around.
             bytesDone: stages[s] === "analyze" ? mockBytes((total * k) / steps, total) : 0,
             bytesTotal: stages[s] === "analyze" ? mockBytes(total, total) : 0,
           });
@@ -1220,7 +1220,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
         .sort((a, b) => b.releaseBatchId - a.releaseBatchId),
 
     libraryVerify: async () => {
-      // Simulación: todo coincide salvo el primer ítem, cuyo contenido cambió.
+      // Simulation: everything matches except the first item, whose content changed.
       cancel = false;
       jobPaused = false;
       lastProgress = null;
@@ -1354,7 +1354,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
   return { backend, urls };
 }
 
-/** Solo para pruebas: base de datos simulada sin temporizadores. */
+/** For tests only: simulated database without timers. */
 export function buildMockDbForTests(): Db {
   return buildDb();
 }

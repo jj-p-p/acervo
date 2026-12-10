@@ -1,7 +1,7 @@
-//! Pista G2, escenario 5: corte (pánico) o error inyectado en la N-ésima operación de disco
-//! durante la importación, para cada N posible; luego reabrir (recuperación), comprobar que
-//! no se perdió contenido ni quedó un parcial, que la base coincide con el disco y que
-//! deshacer deja los orígenes bit a bit.
+//! Track G2, scenario 5: a cut (panic) or an error injected at the Nth disk operation
+//! during the import, for each possible N; then reopen (recovery), check that
+//! no content was lost nor a partial left, that the database matches the disk and that
+//! undoing leaves the sources bit for bit.
 
 mod e2e_support;
 
@@ -13,8 +13,8 @@ use acervo_core::execute::undo_batch;
 use acervo_core::model::*;
 use e2e_support::*;
 
-/// Escenario reducido (para recorrer todos los N): dos copias de A, B con su gemelo JPG y un
-/// video con XML compañero, repartidos en dos discos.
+/// Reduced scenario (to walk through all the N): two copies of A, B with its twin JPG and a
+/// video with a companion XML, spread over two disks.
 fn small_world(w: &World) -> Vec<std::path::PathBuf> {
     let a = jpeg(&Shot::camera(d_a(), 101));
     w.put("D1/DCIM/IMG_0001.JPG", &a);
@@ -28,8 +28,8 @@ fn small_world(w: &World) -> Vec<std::path::PathBuf> {
     vec![w.disk("D1"), w.disk("D2")]
 }
 
-/// La base y el disco coinciden: cada ítem registrado existe con su hash y cada archivo de
-/// la biblioteca (salvo `.xmp`) está registrado como ítem o compañero.
+/// The database and the disk match: each registered item exists with its hash and each file of
+/// the library (except `.xmp`) is registered as an item or companion.
 fn assert_db_matches_disk(w: &World) {
     let mut registered: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
     {
@@ -92,14 +92,14 @@ fn crash_at_every_step(mode: ImportMode, cross_volume: bool, panic: bool) {
             assert!(outcome.is_err(), "{ctx}: el pánico inyectado debía propagarse");
         }
 
-        // Reabrir: la recuperación reconcilia el diario con el disco.
+        // Reopen: recovery reconciles the journal with the disk.
         let fs_ok = FaultFs::new(fs.volumes.clone());
         let recovery = w.reopen(&fs_ok);
         assert!(recovery.problems.is_empty(), "{ctx}: {:?}", recovery.problems);
         assert_no_content_lost(&w, &before);
         assert_db_matches_disk(&w);
 
-        // Deshacer lo que haya quedado hecho deja los orígenes bit a bit.
+        // Undoing whatever was left done leaves the sources bit for bit.
         let batch: i64 = w.lib.db().conn().query_row("SELECT MAX(id) FROM batches", [], |r| r.get(0)).unwrap();
         let state: String =
             w.lib.db().conn().query_row("SELECT state FROM batches WHERE id = ?1", [batch], |r| r.get(0)).unwrap();
@@ -162,8 +162,8 @@ fn reopening_twice_is_harmless() {
 
 #[test]
 fn a_corrupted_copy_is_rejected_and_its_source_is_kept() {
-    // Un disco que escribe mal la N-ésima copia: esa importación falla, el original queda en
-    // su lugar (también al mover entre volúmenes) y nada corrupto entra a la biblioteca.
+    // A disk that writes the Nth copy badly: that import fails, the original stays in
+    // its place (also when moving across volumes) and nothing corrupt enters the library.
     for (mode, cross) in [(ImportMode::Copy, false), (ImportMode::Move, true)] {
         for n in 1..=4 {
             let w = World::new();
@@ -174,7 +174,7 @@ fn a_corrupted_copy_is_rejected_and_its_source_is_kept() {
             fs.corrupt_copy_at = Some(n);
             let report = run(&w.lib, &flow, mode, &fs);
             let ctx = format!("{mode:?} entre volúmenes={cross} copia {n}");
-            // Falla ese archivo (y su compañero, si lo tiene); el resto sigue.
+            // That file fails (and its companion, if it has one); the rest continues.
             assert!(!report.failed.is_empty() && report.failed.len() <= 2, "{ctx}: {:?}", report.failed);
             let src_hashes: std::collections::HashSet<_> = before.values().map(|v| v.0).collect();
             for (rel, h) in library_files(&w) {

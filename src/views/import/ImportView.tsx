@@ -1,5 +1,5 @@
-// Asistente de importación: elegir carpetas y modo, analizar, revisar el plan, ejecutar e
-// informar. El estado vive en `lib/importFlow.ts`.
+// Import wizard: choose folders and mode, analyze, review the plan, execute and
+// report. The state lives in `lib/importFlow.ts`.
 
 import { useEffect, useReducer, useState } from "react";
 import type { ImportMode } from "../../api/types.ts";
@@ -19,7 +19,7 @@ import {
 } from "../../lib/importFlow.ts";
 import { basename, batchTitle, formatBytes, formatCount, plural } from "../../lib/format.ts";
 
-/** Lee el análisis sin terminar guardado (sin almacenamiento disponible, no hay nada). */
+/** Reads the saved unfinished analysis (without available storage, there is nothing). */
 function loadPending(): PendingAnalysis | null {
   try {
     return parsePendingAnalysis(window.localStorage.getItem(PENDING_ANALYSIS_KEY));
@@ -33,7 +33,7 @@ function savePending(p: PendingAnalysis | null) {
     if (p) window.localStorage.setItem(PENDING_ANALYSIS_KEY, JSON.stringify(p));
     else window.localStorage.removeItem(PENDING_ANALYSIS_KEY);
   } catch {
-    // Sin almacenamiento solo se pierde la sugerencia de continuar.
+    // Without storage only the suggestion to continue is lost.
   }
 }
 import { PlanReview } from "./PlanReview.tsx";
@@ -59,12 +59,12 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
   const [undoing, setUndoing] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState(false);
   const activity = useActivityLog(["analyze", "execute"]);
-  // Análisis empezado en otra sesión y todavía no importado ni descartado.
+  // Analysis started in another session and not yet imported or discarded.
   const [pending, setPending] = useState<PendingAnalysis | null>(() => loadPending());
 
-  // Al montar (también tras recargar la pantalla o tras un error de la vista), retoma lo que
-  // el backend tenga: un análisis o una importación en curso, o un plan en revisión. Mientras
-  // el trabajo retomado sigue, se consulta cada tanto hasta que termine (ADR-0024).
+  // On mount (also after reloading the screen or after a view error), it resumes what
+  // the backend has: an analysis or an import in progress, or a plan under review. While
+  // the resumed job continues, it is queried every so often until it ends (ADR-0024).
   useEffect(() => {
     let alive = true;
     let timer: number | undefined;
@@ -92,7 +92,7 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
       alive = false;
       window.clearTimeout(timer);
     };
-    // Solo al montar: el resto del flujo lo llevan las acciones del usuario.
+    // Only on mount: the rest of the flow is driven by the user's actions.
   }, [backend]);
 
   useEffect(() => {
@@ -153,7 +153,7 @@ export function ImportView({ onChanged, onRelease, onDone }: Props) {
       onChanged();
     } catch (e) {
       dispatch({ type: "failed", error: errorText(e) });
-      // Si se interrumpió a mitad de camino, el backend ya no ofrece el mismo plan.
+      // If it was interrupted midway, the backend no longer offers the same plan.
       const st = await backend.appState().catch(() => null);
       if (st && st.hasSession === false) {
         dispatch({ type: "sessionLost" });

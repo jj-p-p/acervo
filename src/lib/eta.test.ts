@@ -1,4 +1,4 @@
-// Pruebas del porcentaje global y el tiempo restante. Reloj inyectado: `t` en milisegundos.
+// Tests of the global percentage and the remaining time. Injected clock: `t` in milliseconds.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -35,7 +35,7 @@ const ev = (p: Partial<JobProgress>): JobProgress => ({
   ...p,
 });
 
-/** Simula un trabajo de una etapa que avanza a ritmo constante: `perSec` de 1000 por segundo. */
+/** Simulates a one-stage job that advances at a constant rate: `perSec` of 1000 per second. */
 function steady(perSec: number, seconds: number, start = 0) {
   const s = newEta();
   for (let i = 0; i <= seconds; i++) {
@@ -105,7 +105,7 @@ test("no estima al principio: Calculando…", () => {
 });
 
 test("a ritmo constante estima el tiempo restante correcto", () => {
-  // 10 por segundo de 1000: tras 20 s quedan 800 → 80 s.
+  // 10 per second of 1000: after 20 s, 800 remain → 80 s.
   const s = steady(10, 20);
   const r = remainingSeconds(s)!;
   assert.ok(Math.abs(r - 80) < 1, `estimó ${r}`);
@@ -113,7 +113,7 @@ test("a ritmo constante estima el tiempo restante correcto", () => {
 
 test("hace falta tiempo mínimo además de muestras", () => {
   const s = newEta();
-  // Muchas muestras pero en 4 s: sigue calculando.
+  // Many samples but within 4 s: it keeps computing.
   for (let i = 0; i <= 4; i++) observe(s, ev({ done: i * 10, total: 1000 }), i * 1000);
   assert.equal(remainingSeconds(s), null);
   observe(s, ev({ done: 60, total: 1000 }), 6000);
@@ -131,7 +131,7 @@ test("una pausa larga no cuenta como trabajo ni hunde la velocidad", () => {
   const s = steady(10, 20);
   const rate = s.rate!;
   const worked = s.workedMs;
-  // 10 minutos sin eventos y sigue al mismo ritmo.
+  // 10 minutes without events and it continues at the same rate.
   observe(s, ev({ done: 210, total: 1000 }), 20_000 + 600_000);
   assert.equal(s.workedMs, worked);
   observe(s, ev({ done: 220, total: 1000 }), 20_000 + 601_000);
@@ -154,7 +154,7 @@ test("la media móvil pondera por el tiempo", () => {
 
 test("si el ritmo cambia, la estimación se adapta", () => {
   const s = steady(10, 20);
-  // Pasa a 2 por segundo durante 120 s.
+  // It changes to 2 per second for 120 s.
   for (let i = 1; i <= 120; i++) observe(s, ev({ done: 200 + i * 2, total: 1000 }), 20_000 + i * 1000);
   const r = remainingSeconds(s)!;
   // Quedan 560 a 2/s = 280 s.
@@ -184,7 +184,7 @@ test("velocidad en archivos y bytes por segundo de la etapa", () => {
   }
   assert.ok(Math.abs(s.filesPerSec! - 5) < 1e-9);
   assert.ok(Math.abs(s.bytesPerSec! - 5_000_000) < 1e-6);
-  // Sin bytes informados no hay MB/s.
+  // Without reported bytes there is no MB/s.
   const t = newEta();
   for (let i = 0; i <= 3; i++) observe(t, ev({ done: i, total: 10 }), i * 1000);
   assert.equal(t.bytesPerSec, null);
@@ -221,18 +221,18 @@ test("formato humano del tiempo restante", () => {
 test("el texto mostrado no salta con variaciones pequeñas", () => {
   const s = steady(10, 20); // ~80 s, redondeado a 1 min
   const first = shownRemaining(s, 20_000)!;
-  // Simula estimaciones algo distintas: el valor mostrado se mantiene.
+  // Simulates slightly different estimates: the displayed value is kept.
   s.rate = s.rate! * 1.1;
   assert.equal(shownRemaining(s, 25_000), first);
-  // Un cambio grande sí lo actualiza.
+  // A big change does update it.
   s.rate = s.rate! / 4;
   assert.notEqual(shownRemaining(s, 26_000), first);
 });
 
 test("el valor mostrado se renueva cada minuto aunque la estimación sea pareja", () => {
-  const s = steady(1, 30); // 1 de 1000 por segundo: ~970 s
+  const s = steady(1, 30); // 1 of 1000 per second: ~970 s
   const first = shownRemaining(s, 30_000)!;
-  s.progress = 0.2; // avanzó, pero menos del 20 % de cambio en el tramo
+  s.progress = 0.2; // it advanced, but less than 20 % change in the bracket
   s.rate = 0.001 / 1000;
   const mid = shownRemaining(s, 50_000);
   assert.equal(mid, first);
@@ -291,18 +291,18 @@ test("con tiempo suficiente pero pocas muestras sigue calculando", () => {
 test("un cambio de tramo pequeño no cambia el texto mostrado", () => {
   const s = newEta();
   Object.assign(s, { workedMs: 60_000, samples: 10, progress: 0.5 });
-  // Restan 0,5 de avance: 40 min → rate = 0,5 / (40 min en ms).
+  // 0.5 of progress remains: 40 min → rate = 0.5 / (40 min in ms).
   s.rate = 0.5 / (40 * 60_000);
   assert.equal(shownRemaining(s, 100_000), 40 * 60);
-  // Ahora la estimación es 43 min (tramo de 45): diferencia del 12,5 %, se mantiene.
+  // Now the estimate is 43 min (bracket of 45): a difference of 12.5 %, it is kept.
   s.rate = 0.5 / (43 * 60_000);
   assert.equal(shownRemaining(s, 110_000), 40 * 60);
-  // A 55 min la diferencia supera el 20 %: se actualiza.
+  // At 55 min the difference exceeds 20 %: it is updated.
   s.rate = 0.5 / (55 * 60_000);
   assert.equal(shownRemaining(s, 120_000), 55 * 60);
 });
 
-// ---------------------------------------------------------------- pausa explícita (ADR-0017)
+// ---------------------------------------------------------------- explicit pause (ADR-0017)
 
 test("en pausa explícita no hay tiempo restante y el texto lo dice", () => {
   const s = steady(10, 20);
@@ -319,7 +319,7 @@ test("el tiempo en pausa no cuenta como trabajo ni como transcurrido", () => {
   const s = steady(10, 20);
   const worked = s.workedMs;
   observe(s, ev({ done: 200, total: 1000, paused: true }), 20_000);
-  // Una pausa corta (menos que el hueco que ya se trata como pausa) tampoco cuenta.
+  // A short pause (less than the gap already treated as a pause) does not count either.
   observe(s, ev({ done: 200, total: 1000, paused: true }), 25_000);
   assert.equal(etaView(s, 29_000).elapsedText, "20 s", "el transcurrido se congela en pausa");
   observe(s, ev({ done: 200, total: 1000 }), 29_000);

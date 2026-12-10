@@ -1,5 +1,5 @@
-//! Avance por bytes de punta a punta: ejecutar, deshacer, preparar y eliminar clones
-//! informan bytes que nunca retroceden y terminan exactamente en el total.
+//! End-to-end progress by bytes: executing, undoing, staging and deleting clones
+//! report bytes that never go backwards and end exactly at the total.
 
 mod e2e_support;
 
@@ -11,7 +11,7 @@ use acervo_core::platform::StdFs;
 use acervo_core::release::{release_candidates, release_delete, release_stage, ReleaseClass};
 use e2e_support::*;
 
-/// Revisa los eventos de una etapa y devuelve su total de bytes.
+/// Reviews the events of a stage and returns its byte total.
 fn check(events: &[Progress], stage: &str) -> u64 {
     let ev: Vec<&Progress> = events.iter().filter(|p| p.stage == stage).collect();
     assert!(!ev.is_empty(), "sin eventos de {stage}");
@@ -60,7 +60,7 @@ fn every_long_job_reports_bytes_up_to_its_total() {
     release_delete(&w.lib, staged.release_batch_id, staged.staged, &StdFs, &rec, &cancel).unwrap();
     assert_eq!(check(&events.borrow(), "delete"), cand_bytes);
 
-    // Deshacer una importación nueva (sin clones preparados) también informa bytes.
+    // Undoing a new import (without staged clones) also reports bytes.
     let w2 = World::new();
     let roots2 = build_world(&w2);
     let d2 = PlanDecisions { policy: preset("mejor"), ..Default::default() };

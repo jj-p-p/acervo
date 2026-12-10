@@ -206,7 +206,7 @@ function buildDb(): Db {
     const rel = `${category === "screenshot" ? "Capturas/" : ""}${folder}${stem}.${ext}`;
     const original = cam?.make === "Sony"
       ? `E:\\DCIM\\100MSDCF\\DSC0${String(1000 + i).slice(-4)}.${ext.toUpperCase()}`
-      : `C:\\Users\\kakas\\Pictures\\Respaldo teléfono\\IMG_${String(i).padStart(4, "0")}.${ext}`;
+      : `C:\\Users\\usuario\\Pictures\\Respaldo teléfono\\IMG_${String(i).padStart(4, "0")}.${ext}`;
     const id = db.nextItem++;
     const itemTags = tags.filter(() => rng() < 0.12);
     db.items.push({
@@ -289,7 +289,7 @@ function buildDb(): Db {
   }
   db.batches.push({
     id: 1, kind: "import", mode: "copy", startedAt: "2026-10-20 09:41:12", finishedAt: "2026-10-20 10:02:55",
-    state: "done", items: 3000, sources: ["E:\\DCIM", "C:\\Users\\kakas\\Pictures\\Respaldo teléfono"], itemIds: [],
+    state: "done", items: 3000, sources: ["E:\\DCIM", "C:\\Users\\usuario\\Pictures\\Respaldo teléfono"], itemIds: [],
   });
   return db;
 }
@@ -772,7 +772,7 @@ export function createMockBackend(): { backend: Backend; urls: MediaUrls } {
     },
     pickFolder: async (title) => window.prompt(`${title} (ruta)`, "D:\\Acervo") || null,
     pickFolders: async (title) => {
-      const r = window.prompt(`${title} (rutas separadas por ;)`, "E:\\;C:\\Users\\kakas\\Pictures");
+      const r = window.prompt(`${title} (rutas separadas por ;)`, "E:\\;C:\\Users\\usuario\\Pictures");
       return r ? r.split(";").map((s) => s.trim()).filter(Boolean) : [];
     },
     settingsGet: async () => ({ ...settings }),

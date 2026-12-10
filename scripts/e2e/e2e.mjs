@@ -16,7 +16,11 @@ const log = [];
 let failures = 0;
 // Text that comes from the app (console errors, exception messages) is kept on one line, so it
 // cannot forge extra lines in the report.
-const oneLine = (s) => String(s).replace(/[\r\n\u2028\u2029]+/g, " | ");
+// Each run of line breaks becomes a visible " | " marker, then the breaks themselves are removed.
+const oneLine = (s) =>
+  String(s)
+    .replace(/(?:\r\n|[\r\n\u2028\u2029])+/g, " | \n")
+    .replace(/\n/g, "");
 // Every report line goes through here, so nothing that came from the app can add lines.
 const record = (line) => log.push(oneLine(line));
 const ok = (cond, msg) => {

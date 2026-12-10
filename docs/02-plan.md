@@ -129,5 +129,5 @@ change it: it notes it in its report and main decides.
 | Pure plan (sizes, scaler, RTX minimum, estimates, names) in `acervo-core::enhance` | Unit tests green. |
 | D3D11 chain with RTX/Intel super-resolution, deinterlacing and noise (`acervo-win::enhance`) | Integration test: the requested size comes out with audio and super-resolution acts on the RTX. |
 | `enhanced` version with journal, recovery and undo (`acervo-core::derived`, schema v5) | `exec_derived` and the end-to-end test green; original byte for byte equal. |
-| Long-running `video_enhance` job and `Mejorar calidad` (Improve quality) dialog in the viewer and selection | `pnpm test` and `pnpm build` green; manual verification 8. |
+| Long-running `video_enhance` job and `Mejorar calidad` (Improve quality) dialog in the viewer and selection | `pnpm test` and `pnpm build` green; manual verification 9. |
 | ONNX model stage (Real-ESRGAN realesr-general-x4v3) | Pending approval of the model export. |

@@ -1,203 +1,207 @@
-# ADR-0022: mejorar la calidad de videos
+# ADR-0022: improving video quality
 
-Estado: aceptada. Fecha: 2026-10-29. Complementa ADR-0007, ADR-0016 y ADR-0021.
+Status: accepted. Date: 2026-10-29. Complements ADR-0007, ADR-0016 and ADR-0021.
 
-## Contexto
+## Context
 
-La biblioteca tiene muchos videos antiguos: MTS, AVI y MPG de cámaras de video (576i y 1080i
-entrelazados) y 3GP/MP4 de teléfonos viejos (de 176x144 a 720x576), con ruido. El usuario
-quiere una opción para mejorarlos. Su equipo tiene una NVIDIA GeForce RTX 5060 (controlador
-32.0.16.2101).
+The library has many old videos: MTS, AVI and MPG from camcorders (576i and 1080i interlaced)
+and 3GP/MP4 from old phones (from 176x144 to 720x576), with noise. The user wants an option to
+improve them. Their machine has an NVIDIA GeForce RTX 5060 (driver 32.0.16.2101).
 
-Restricciones: sin dependencias nuevas (ni crates, ni paquetes npm, ni FFmpeg, ni descargas
-de modelos), local, y los originales nunca se modifican. Ya usamos Media Foundation para leer
-y codificar (ADR-0021) y el crate `windows` expone Direct3D 11.
+Constraints: no new dependencies (no crates, no npm packages, no FFmpeg, no model downloads),
+local, and the originals are never modified. We already use Media Foundation to read and
+encode (ADR-0021) and the `windows` crate exposes Direct3D 11.
 
-## Decisión
+## Decision
 
-### 1. La cadena de mejora
+### 1. The enhancement chain
 
 ```
-Media Foundation (lector)  ->  NV12 en memoria, al tamaño codificado, ya girado
-  -> GPU: etapa 1 ... etapa N (textura a textura, D3D11)
-  -> NV12 en memoria  ->  codificador H.264 o HEVC de Media Foundation (hardware si hay) + AAC
+Media Foundation (reader)  ->  NV12 in memory, at the encoded size, already rotated
+  -> GPU: stage 1 ... stage N (texture to texture, D3D11)
+  -> NV12 in memory  ->  Media Foundation H.264 or HEVC encoder (hardware if available) + AAC
 ```
 
-- El lector usa el procesador de video de Media Foundation solo para convertir el formato
-  del decodificador a NV12 y girar (rotación del MP4); **no escala ni desentrelaza**: los
-  campos llegan intactos, con la relación de aspecto del píxel del original.
-- Cada **etapa** implementa `acervo_win::enhance::EnhanceStage` (`process(&GpuFrame) ->
-  GpuFrame`, más dos consultas opcionales sobre la superresolución). El plan
-  (`acervo_core::enhance::plan`, lógica pura y probada) dice qué etapas hay
-  (`Stage::VideoProcessor` o `Stage::Model`) y `build_chain` las arma.
-- La salida es NV12 BT.709 de rango limitado; el códec declara primarios, matriz y
-  transferencia BT.709. La entrada SD (576 líneas o menos) se toma como BT.601.
-- Audio: el mismo camino que la copia compatible (PCM a AAC 128 kb/s). Si el audio no se
-  puede convertir, el video queda sin audio en vez de no existir.
-- Vigilancia: corre en un hilo propio con el mismo vigía que la copia compatible
-  (`transcode::watched`): 60 s sin avanzar es colgado; cancelar no espera más de 5 s.
+- The reader uses Media Foundation's video processor only to convert the decoder's format to
+  NV12 and rotate (MP4 rotation); it **neither scales nor deinterlaces**: the fields arrive
+  intact, with the original's pixel aspect ratio.
+- Each **stage** implements `acervo_win::enhance::EnhanceStage` (`process(&GpuFrame) ->
+  GpuFrame`, plus two optional queries about super-resolution). The plan
+  (`acervo_core::enhance::plan`, pure and tested logic) says which stages there are
+  (`Stage::VideoProcessor` or `Stage::Model`) and `build_chain` assembles them.
+- The output is limited-range BT.709 NV12; the codec declares BT.709 primaries, matrix and
+  transfer. SD input (576 lines or fewer) is taken as BT.601.
+- Audio: the same path as the compatible copy (PCM to AAC 128 kb/s). If the audio cannot be
+  converted, the video is left without audio instead of not existing.
+- Watchdog: it runs on its own thread with the same watcher as the compatible copy
+  (`transcode::watched`): 60 s without advancing is a hang; cancelling waits no more than 5 s.
 
-### 2. Procesador de video D3D11 y superresolución RTX
+### 2. D3D11 video processor and RTX super-resolution
 
-`VideoProcessorStage` usa `ID3D11VideoProcessor` en la GPU de alto rendimiento
+`VideoProcessorStage` uses `ID3D11VideoProcessor` on the high-performance GPU
 (`EnumAdapterByGpuPreference`):
 
-- **Desentrelazado**: se elige el índice de conversión con el mejor desentrelazado que ofrece
-  el controlador (compensación de movimiento, adaptativo, bob o mezcla) y se le pasan los
-  cuadros anteriores que pide (`PastFrames`, hasta 4; la etapa guarda copias propias). El
-  orden de campos sale de cada muestra (`MFSampleExtension_Interlaced` y
-  `BottomFieldFirst`) o, si no lo dice, del tipo (`MF_MT_INTERLACE_MODE`). Un cuadro por cada
-  cuadro de entrada (25p desde 50i): duplicar la cadencia queda para después.
-- **Reducción de ruido**: filtro `NOISE_REDUCTION` si `FilterCaps` lo ofrece. "Suave" es el
-  valor por defecto del controlador y "fuerte" el punto medio entre ese y el máximo
+- **Deinterlacing**: the conversion index with the best deinterlacing the driver offers is
+  chosen (motion compensation, adaptive, bob or blend) and the previous frames it asks for are
+  passed (`PastFrames`, up to 4; the stage keeps its own copies). The field order comes from
+  each sample (`MFSampleExtension_Interlaced` and `BottomFieldFirst`) or, if it does not say,
+  from the type (`MF_MT_INTERLACE_MODE`). One frame per input frame (25p from 50i): doubling
+  the cadence is left for later.
+- **Noise reduction**: `NOISE_REDUCTION` filter if `FilterCaps` offers it. "Suave" (Soft) is
+  the driver's default value and "fuerte" (Strong) the midpoint between that and the maximum
   (`enhance::filter_level`).
-- **Escalado**: del rectángulo codificado al tamaño de salida (la proporción del píxel se
-  corrige aquí). Procesamiento automático del controlador apagado: solo se aplica lo pedido.
-- **RTX Video Super Resolution**: `VideoProcessorSetStreamExtension` con el GUID
-  `{D43CE1B3-1F4B-48AC-BAEE-C3C25375E6F7}` y la estructura `{version 1, method 2, enable 1}`
-  (la misma que usan Chromium, mpv y VLC). Solo actúa al agrandar.
-- **Intel**: extensión VPE `{EDD1D4B9-8659-4CBC-A4D6-9831A2163AC3}` (versión 3, modo
-  preproceso, escalado de superresolución). **Sin probar en hardware Intel**: si el
-  controlador la rechaza, se usa el escalado común y se informa.
+- **Scaling**: from the encoded rectangle to the output size (the pixel aspect ratio is
+  corrected here). The driver's automatic processing is off: only what was requested is
+  applied.
+- **RTX Video Super Resolution**: `VideoProcessorSetStreamExtension` with the GUID
+  `{D43CE1B3-1F4B-48AC-BAEE-C3C25375E6F7}` and the structure `{version 1, method 2, enable 1}`
+  (the same one used by Chromium, mpv and VLC). It only acts when enlarging.
+- **Intel**: VPE extension `{EDD1D4B9-8659-4CBC-A4D6-9831A2163AC3}` (version 3, preprocessing
+  mode, super-resolution scaling). **Not tested on Intel hardware**: if the driver rejects it,
+  the common scaling is used and it is reported.
 
-**Medido en este equipo** (RTX 5060, controlador 32.0.16.2101, prueba
+**Measured on this machine** (RTX 5060, driver 32.0.16.2101, test
 `rtx_super_resolution_acts_from_the_measured_minimum_input`):
 
-- El controlador acepta la extensión y la superresolución actúa con salida NV12 (no hace falta
-  pasar por RGB): el cuadro sale distinto del escalado común (diferencia media de luma de 7 a
-  9 niveles con un patrón de prueba).
-- **Solo actúa con entradas de al menos unos 172 800 píxeles** (480x360 y 640x352 sí; 480x352,
-  640x240, 352x288 y 320x240 salen idénticos al escalado común). NVIDIA no lo documenta. Por eso,
-  si el video es más chico (`RTX_VSR_MIN_PIXELS`), el plan agrega una etapa previa que lo
-  agranda con el escalado común hasta ese mínimo (con desentrelazado y ruido) y la
-  superresolución trabaja después sobre esa imagen (`enhance::vsr_input_size`). Si ni así
-  queda margen para agrandar (176x144 al doble), se usa el escalado común y se explica.
-- Con un 320x240 llevado a 1440x1080 (prueba de integración), la etapa previa a 480x360 hace
-  que la superresolución actúe (diferencia medida 2,97).
+- The driver accepts the extension and super-resolution acts with NV12 output (there is no
+  need to go through RGB): the frame comes out different from the common scaling (mean luma
+  difference of 7 to 9 levels with a test pattern).
+- **It only acts with inputs of at least about 172,800 pixels** (480x360 and 640x352 yes;
+  480x352, 640x240, 352x288 and 320x240 come out identical to the common scaling). NVIDIA does
+  not document this. Therefore, if the video is smaller (`RTX_VSR_MIN_PIXELS`), the plan adds
+  a preliminary stage that enlarges it with the common scaling up to that minimum (with
+  deinterlacing and noise) and super-resolution then works on that image
+  (`enhance::vsr_input_size`). If even so there is no room to enlarge (176x144 at double), the
+  common scaling is used and this is explained.
+- With a 320x240 taken to 1440x1080 (integration test), the preliminary stage at 480x360 makes
+  super-resolution act (measured difference 2.97).
 
-**Comprobación por video**: aceptar la extensión no garantiza que actúe (por ejemplo, con la
-"Mejora de video RTX: superresolución" apagada en el panel de NVIDIA). Además, **el controlador
-la aplica a un solo video a la vez**: medido con dos mejoras simultáneas, una actúa y la otra
-sale igual al escalado común. Un video reproducido a la vez en otra app (o en el visor, si
-WebView2 usa la superresolución) puede quitársela a la mejora. Por eso, en el tercer cuadro y
-luego uno de cada 300 se procesa la misma entrada con un procesador gemelo sin la extensión y
-se comparan las salidas (`mean_abs_diff > 0,05`); se informa el mayor efecto medido (un cuadro
-negro o liso da 0 aunque actúe). El informe y el registro dicen si la superresolución actuó; si no,
-la interfaz sugiere revisar el panel de NVIDIA.
+**Per-video check**: accepting the extension does not guarantee that it acts (for example, with
+"RTX video enhancement: super resolution" turned off in the NVIDIA panel). In addition, **the
+driver applies it to a single video at a time**: measured with two simultaneous enhancements,
+one acts and the other comes out equal to the common scaling. A video playing at the same time
+in another app (or in the viewer, if WebView2 uses super-resolution) can take it away from the
+enhancement. Therefore, at the third frame and then one in every 300, the same input is
+processed with a twin processor without the extension and the outputs are compared
+(`mean_abs_diff > 0.05`); the largest measured effect is reported (a black or flat frame gives
+0 even if it acts). The report and the log say whether super-resolution acted; if not, the
+interface suggests checking the NVIDIA panel.
 
-### 3. Sin superresolución
+### 3. Without super-resolution
 
-Si el equipo no la tiene (GPU AMD, NVIDIA anterior a RTX 20, controlador viejo) o el usuario
-la apaga, la cadena es la misma con el escalado del controlador. Sin procesador de video D3D11
-no se ofrece la mejora. Sin codificador HEVC se usa H.264. Cada caída queda en las notas del
-plan, que la interfaz muestra antes de empezar.
+If the machine does not have it (AMD GPU, NVIDIA older than RTX 20, old driver) or the user
+turns it off, the chain is the same with the driver's scaling. Without a D3D11 video processor
+the enhancement is not offered. Without an HEVC encoder, H.264 is used. Each fallback is noted
+in the plan's notes, which the interface shows before starting.
 
-### 4. Lugar para un modelo ONNX (pendiente)
+### 4. Place for an ONNX model (pending)
 
-`Upscaler::Model { name, factor }` y `Stage::Model` ya existen en el contrato; `build_chain`
-devuelve "todavía no está disponible". El plan previsto:
+`Upscaler::Model { name, factor }` and `Stage::Model` already exist in the contract;
+`build_chain` returns "todavía no está disponible" (not yet available). The planned approach:
 
-- Modelo: **Real-ESRGAN realesr-general-x4v3** (licencia BSD-3), x4, liviano para video.
-- Exportación a ONNX por nosotros a partir de los pesos oficiales, cargándolos con
-  `torch.load(..., weights_only=True)` en un entorno aislado de `uv` con `exclude-newer` y
-  bloqueo con hashes; se versiona el `.onnx` con su hash y su licencia en
-  `THIRD-PARTY-NOTICES.md`. **Pendiente de aprobación del usuario** (descarga de pesos y
-  dependencias de Python solo para exportar, nunca en la app).
-- Ejecución con Windows ML en la GPU, como el reconocimiento de caras (`ml.rs`): una etapa
-  `ModelStage` que recibe la textura (tras desentrelazar y reducir ruido en una primera etapa
-  del procesador de video, sin escalar), la pasa a tensor RGB, ejecuta el modelo por mosaicos
-  y deja una textura x4 que una última etapa del procesador de video lleva al tamaño de salida
-  y a NV12. Nada más de la cadena cambia.
+- Model: **Real-ESRGAN realesr-general-x4v3** (BSD-3 license), x4, light enough for video.
+- Export to ONNX done by us from the official weights, loading them with
+  `torch.load(..., weights_only=True)` in an isolated `uv` environment with `exclude-newer`
+  and hash locking; the `.onnx` is versioned with its hash and its license in
+  `THIRD-PARTY-NOTICES.md`. **Pending the user's approval** (download of weights and Python
+  dependencies only to export, never in the app).
+- Execution with Windows ML on the GPU, like face recognition (`ml.rs`): a `ModelStage` that
+  receives the texture (after deinterlacing and noise reduction in a first video processor
+  stage, without scaling), passes it to an RGB tensor, runs the model by tiles and leaves an
+  x4 texture that a last video processor stage takes to the output size and to NV12. Nothing
+  else in the chain changes.
 
-### 5. El resultado es una versión del original
+### 5. The result is a version of the original
 
-- Nuevo tipo de versión `enhanced` (ADR-0016), etiqueta **"mejorada"**:
-  `2008/05/2008-05-10 14.00.00 (mejorada).mp4`, `(mejorada 2)`… junto a la raíz del maestro
-  de la familia. Si el original no tenía familia, se crea una con él como maestro. Nunca es
-  maestro ni clon (`RetentionPolicy::rule(Enhanced) = always`), y un ajuste de fecha de la
-  familia la renombra con su etiqueta.
-- Hereda del original fecha, categoría, cámara, lugar, calificación, favorito, descripción y
-  etiquetas; tamaño y duración son los de la salida. No se buscan caras en ella
-  (`faces_state = 1`): serían las mismas del original.
-- **Diario** (ADR-0007), módulo `acervo_core::derived`: lote `enhance`, operación `generate`
-  `pending` antes de tocar el disco; el archivo se escribe como `<destino>.acervo-parcial`; se
-  lleva al disco físico, se calcula su BLAKE3, se registran el ítem (pendiente) y la familia,
-  se renombra sin reemplazar y se cierra el diario con el ítem visible. Si algo falla, el
-  parcial se elimina por la salvaguarda y la operación queda `failed`.
-- **Recuperación**: una `generate` pendiente se completa si el destino tiene el hash del
-  diario (el hash se registra antes de renombrar); si no, se elimina el parcial y el ítem.
-- **Deshacer** el lote quita cada archivo generado solo si su contenido sigue siendo el del
-  diario y el original sigue en su lugar (`OwnFile::Generated`); el original del que salió
-  nunca se toca. La familia creada para la mejora se deshace. Una importación no se puede
-  deshacer antes que las mejoras de sus videos.
-- **Esquema v5**: las restricciones `CHECK` de `items.version_kind`, `batches.kind` y
-  `ops.kind` se amplían con el procedimiento documentado de SQLite (`writable_schema`,
-  sección 7 de "ALTER TABLE"): se reescribe el SQL de las tres tablas, se sube
-  `schema_version` y se exige `integrity_check = ok`, en la transacción de la migración. Una
-  base con un esquema inesperado no se migra.
+- New version type `enhanced` (ADR-0016), label **"mejorada"** (enhanced):
+  `2008/05/2008-05-10 14.00.00 (mejorada).mp4`, `(mejorada 2)`... next to the stem of the
+  family's master. If the original had no family, one is created with it as master. It is
+  never a master or a clone (`RetentionPolicy::rule(Enhanced) = always`), and a date
+  adjustment of the family renames it with its label.
+- It inherits from the original date, category, camera, place, rating, favorite, description
+  and tags; size and duration are those of the output. Faces are not searched in it
+  (`faces_state = 1`): they would be the same as the original's.
+- **Journal** (ADR-0007), module `acervo_core::derived`: `enhance` batch, `generate`
+  operation `pending` before touching the disk; the file is written as
+  `<destination>.acervo-parcial`; it is flushed to the physical disk, its BLAKE3 is computed,
+  the item (pending) and the family are recorded, it is renamed without replacing and the
+  journal is closed with the item visible. If anything fails, the partial is deleted by the
+  safeguard and the operation is left `failed`.
+- **Recovery**: a pending `generate` is completed if the destination has the journal's hash
+  (the hash is recorded before renaming); otherwise, the partial and the item are deleted.
+- **Undoing** the batch removes each generated file only if its content is still the
+  journal's and the original is still in its place (`OwnFile::Generated`); the original it came
+  from is never touched. The family created for the enhancement is undone. An import cannot be
+  undone before the enhancements of its videos.
+- **Schema v5**: the `CHECK` constraints of `items.version_kind`, `batches.kind` and `ops.kind`
+  are widened with SQLite's documented procedure (`writable_schema`, section 7 of "ALTER
+  TABLE"): the SQL of the three tables is rewritten, `schema_version` is raised and
+  `integrity_check = ok` is required, within the migration transaction. A database with an
+  unexpected schema is not migrated.
 
-### 6. El trabajo
+### 6. The job
 
-- `video_enhance { ids, options }` es un trabajo largo (uno a la vez, como importar): un lote,
-  de a un video, con avance (fracción del video actual sobre el total de bytes de origen),
-  **pausa entre videos**, cancelación (detiene el video en curso sin dejar archivos) y
-  registro de actividad (`job = "enhance"`). Comprueba espacio libre (lo estimado más el margen
-  de 1 GB de la importación).
-- `video_enhance_preview` sondea cada video y devuelve el plan (tamaños, desentrelazado,
-  escalador, notas y tamaño estimado) y las capacidades del equipo
-  (`video_enhance_caps`, sondeadas una vez por sesión).
-- Opciones: tamaño (el doble, hasta 1080p, hasta 4K; nunca se reduce salvo por encima de 4K),
-  H.264 (por defecto) o HEVC, desentrelazar, reducir ruido (no, suave, fuerte) y usar la
-  superresolución. Tasa de bits: 0,12 bits por píxel y cuadro en H.264 y 0,08 en HEVC, entre 2
-  y 40 Mb/s (1080p30 en H.264, unos 7,5 Mb/s).
+- `video_enhance { ids, options }` is a long job (one at a time, like import): one batch, one
+  video at a time, with progress (fraction of the current video over the total source bytes),
+  **pause between videos**, cancellation (it stops the video in progress without leaving
+  files) and activity log (`job = "enhance"`). It checks free space (the estimate plus
+  import's 1 GB margin).
+- `video_enhance_preview` probes each video and returns the plan (sizes, deinterlacing, scaler,
+  notes and estimated size) and the machine's capabilities (`video_enhance_caps`, probed once
+  per session).
+- Options: size (double, up to 1080p, up to 4K; it is never reduced except above 4K), H.264
+  (default) or HEVC, deinterlace, reduce noise (no, soft, strong) and use super-resolution.
+  Bit rate: 0.12 bits per pixel per frame in H.264 and 0.08 in HEVC, between 2 and 40 Mb/s
+  (1080p30 in H.264, about 7.5 Mb/s).
 
-### 7. Interfaz
+### 7. Interface
 
-"Mejorar calidad" en el panel del visor (videos) y en la barra de selección de la biblioteca.
-El diálogo muestra qué ofrece el equipo, la vista previa por video y, al empezar, el avance,
-Pausar/Cancelar y el registro. Al terminar en el visor se abre la versión mejorada; la lista
-"Versiones de esta toma" permite pasar al original y compararlos. El Historial muestra el lote
-"Mejora de videos" con su deshacer.
+"Mejorar calidad" (Improve quality) in the viewer panel (videos) and in the library's
+selection bar. The dialog shows what the machine offers, the per-video preview and, once
+started, the progress, Pause/Cancel (`Pausar`/`Cancelar`) and the log. When finished in the
+viewer, the enhanced version opens; the "Versiones de esta toma" (Versions of this shot) list
+allows switching to the original and comparing them. History shows the "Mejora de videos"
+(Video enhancement) batch with its undo.
 
-## Límites conocidos
+## Known limits
 
-- La cadencia no se duplica al desentrelazar (50i sale 25p).
-- La superresolución RTX necesita el ajuste del panel de NVIDIA y no actúa por debajo de unos
-  480x360 (de ahí la etapa previa); la calidad final con entradas muy chicas es limitada.
-- La superresolución RTX se aplica a un solo video a la vez en todo el equipo; las pruebas de
-  integración que la usan corren de a una.
-- La extensión de Intel no está probada en hardware Intel.
-- Subtítulos, pistas extra y metadatos del contenedor no se copian (la fecha y el resto quedan
-  en la base y en el `.xmp`).
-- Un `.xmp` creado al editar la versión mejorada no se elimina al deshacer (como en una
-  importación).
-- Los cuadros pasan por memoria entre la GPU y el codificador; con D3D compartido entre lector,
-  procesador y codificador sería más rápido (mejora futura).
-- La migración v5 la comparte cualquier otra pista que cambie el esquema: al integrar, las
-  migraciones se numeran en orden.
+- The cadence is not doubled when deinterlacing (50i comes out 25p).
+- RTX super-resolution needs the NVIDIA panel setting and does not act below about 480x360
+  (hence the preliminary stage); the final quality with very small inputs is limited.
+- RTX super-resolution is applied to a single video at a time across the whole machine; the
+  integration tests that use it run one at a time.
+- The Intel extension is not tested on Intel hardware.
+- Subtitles, extra tracks and container metadata are not copied (the date and the rest remain
+  in the database and in the `.xmp`).
+- An `.xmp` created when editing the enhanced version is not deleted on undo (as in an
+  import).
+- Frames pass through memory between the GPU and the encoder; with D3D shared between reader,
+  processor and encoder it would be faster (future improvement).
+- The v5 migration is shared with any other track that changes the schema: when integrating,
+  the migrations are numbered in order.
 
-## Pruebas
+## Tests
 
-- `acervo-core::enhance` (unitarias): tamaño de presentación, tamaño de salida (cajas,
-  vertical, el doble, tope 4K, nunca reducir), elección del escalador, mínimo de RTX y etapa
-  previa, plan con caídas y notas, tasa de bits, tamaño estimado, niveles de ruido, métrica de
-  efecto, nombres `(mejorada N)` y forma de las opciones de la interfaz.
-- `acervo-core::db`: migración v5 sobre una base v4 con datos (amplía, conserva, sigue
-  rechazando valores ajenos, integridad) y negativa ante un esquema inesperado.
-- `acervo-core/tests/exec_derived.rs`: versión en la familia con herencia de datos y
-  etiquetas, deshacer exacto (instantánea byte a byte), nombres ocupados por archivos ajenos,
-  solo videos, orden de deshacer frente a la importación, conservar lo cambiado o sin
-  original, abandono y falla de renombre sin rastros, recuperación que descarta o completa, y
-  ajuste de fecha con la etiqueta.
-- `acervo-win/tests/enhance.rs` (integración, con límite de tiempo): capacidades del equipo;
-  320x240 a 1440x1080 H.264 con audio, duración y original intacto, exigiendo que la
-  superresolución actúe si el controlador la acepta; escalado común sin medición; HEVC;
-  cancelar sin salida y avance que no retrocede; basura que falla rápido; desentrelazado que
-  elimina el peine de un cuadro sintético; mínimo de RTX medido; y de punta a punta en una
-  biblioteca temporal (mejorar, versión, deshacer, original idéntico). Sin GPU o sin
-  codificadores, dice "OMITIDA".
-- `src-tauri`: avance total, pedidos sin repetir y con tope, línea del registro.
-- `src/lib/enhance.test.ts`: textos del diálogo (capacidades, plan, totales, resultado) y
-  etiqueta de la versión.
+- `acervo-core::enhance` (unit): presentation size, output size (boxes, vertical, double, 4K
+  cap, never reduce), scaler choice, RTX minimum and preliminary stage, plan with fallbacks
+  and notes, bit rate, estimated size, noise levels, effect metric, `(mejorada N)` names and
+  the shape of the interface options.
+- `acervo-core::db`: v5 migration on a v4 database with data (widens, preserves, still rejects
+  foreign values, integrity) and a negative test for an unexpected schema.
+- `acervo-core/tests/exec_derived.rs`: version in the family with data and tag inheritance,
+  exact undo (byte-by-byte snapshot), names taken by foreign files, videos only, undo order
+  relative to the import, keeping what changed or has no original, abandonment and rename
+  failure without traces, recovery that discards or completes, and date adjustment with the
+  label.
+- `acervo-win/tests/enhance.rs` (integration, with a time limit): machine capabilities;
+  320x240 to 1440x1080 H.264 with audio, duration and intact original, requiring
+  super-resolution to act if the driver accepts it; common scaling without measurement; HEVC;
+  cancelling without output and progress that does not go backwards; garbage that fails fast;
+  deinterlacing that removes the combing from a synthetic frame; measured RTX minimum; and end
+  to end in a temporary library (enhance, version, undo, identical original). Without a GPU or
+  without encoders, it says "OMITIDA" (skipped).
+- `src-tauri`: total progress, requests without repeats and with a cap, log line.
+- `src/lib/enhance.test.ts`: dialog texts (capabilities, plan, totals, result) and version
+  label.
 
-Verificación manual: `docs/03-verificacion-manual.md`, sección 8.
+Manual verification: `docs/03-verificacion-manual.md`, section 9.

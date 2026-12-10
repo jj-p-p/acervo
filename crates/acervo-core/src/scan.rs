@@ -26,19 +26,17 @@ pub struct ScanResult {
     pub errors: Vec<(PathBuf, String)>,
 }
 
-pub const IMAGE_EXTS: &[&str] = &[
-    "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "dib", "tif", "tiff", "webp", "heic", "heif",
-    "hif", "avif", "jxl",
-];
+pub const IMAGE_EXTS: &[&str] =
+    &["jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "dib", "tif", "tiff", "webp", "heic", "heif", "hif", "avif", "jxl"];
 
 pub const RAW_EXTS: &[&str] = &[
-    "arw", "srf", "sr2", "cr2", "cr3", "crw", "nef", "nrw", "dng", "orf", "rw2", "raf", "pef", "srw",
-    "x3f", "3fr", "iiq", "mrw", "mos", "erf", "kdc", "dcr", "rwl", "mef", "raw", "gpr",
+    "arw", "srf", "sr2", "cr2", "cr3", "crw", "nef", "nrw", "dng", "orf", "rw2", "raf", "pef", "srw", "x3f", "3fr", "iiq", "mrw", "mos",
+    "erf", "kdc", "dcr", "rwl", "mef", "raw", "gpr",
 ];
 
 pub const VIDEO_EXTS: &[&str] = &[
-    "mp4", "m4v", "mov", "qt", "mts", "m2ts", "m2t", "avi", "mkv", "wmv", "asf", "3gp", "3g2", "mpg",
-    "mpeg", "mpe", "webm", "flv", "mod", "tod",
+    "mp4", "m4v", "mov", "qt", "mts", "m2ts", "m2t", "avi", "mkv", "wmv", "asf", "3gp", "3g2", "mpg", "mpeg", "mpe", "webm", "flv", "mod",
+    "tod",
 ];
 
 /// Classification by extension (without dot, any case).
@@ -223,10 +221,7 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
             // A name that is not valid Unicode cannot be stored in the journal or the database
             // without losing information: it is reported and not imported (review, finding 9).
             if path.to_str().is_none() {
-                result.errors.push((
-                    path,
-                    "el nombre tiene caracteres no válidos; renómbralo para poder importarlo".into(),
-                ));
+                result.errors.push((path, "el nombre tiene caracteres no válidos; renómbralo para poder importarlo".into()));
                 continue;
             }
             let attrs = attributes(&meta);
@@ -247,11 +242,7 @@ pub fn scan(roots: &[PathBuf], opts: &ScanOptions, progress: &dyn Fn(Progress), 
             if !seen_files.insert(path_key(&path)) {
                 continue;
             }
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase())
-                .unwrap_or_default();
+            let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
             let class = classify(&ext);
             result.files.push(SourceFile { path, size: meta.len(), mtime: mtime_unix(&meta), ext, class });
             count += 1;
@@ -286,10 +277,7 @@ mod tests {
     }
 
     fn names(r: &ScanResult, root: &Path) -> Vec<String> {
-        r.files
-            .iter()
-            .map(|f| f.path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"))
-            .collect()
+        r.files.iter().map(|f| f.path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/")).collect()
     }
 
     fn run(roots: &[PathBuf], opts: &ScanOptions) -> ScanResult {
@@ -406,12 +394,7 @@ mod tests {
         let r = t.path();
         touch(&r.join("real/1.jpg"));
         fs::create_dir_all(r.join("src")).unwrap();
-        let st = Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(r.join("src").join("junction"))
-            .arg(r.join("real"))
-            .output()
-            .unwrap();
+        let st = Command::new("cmd").args(["/C", "mklink", "/J"]).arg(r.join("src").join("junction")).arg(r.join("real")).output().unwrap();
         assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
         assert!(r.join("src/junction/1.jpg").exists());
         let res = run(&[r.join("src")], &ScanOptions::default());
@@ -432,12 +415,7 @@ mod tests {
         let lib = t.path().join("Biblioteca");
         std::fs::create_dir_all(lib.join("2019")).unwrap();
         let alias = t.path().join("Alias");
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(&alias)
-            .arg(&lib)
-            .status()
-            .unwrap();
+        let status = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&alias).arg(&lib).status().unwrap();
         assert!(status.success());
         assert!(!is_under(&alias.join("2019"), &lib), "la comparación de texto no ve el alias");
         assert!(is_under_resolved(&alias.join("2019"), &lib));

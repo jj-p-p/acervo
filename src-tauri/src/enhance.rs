@@ -210,10 +210,8 @@ pub async fn video_enhance(state: St<'_>, ids: Vec<i64>, options: EnhanceOptions
         // Sizes of the originals, for progress.
         let sizes: Vec<u64> = ids.iter().map(|&id| video_row(&lib, id).map(|r| r.1).unwrap_or(0)).collect();
         let total_bytes: u64 = sizes.iter().sum();
-        let sources: Vec<String> = ids
-            .iter()
-            .filter_map(|&id| video_row(&lib, id).ok().map(|(rel, _)| lib.abs(&rel).display().to_string()))
-            .collect();
+        let sources: Vec<String> =
+            ids.iter().filter_map(|&id| video_row(&lib, id).ok().map(|(rel, _)| lib.abs(&rel).display().to_string())).collect();
         let batch = derived::begin_batch(&lib, &sources).map_err(|e| e.to_string())?;
         report.batch_id = Some(batch);
         let mut done_bytes = 0u64;
@@ -300,7 +298,10 @@ fn enhance_one(
     // Space: the estimate plus the import's safety margin.
     if let Ok(free) = st.fs.free_space(lib.root()) {
         if free < pl.estimated_bytes.saturating_add(SPACE_MARGIN) {
-            return Err(format!("no hay espacio suficiente en el disco de la biblioteca (se necesitan unos {} MB)", pl.estimated_bytes / 1_000_000 + 1024));
+            return Err(format!(
+                "no hay espacio suficiente en el disco de la biblioteca (se necesitan unos {} MB)",
+                pl.estimated_bytes / 1_000_000 + 1024
+            ));
         }
     }
     let res = derived::reserve(lib, &st.fs, batch, id).map_err(|e| e.to_string())?;

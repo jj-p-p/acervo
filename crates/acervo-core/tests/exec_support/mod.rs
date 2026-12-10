@@ -113,11 +113,8 @@ pub struct PlanBuilder {
 
 impl PlanBuilder {
     pub fn import(&mut self, a: Analyzed, dest: &str, category: Category, date: Option<DateTime>) -> usize {
-        let action = PlanAction::Import {
-            dest_rel: dest.to_string(),
-            category,
-            date: date.map(|dt| ResolvedDate { dt, source: DateSource::Exif }),
-        };
+        let action =
+            PlanAction::Import { dest_rel: dest.to_string(), category, date: date.map(|dt| ResolvedDate { dt, source: DateSource::Exif }) };
         self.push(a, action)
     }
 
@@ -159,8 +156,7 @@ pub fn not_cancelled() -> acervo_core::model::Cancel {
 /// that number does not always correspond to the same file. Parallelism is tested in `exec_parallel`.
 pub fn run(env: &Env, b: &PlanBuilder, mode: ImportMode, fs: &dyn FsOps) -> acervo_core::execute::ImportReport {
     let src = std::slice::from_ref(&env.src);
-    acervo_core::execute::execute_with_workers(&env.lib, &b.plan, &b.analyzed, mode, src, fs, &no_progress, &not_cancelled(), 1)
-        .unwrap()
+    acervo_core::execute::execute_with_workers(&env.lib, &b.plan, &b.analyzed, mode, src, fs, &no_progress, &not_cancelled(), 1).unwrap()
 }
 
 /// Map relative path → hash of the whole tree (without `.acervo`).
@@ -496,13 +492,7 @@ impl FsOps for ParFs {
         let r = if self.fail_copy.contains(&name) {
             Err(io::Error::other("falla inyectada en la copia"))
         } else {
-            StdFs.copy_no_replace(src, dst).and_then(|()| {
-                if self.corrupt_copy.contains(&name) {
-                    flip_last_byte(dst)
-                } else {
-                    Ok(())
-                }
-            })
+            StdFs.copy_no_replace(src, dst).and_then(|()| if self.corrupt_copy.contains(&name) { flip_last_byte(dst) } else { Ok(()) })
         };
         self.event(format!("copia- {name}"));
         r

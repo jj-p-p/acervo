@@ -14,9 +14,7 @@ use std::collections::HashSet;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{
-    category_from_str, category_str, fmt_capture, now_iso, parse_capture, rel_stem, version_from_str, Error, Result,
-};
+use crate::db::{category_from_str, category_str, fmt_capture, now_iso, parse_capture, rel_stem, version_from_str, Error, Result};
 use crate::execute::Problem;
 use crate::library::{checked_rel, Library};
 use crate::model::{Category, DateTime, VersionKind};
@@ -25,9 +23,13 @@ use crate::platform::FsOps;
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DateAdjustment {
-    Shift { seconds: i64 },
+    Shift {
+        seconds: i64,
+    },
     /// "YYYY-MM-DD hh:mm:ss"
-    Set { date: String },
+    Set {
+        date: String,
+    },
     /// The date carried by the original file name (`dates::from_filename`): with time if
     /// it has one, otherwise the day at 00:00:00. In a family the master's name rules.
     FromName,
@@ -50,10 +52,7 @@ pub struct AdjustReport {
 
 /// Name stem for a date (ADR-0003): `YYYY-MM-DD hh.mm.ss`.
 pub fn base_stem(dt: &DateTime) -> String {
-    format!(
-        "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
-        dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second
-    )
+    format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02}", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 }
 
 /// Folder for a date and category.
@@ -71,10 +70,7 @@ pub fn allocate_stem(dir: &str, base: &str, taken: &HashSet<String>) -> String {
     if !taken.contains(&first.to_lowercase()) {
         return first;
     }
-    (2u32..)
-        .map(|n| format!("{dir}/{base}_{n}"))
-        .find(|s| !taken.contains(&s.to_lowercase()))
-        .expect("siempre hay un sufijo libre")
+    (2u32..).map(|n| format!("{dir}/{base}_{n}")).find(|s| !taken.contains(&s.to_lowercase())).expect("siempre hay un sufijo libre")
 }
 
 struct ItemState {
@@ -141,9 +137,7 @@ fn family_master(lib: &Library, fid: i64) -> Result<Option<ItemState>> {
 fn files_for(lib: &Library, fs: &dyn FsOps, it: &ItemState, stem: &str) -> Vec<FileMove> {
     let old_stem = rel_stem(&it.rel).to_string();
     let suffix_of = |rel: &str| -> Option<String> {
-        rel.get(..old_stem.len())
-            .filter(|p| p.eq_ignore_ascii_case(&old_stem))
-            .map(|_| rel[old_stem.len()..].to_string())
+        rel.get(..old_stem.len()).filter(|p| p.eq_ignore_ascii_case(&old_stem)).map(|_| rel[old_stem.len()..].to_string())
     };
     let mut files = Vec::new();
     let main_suffix = suffix_of(&it.rel).unwrap_or_default();
@@ -194,9 +188,7 @@ fn load_item(lib: &Library, id: i64) -> Result<Option<ItemState>> {
         return Ok(None);
     };
     let mut stmt = conn.prepare("SELECT id, rel_path FROM companions WHERE item_id = ?1 AND pending = 0 ORDER BY id")?;
-    let companions = stmt
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let companions = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(Some(ItemState {
         id,
         rel,
@@ -225,16 +217,10 @@ type NewDate = (DateTime, &'static str);
 fn new_date(item: &ItemState, adj: &DateAdjustment, now: i64) -> std::result::Result<NewDate, String> {
     let (dt, source) = match adj {
         DateAdjustment::Shift { seconds } => {
-            let current = item
-                .capture
-                .as_deref()
-                .and_then(parse_capture)
-                .ok_or("no tiene fecha; usa una fecha fija")?;
+            let current = item.capture.as_deref().and_then(parse_capture).ok_or("no tiene fecha; usa una fecha fija")?;
             (DateTime::from_unix(current.to_unix().checked_add(*seconds).ok_or("desfase fuera de rango")?), MANUAL)
         }
-        DateAdjustment::Set { date } => {
-            (parse_capture(date).ok_or("fecha inválida (se espera AAAA-MM-DD hh:mm:ss)")?, MANUAL)
-        }
+        DateAdjustment::Set { date } => (parse_capture(date).ok_or("fecha inválida (se espera AAAA-MM-DD hh:mm:ss)")?, MANUAL),
         DateAdjustment::FromName => {
             let (dt, source) = crate::dates::from_filename(&item.original_name)
                 .and_then(|n| n.resolved())
@@ -334,11 +320,7 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
     let by_name = matches!(adj, DateAdjustment::FromName);
     planned.sort_by(|a, b| {
         let (ma, mb) = (&a.0[0].0, &b.0[0].0);
-        let names = if by_name {
-            ma.original_name.to_lowercase().cmp(&mb.original_name.to_lowercase())
-        } else {
-            std::cmp::Ordering::Equal
-        };
+        let names = if by_name { ma.original_name.to_lowercase().cmp(&mb.original_name.to_lowercase()) } else { std::cmp::Ordering::Equal };
         a.1.cmp(&b.1).then(names).then_with(|| ma.rel.cmp(&mb.rel))
     });
 
@@ -372,10 +354,7 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
 
     let batch = {
         let conn = lib.db().conn();
-        conn.execute(
-            "INSERT INTO batches (kind, state, started_at) VALUES ('adjust', 'running', ?1)",
-            [now_iso()],
-        )?;
+        conn.execute("INSERT INTO batches (kind, state, started_at) VALUES ('adjust', 'running', ?1)", [now_iso()])?;
         conn.last_insert_rowid()
     };
     report.batch_id = batch;
@@ -413,10 +392,7 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
     }
 
     let state = if report.renamed == 0 && !report.problems.is_empty() { "failed" } else { "done" };
-    lib.db().conn().execute(
-        "UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3",
-        params![state, now_iso(), batch],
-    )?;
+    lib.db().conn().execute("UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3", params![state, now_iso(), batch])?;
     Ok(report)
 }
 

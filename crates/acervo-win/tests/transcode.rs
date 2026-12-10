@@ -169,9 +169,7 @@ fn set_rotation(path: &Path, deg: u32) {
 
 fn run_transcode(src: &Path, dst: &Path) -> std::io::Result<TranscodeReport> {
     let (src, dst) = (src.to_path_buf(), dst.to_path_buf());
-    within(TEST_TIMEOUT, move || {
-        transcode(&src, &dst, TranscodeOptions::default(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {}))
-    })
+    within(TEST_TIMEOUT, move || transcode(&src, &dst, TranscodeOptions::default(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {})))
 }
 
 /// Mean luma of the copy's first frame in four zones: (top, bottom, left,
@@ -192,9 +190,7 @@ fn first_frame_luma(path: &Path) -> (u32, u32, f64, f64, f64, f64) {
         loop {
             let mut flags = 0u32;
             let mut sample = None;
-            reader
-                .ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0, None, Some(&mut flags), None, Some(&mut sample))
-                .unwrap();
+            reader.ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0, None, Some(&mut flags), None, Some(&mut sample)).unwrap();
             assert_eq!(flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32, 0, "la copia no tiene cuadros");
             let Some(s) = sample else { continue };
             let buf = s.ConvertToContiguousBuffer().unwrap();
@@ -337,9 +333,8 @@ fn a_cancelled_conversion_stops_without_output() {
     let Some(src) = source(dir.path(), "c.mp4", MFVideoFormat_H264, None) else { return };
     let dst = dir.path().join("c-copia.mp4");
     let d2 = dst.clone();
-    let r = within(TEST_TIMEOUT, move || {
-        transcode(&src, &d2, TranscodeOptions::default(), Arc::new(AtomicBool::new(true)), Arc::new(|_| {}))
-    });
+    let r =
+        within(TEST_TIMEOUT, move || transcode(&src, &d2, TranscodeOptions::default(), Arc::new(AtomicBool::new(true)), Arc::new(|_| {})));
     assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
     assert!(!dst.exists());
 }

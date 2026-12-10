@@ -26,9 +26,7 @@ pub(crate) fn read_src(src: &mut dyn Src, ext: &str) -> Result<MediaMeta, MetaEr
         Format::Bmp => crate::simple::bmp(src, &mut meta)?,
         Format::Webp => crate::simple::webp(src, &mut meta)?,
         Format::Tiff => crate::tiff::parse(src, 0, Role::Main, Opts { previews: false, dims: true }, &mut meta)?,
-        Format::Raw(RawKind::TiffBased) => {
-            crate::tiff::parse(src, 0, Role::Main, Opts { previews: true, dims: true }, &mut meta)?
-        }
+        Format::Raw(RawKind::TiffBased) => crate::tiff::parse(src, 0, Role::Main, Opts { previews: true, dims: true }, &mut meta)?,
         Format::Raw(RawKind::Raf) => crate::raf::parse(src, &mut meta)?,
         Format::Raw(RawKind::Cr3) => crate::bmff::cr3(src, &mut meta)?,
         Format::Heif | Format::Avif => crate::bmff::heif(src, &mut meta)?,

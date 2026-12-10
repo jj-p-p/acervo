@@ -12,8 +12,7 @@ use acervo_core::platform::StdFs;
 use acervo_core::release::{release_candidates, release_delete, release_stage, ReleaseClass, STAGING_DIR};
 use e2e_support::*;
 
-const CLONE_CLASSES: [ReleaseClass; 4] =
-    [ReleaseClass::Duplicates, ReleaseClass::RawTwins, ReleaseClass::Exports, ReleaseClass::Resized];
+const CLONE_CLASSES: [ReleaseClass; 4] = [ReleaseClass::Duplicates, ReleaseClass::RawTwins, ReleaseClass::Exports, ReleaseClass::Resized];
 
 fn imported_world() -> (World, i64, Snap) {
     let w = World::new();
@@ -90,19 +89,17 @@ fn stage_undo_restage_and_delete_only_verified_clones() {
 
     // 3. Tamper: a staged copy of A and the master of C1 in the library.
     let snap = sources_snapshot(&w);
-    let tampered = snap
-        .keys()
-        .find(|k| k.contains(STAGING_DIR) && k.ends_with("IMG_0001.JPG"))
-        .expect("copia de A preparada")
-        .clone();
+    let tampered = snap.keys().find(|k| k.contains(STAGING_DIR) && k.ends_with("IMG_0001.JPG")).expect("copia de A preparada").clone();
     append_byte(&w.tmp.path().join(&tampered));
     append_byte(&w.lib.root().join("2018/01/2018-01-01 09.00.00.arw"));
     let staged_before_delete = sources_snapshot(&w);
     let lib_before_delete = library_files(&w);
 
     // 4. Wrong count: nothing is deleted.
-    assert!(release_delete(&w.lib, staged.release_batch_id, 7, &StdFs, &no_progress, &cancel).is_err()
-        || sources_snapshot(&w) == staged_before_delete);
+    assert!(
+        release_delete(&w.lib, staged.release_batch_id, 7, &StdFs, &no_progress, &cancel).is_err()
+            || sources_snapshot(&w) == staged_before_delete
+    );
     assert_eq!(sources_snapshot(&w), staged_before_delete, "con cantidad equivocada no se elimina nada");
 
     // 5. Delete with the correct count.

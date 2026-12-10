@@ -15,8 +15,18 @@ fn two_photos(env: &Env) -> PlanBuilder {
     let mut b = PlanBuilder::default();
     let a = env.file("tarjeta/A.JPG", b"foto a");
     let bb = env.file("tarjeta/B.JPG", b"foto b");
-    b.import(analyzed(&a, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 7))))), A, Category::Dated, Some(dt(2019, 3, 12, 18, 42, 7)));
-    b.import(analyzed(&bb, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 8))))), B, Category::Dated, Some(dt(2019, 3, 12, 18, 42, 8)));
+    b.import(
+        analyzed(&a, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 7))))),
+        A,
+        Category::Dated,
+        Some(dt(2019, 3, 12, 18, 42, 7)),
+    );
+    b.import(
+        analyzed(&bb, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 8))))),
+        B,
+        Category::Dated,
+        Some(dt(2019, 3, 12, 18, 42, 8)),
+    );
     b
 }
 
@@ -82,8 +92,17 @@ fn only_one_file_changing_job_runs_at_a_time() {
     let fs = TestFs::default();
     let report = {
         let busy = env.lib.begin_job("prueba").unwrap();
-        let e = acervo_core::execute::execute(&env.lib, &b.plan, &b.analyzed, ImportMode::Copy, std::slice::from_ref(&env.src), &fs, &no_progress, &not_cancelled())
-            .unwrap_err();
+        let e = acervo_core::execute::execute(
+            &env.lib,
+            &b.plan,
+            &b.analyzed,
+            ImportMode::Copy,
+            std::slice::from_ref(&env.src),
+            &fs,
+            &no_progress,
+            &not_cancelled(),
+        )
+        .unwrap_err();
         assert!(e.to_string().contains("otro trabajo"), "{e}");
         assert!(!env.lib.abs(A).exists(), "no se tocó nada");
         drop(busy);
@@ -107,8 +126,12 @@ struct InterleavingFs<'a> {
 }
 
 impl acervo_core::platform::FsOps for InterleavingFs<'_> {
-    fn copy_no_replace(&self, s: &std::path::Path, d: &std::path::Path) -> std::io::Result<()> { self.inner.copy_no_replace(s, d) }
-    fn rename_no_replace(&self, s: &std::path::Path, d: &std::path::Path) -> std::io::Result<()> { self.inner.rename_no_replace(s, d) }
+    fn copy_no_replace(&self, s: &std::path::Path, d: &std::path::Path) -> std::io::Result<()> {
+        self.inner.copy_no_replace(s, d)
+    }
+    fn rename_no_replace(&self, s: &std::path::Path, d: &std::path::Path) -> std::io::Result<()> {
+        self.inner.rename_no_replace(s, d)
+    }
     fn remove_file(&self, p: &std::path::Path) -> std::io::Result<()> {
         self.inner.remove_file(p)?;
         if !self.fired.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -124,12 +147,24 @@ impl acervo_core::platform::FsOps for InterleavingFs<'_> {
         }
         Ok(())
     }
-    fn create_dir_all(&self, p: &std::path::Path) -> std::io::Result<()> { self.inner.create_dir_all(p) }
-    fn same_volume(&self, a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> { self.inner.same_volume(a, b) }
-    fn free_space(&self, p: &std::path::Path) -> std::io::Result<u64> { self.inner.free_space(p) }
-    fn exists(&self, p: &std::path::Path) -> bool { self.inner.exists(p) }
-    fn hash_file(&self, p: &std::path::Path) -> std::io::Result<Hash32> { self.inner.hash_file(p) }
-    fn files_equal(&self, a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> { self.inner.files_equal(a, b) }
+    fn create_dir_all(&self, p: &std::path::Path) -> std::io::Result<()> {
+        self.inner.create_dir_all(p)
+    }
+    fn same_volume(&self, a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
+        self.inner.same_volume(a, b)
+    }
+    fn free_space(&self, p: &std::path::Path) -> std::io::Result<u64> {
+        self.inner.free_space(p)
+    }
+    fn exists(&self, p: &std::path::Path) -> bool {
+        self.inner.exists(p)
+    }
+    fn hash_file(&self, p: &std::path::Path) -> std::io::Result<Hash32> {
+        self.inner.hash_file(p)
+    }
+    fn files_equal(&self, a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
+        self.inner.files_equal(a, b)
+    }
 }
 
 #[test]

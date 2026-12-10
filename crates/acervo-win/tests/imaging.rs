@@ -13,18 +13,10 @@ fn halves(w: u32, h: u32) -> RgbImage {
     let mut data = Vec::new();
     for _ in 0..h {
         for x in 0..w {
-            data.extend_from_slice(if x < w / 2 {
-                &[220, 20, 20]
-            } else {
-                &[20, 20, 220]
-            });
+            data.extend_from_slice(if x < w / 2 { &[220, 20, 20] } else { &[20, 20, 220] });
         }
     }
-    RgbImage {
-        width: w,
-        height: h,
-        data,
-    }
+    RgbImage { width: w, height: h, data }
 }
 
 fn px(img: &RgbImage, x: u32, y: u32) -> [u8; 3] {
@@ -85,16 +77,7 @@ fn jpeg_round_trip_keeps_size_and_colors() {
     assert_eq!((d.image.width, d.image.height), (64, 48));
     assert_eq!(d.orientation, 1);
     assert!(is_red(px(&d.image, 5, 5)) && is_blue(px(&d.image, 58, 40)));
-    assert!(wic::encode_jpeg(
-        &RgbImage {
-            width: 2,
-            height: 2,
-            data: vec![0; 5]
-        },
-        &out,
-        90
-    )
-    .is_err());
+    assert!(wic::encode_jpeg(&RgbImage { width: 2, height: 2, data: vec![0; 5] }, &out, 90).is_err());
 }
 
 #[test]
@@ -107,10 +90,7 @@ fn decode_scales_to_the_longest_side() {
         assert_eq!(d.image.width.max(d.image.height), max, "max {max}");
         let ratio = d.image.width as f32 / d.image.height as f32;
         assert!((ratio - 1.6).abs() < 0.02, "{ratio}");
-        assert!(
-            is_red(px(&d.image, 2, 2))
-                && is_blue(px(&d.image, d.image.width - 3, d.image.height - 3))
-        );
+        assert!(is_red(px(&d.image, 2, 2)) && is_blue(px(&d.image, d.image.width - 3, d.image.height - 3)));
     }
     // It never enlarges.
     let d = wic::decode_file(&p, 5000).unwrap();
@@ -147,9 +127,7 @@ fn thumbnail_writes_a_jpeg_and_returns_the_small_image() {
     let dir = tempfile::tempdir().unwrap();
     let src = jpeg_with_orientation(dir.path(), &halves(800, 400), 6);
     let out = dir.path().join("miniaturas/3f/3fabc.jpg");
-    let img = WinPlatform
-        .thumbnail(&src, MediaKind::Image, &[], &out, 320)
-        .unwrap();
+    let img = WinPlatform.thumbnail(&src, MediaKind::Image, &[], &out, 320).unwrap();
     assert_eq!((img.width, img.height), (160, 320));
     let back = wic::decode_file(&out, 1000).unwrap();
     assert_eq!((back.image.width, back.image.height), (160, 320));
@@ -171,40 +149,19 @@ fn raw_without_codec_falls_back_to_embedded_preview() {
     raw.extend_from_slice(&[0u8; 1000]);
     let raw_path = dir.path().join("DSC01234.ARW");
     std::fs::write(&raw_path, &raw).unwrap();
-    let preview = Preview {
-        offset,
-        len: jpeg.len() as u64,
-        width: Some(300),
-        height: Some(200),
-    };
-    let bad = Preview {
-        offset: 10,
-        len: 100,
-        width: None,
-        height: None,
-    };
-    let beyond = Preview {
-        offset: raw.len() as u64 - 10,
-        len: 100,
-        width: None,
-        height: None,
-    };
+    let preview = Preview { offset, len: jpeg.len() as u64, width: Some(300), height: Some(200) };
+    let bad = Preview { offset: 10, len: 100, width: None, height: None };
+    let beyond = Preview { offset: raw.len() as u64 - 10, len: 100, width: None, height: None };
 
-    let img = WinPlatform
-        .decode(&raw_path, MediaKind::Raw, &[beyond, bad, preview], 150)
-        .unwrap();
+    let img = WinPlatform.decode(&raw_path, MediaKind::Raw, &[beyond, bad, preview], 150).unwrap();
     assert_eq!((img.width, img.height), (150, 100));
     assert!(is_red(px(&img, 5, 50)) && is_blue(px(&img, 145, 50)));
 
     // Without valid previews, it fails: it does not invent an image or use the file type's icon.
     assert!(wic::decode_file(&raw_path, 150).is_err());
-    assert!(WinPlatform
-        .decode(&raw_path, MediaKind::Raw, &[bad, beyond], 150)
-        .is_err());
+    assert!(WinPlatform.decode(&raw_path, MediaKind::Raw, &[bad, beyond], 150).is_err());
     let out = dir.path().join("m.jpg");
-    assert!(WinPlatform
-        .thumbnail(&raw_path, MediaKind::Raw, &[bad], &out, 150)
-        .is_err());
+    assert!(WinPlatform.thumbnail(&raw_path, MediaKind::Raw, &[bad], &out, 150).is_err());
     assert!(!out.exists());
 }
 
@@ -230,9 +187,7 @@ fn decoding_from_many_threads_at_once() {
             let out = dir.path().join(format!("m{i}.jpg"));
             s.spawn(move || {
                 for _ in 0..5 {
-                    let img = WinPlatform
-                        .thumbnail(&p, MediaKind::Image, &[], &out, 100)
-                        .unwrap();
+                    let img = WinPlatform.thumbnail(&p, MediaKind::Image, &[], &out, 100).unwrap();
                     assert_eq!((img.width, img.height), (100, 75));
                 }
             });

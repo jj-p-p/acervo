@@ -37,10 +37,7 @@ impl DateTime {
 
     /// Seconds since 1970-01-01 00:00:00 treating the date as UTC (pure civil arithmetic).
     pub fn to_unix(&self) -> i64 {
-        days_from_civil(self.year, self.month, self.day) * 86_400
-            + self.hour as i64 * 3600
-            + self.minute as i64 * 60
-            + self.second as i64
+        days_from_civil(self.year, self.month, self.day) * 86_400 + self.hour as i64 * 3600 + self.minute as i64 * 60 + self.second as i64
     }
 
     /// Inverse of [`DateTime::to_unix`].
@@ -48,25 +45,14 @@ impl DateTime {
         let days = secs.div_euclid(86_400);
         let rem = secs.rem_euclid(86_400);
         let (year, month, day) = civil_from_days(days);
-        Self {
-            year,
-            month,
-            day,
-            hour: (rem / 3600) as u8,
-            minute: (rem % 3600 / 60) as u8,
-            second: (rem % 60) as u8,
-        }
+        Self { year, month, day, hour: (rem / 3600) as u8, minute: (rem % 3600 / 60) as u8, second: (rem % 60) as u8 }
     }
 }
 
 impl fmt::Display for DateTime {
     /// `YYYY-MM-DD hh:mm:ss`
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            self.year, self.month, self.day, self.hour, self.minute, self.second
-        )
+        write!(f, "{:04}-{:02}-{:02} {:02}:{:02}:{:02}", self.year, self.month, self.day, self.hour, self.minute, self.second)
     }
 }
 
@@ -197,9 +183,7 @@ impl Format {
             | Format::Avif
             | Format::Jxl => Some(MediaKind::Image),
             Format::Raw(_) => Some(MediaKind::Raw),
-            Format::Mp4 | Format::Mts | Format::Avi | Format::Mkv | Format::Wmv | Format::Mpeg => {
-                Some(MediaKind::Video)
-            }
+            Format::Mp4 | Format::Mts | Format::Avi | Format::Mkv | Format::Wmv | Format::Mpeg => Some(MediaKind::Video),
             Format::Unknown => None,
         }
     }

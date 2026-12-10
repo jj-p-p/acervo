@@ -32,12 +32,7 @@ fn copy_preserves_content_and_modification_time() {
     let data: Vec<u8> = (0..300_000u32).map(|i| (i % 253) as u8).collect();
     write(&src, &data);
     let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_552_416_127);
-    std::fs::File::options()
-        .write(true)
-        .open(&src)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
+    std::fs::File::options().write(true).open(&src).unwrap().set_modified(old).unwrap();
     WinFs.copy_no_replace(&src, &dst).unwrap();
     assert_eq!(std::fs::read(&dst).unwrap(), data);
     assert_eq!(std::fs::metadata(&dst).unwrap().modified().unwrap(), old);
@@ -76,16 +71,10 @@ fn works_with_paths_longer_than_max_path() {
     WinFs.copy_no_replace(&src, &dst).unwrap();
     assert!(WinFs.exists(&dst));
     assert!(WinFs.files_equal(&src, &dst).unwrap());
-    assert_eq!(
-        WinFs.copy_no_replace(&src, &dst).unwrap_err().kind(),
-        ErrorKind::AlreadyExists
-    );
+    assert_eq!(WinFs.copy_no_replace(&src, &dst).unwrap_err().kind(), ErrorKind::AlreadyExists);
     let moved = deep.join("movida.jpg");
     WinFs.rename_no_replace(&dst, &moved).unwrap();
-    assert_eq!(
-        WinFs.hash_file(&moved).unwrap(),
-        WinFs.hash_file(&src).unwrap()
-    );
+    assert_eq!(WinFs.hash_file(&moved).unwrap(), WinFs.hash_file(&src).unwrap());
     WinFs.remove_file(&moved).unwrap();
     assert!(!WinFs.exists(&moved));
 }
@@ -107,10 +96,7 @@ fn remove_file_refuses_directories_and_deletes_only_one_file() {
     WinFs.remove_file(&a).unwrap();
     assert!(!a.exists());
     assert!(b.exists());
-    assert_eq!(
-        WinFs.remove_file(&a).unwrap_err().kind(),
-        ErrorKind::NotFound
-    );
+    assert_eq!(WinFs.remove_file(&a).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
 #[test]
@@ -125,10 +111,7 @@ fn remove_file_refuses_symbolic_links() {
         eprintln!("sin permiso para crear enlaces simbólicos: se omite esta comprobación");
         return;
     }
-    assert_eq!(
-        WinFs.remove_file(&link).unwrap_err().kind(),
-        ErrorKind::InvalidInput
-    );
+    assert_eq!(WinFs.remove_file(&link).unwrap_err().kind(), ErrorKind::InvalidInput);
     assert!(link.exists() && target.exists());
 }
 
@@ -139,9 +122,7 @@ fn volume_and_free_space() {
     let not_yet = dir.path().join("no/existe/aun.jpg");
     std::fs::create_dir(&a).unwrap();
     assert!(WinFs.same_volume(&a, &not_yet).unwrap());
-    assert!(WinFs
-        .same_volume(dir.path(), &std::env::temp_dir())
-        .unwrap());
+    assert!(WinFs.same_volume(dir.path(), &std::env::temp_dir()).unwrap());
     assert!(WinFs.free_space(&not_yet).unwrap() > 0);
     // A different volume, if one exists on this machine (drive of another letter).
     let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
@@ -151,18 +132,10 @@ fn volume_and_free_space() {
         if drive.eq_ignore_ascii_case(&system) || !Path::new(&root).exists() {
             continue;
         }
-        if std::path::absolute(dir.path())
-            .unwrap()
-            .to_string_lossy()
-            .to_uppercase()
-            .starts_with(&drive.to_uppercase())
-        {
+        if std::path::absolute(dir.path()).unwrap().to_string_lossy().to_uppercase().starts_with(&drive.to_uppercase()) {
             continue;
         }
-        assert!(
-            !WinFs.same_volume(dir.path(), Path::new(&root)).unwrap(),
-            "{root}"
-        );
+        assert!(!WinFs.same_volume(dir.path(), Path::new(&root)).unwrap(), "{root}");
         break;
     }
 }
@@ -174,8 +147,7 @@ fn set_custom_reparse_point(path: &Path, set: bool) {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE};
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        OPEN_EXISTING,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, OPEN_EXISTING,
     };
     use windows::Win32::System::Ioctl::{FSCTL_DELETE_REPARSE_POINT, FSCTL_SET_REPARSE_POINT};
     use windows::Win32::System::IO::DeviceIoControl;
@@ -201,21 +173,8 @@ fn set_custom_reparse_point(path: &Path, set: bool) {
             None,
         )
         .unwrap();
-        let code = if set {
-            FSCTL_SET_REPARSE_POINT
-        } else {
-            FSCTL_DELETE_REPARSE_POINT
-        };
-        let r = DeviceIoControl(
-            h,
-            code,
-            Some(buf.as_ptr() as *const _),
-            buf.len() as u32,
-            None,
-            0,
-            None,
-            None,
-        );
+        let code = if set { FSCTL_SET_REPARSE_POINT } else { FSCTL_DELETE_REPARSE_POINT };
+        let r = DeviceIoControl(h, code, Some(buf.as_ptr() as *const _), buf.len() as u32, None, 0, None, None);
         let _ = CloseHandle(h);
         r.unwrap();
     }
@@ -228,10 +187,7 @@ fn remove_file_refuses_reparse_points() {
     write(&p, b"contenido");
     set_custom_reparse_point(&p, true);
     use std::os::windows::fs::MetadataExt;
-    assert_ne!(
-        std::fs::symlink_metadata(&p).unwrap().file_attributes() & 0x400,
-        0
-    );
+    assert_ne!(std::fs::symlink_metadata(&p).unwrap().file_attributes() & 0x400, 0);
     let err = WinFs.remove_file(&p).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
     assert!(WinFs.exists(&p));

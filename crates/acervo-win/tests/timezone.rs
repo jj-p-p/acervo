@@ -14,16 +14,9 @@ fn offset_is_plausible_and_round_trips() {
         for month in 1..=12u8 {
             let utc = DateTime::new(year, month, 15, 12, 0, 0).unwrap().to_unix();
             let off = offset_minutes(utc);
-            assert!(
-                off.abs() <= 14 * 60 && off % 15 == 0,
-                "{year}-{month}: {off}"
-            );
+            assert!(off.abs() <= 14 * 60 && off % 15 == 0, "{year}-{month}: {off}");
             let local = utc_to_local(utc);
-            assert_eq!(
-                local_to_utc(&local),
-                Some(utc),
-                "ida y vuelta {year}-{month}"
-            );
+            assert_eq!(local_to_utc(&local), Some(utc), "ida y vuelta {year}-{month}");
         }
     }
 }
@@ -54,10 +47,7 @@ fn historical_rules_for_chile_when_that_is_the_zone() {
     // The user's machine is in "Pacific SA Standard Time" (mainland Chile). Chile
     // kept daylight saving time all of 2015 (UTC−3 in July), whereas in 2019 the
     // winter was UTC−4: with today's rules applied to everything, July 2015 would come out −4.
-    let zone = std::process::Command::new("tzutil")
-        .arg("/g")
-        .output()
-        .unwrap();
+    let zone = std::process::Command::new("tzutil").arg("/g").output().unwrap();
     let zone = String::from_utf8_lossy(&zone.stdout).trim().to_string();
     if zone != "Pacific SA Standard Time" {
         eprintln!("zona {zone}: la comprobación histórica de Chile no aplica");
@@ -68,8 +58,5 @@ fn historical_rules_for_chile_when_that_is_the_zone() {
     assert_eq!(offset_minutes(at(2019, 7)), -240);
     assert_eq!(offset_minutes(at(2019, 1)), -180);
     // An a6000 video recorded on 12-03-2019 at 21:42:07 UTC is 18:42:07 local.
-    assert_eq!(
-        utc_to_local(DateTime::new(2019, 3, 12, 21, 42, 7).unwrap().to_unix()).to_string(),
-        "2019-03-12 18:42:07"
-    );
+    assert_eq!(utc_to_local(DateTime::new(2019, 3, 12, 21, 42, 7).unwrap().to_unix()).to_string(), "2019-03-12 18:42:07");
 }

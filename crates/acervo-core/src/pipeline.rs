@@ -196,11 +196,7 @@ fn disk_groups(work: &[SourceFile], fs: &dyn FsOps) -> Vec<DiskGroup> {
             })
             .clone();
         let g = *pos.entry(key.clone()).or_insert_with(|| {
-            groups.push(DiskGroup {
-                key: key.clone(),
-                readers: if rotational { HDD_READERS } else { SSD_READERS },
-                files: Vec::new(),
-            });
+            groups.push(DiskGroup { key: key.clone(), readers: if rotational { HDD_READERS } else { SSD_READERS }, files: Vec::new() });
             groups.len() - 1
         });
         groups[g].files.push(i);
@@ -235,16 +231,7 @@ fn process(file: SourceFile, payload: Payload, ctx: &AnalyzeContext) -> Analyzed
         Payload::Bytes(b) => (crate::hash::hash_bytes(&b), Some(b)),
         Payload::Streamed(h) => (h, None),
     };
-    let mut a = Analyzed {
-        hash,
-        meta: None,
-        meta_error: None,
-        sidecar_time: None,
-        dhash: None,
-        thumb_dims: None,
-        content_id: 0,
-        file,
-    };
+    let mut a = Analyzed { hash, meta: None, meta_error: None, sidecar_time: None, dhash: None, thumb_dims: None, content_id: 0, file };
     if !matches!(a.file.class, FileClass::Media(_)) {
         return a;
     }
@@ -306,12 +293,7 @@ struct Tally {
 }
 
 /// Analyzes in parallel, confirms duplicates byte by byte and groups look-alikes.
-pub fn analyze(
-    files: Vec<SourceFile>,
-    ctx: &AnalyzeContext,
-    progress: &(dyn Fn(Progress) + Sync),
-    cancel: &Cancel,
-) -> Analysis {
+pub fn analyze(files: Vec<SourceFile>, ctx: &AnalyzeContext, progress: &(dyn Fn(Progress) + Sync), cancel: &Cancel) -> Analysis {
     let mut out = Analysis::default();
     let mut work = Vec::new();
     for f in files {
@@ -453,14 +435,7 @@ pub fn analyze(
                 let mut t = tally.lock().unwrap();
                 t.done += 1;
                 t.bytes += size;
-                progress(Progress {
-                    stage: "analyze",
-                    done: t.done,
-                    total,
-                    detail: Some(detail),
-                    bytes_done: t.bytes,
-                    bytes_total,
-                });
+                progress(Progress { stage: "analyze", done: t.done, total, detail: Some(detail), bytes_done: t.bytes, bytes_total });
             });
         }
     });
@@ -494,15 +469,9 @@ pub fn analyze(
             ..Default::default()
         })
     };
-    match crate::dedupe::confirm_par(
-        &mut out.analyzed,
-        ctx.library,
-        ctx.library_root,
-        ctx.fs,
-        0,
-        &dedupe_progress,
-        &|| cancel.is_cancelled(),
-    ) {
+    match crate::dedupe::confirm_par(&mut out.analyzed, ctx.library, ctx.library_root, ctx.fs, 0, &dedupe_progress, &|| {
+        cancel.is_cancelled()
+    }) {
         Ok(Some(r)) => {
             out.library_items_by_content = r.library_items_by_content;
             out.errors.extend(r.errors);

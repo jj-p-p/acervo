@@ -104,11 +104,8 @@ impl Batcher {
 /// with the date). Returns the deleted ones. It only touches `.log` files in that folder.
 pub fn rotate(dir: &Path, keep: usize) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut logs: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log")))
-        .collect();
+    let mut logs: Vec<PathBuf> =
+        rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log"))).collect();
     logs.sort();
     let excess = logs.len().saturating_sub(keep);
     let mut removed = Vec::new();
@@ -129,10 +126,7 @@ pub fn file_name(job: &str, local: DateTime) -> String {
         "verify" => "verificar-biblioteca",
         other => other,
     };
-    format!(
-        "{:04}-{:02}-{:02} {:02}.{:02}.{:02} {label}.log",
-        local.year, local.month, local.day, local.hour, local.minute, local.second
-    )
+    format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02} {label}.log", local.year, local.month, local.day, local.hour, local.minute, local.second)
 }
 
 fn level_tag(l: LogLevel) -> &'static str {
@@ -173,9 +167,8 @@ impl JobLog {
     pub fn start(dir: &Path, job: &'static str, emit: Emit, to_local: ToLocal) -> Arc<Self> {
         let local = to_local(now_ms() / 1000);
         let path = std::fs::create_dir_all(dir).ok().map(|_| dir.join(file_name(job, local)));
-        let file = path.as_ref().and_then(|p| {
-            std::fs::OpenOptions::new().create(true).append(true).open(p).ok().map(std::io::BufWriter::new)
-        });
+        let file =
+            path.as_ref().and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok().map(std::io::BufWriter::new));
         // Rotate after creating the new one: the last KEEP_FILES remain counting this one.
         rotate(dir, KEEP_FILES);
         let inner = Arc::new(Mutex::new(Inner { file, batcher: Batcher::new(EMIT_EVERY, MAX_PENDING) }));
@@ -206,15 +199,7 @@ impl JobLog {
                 }
             })
             .ok();
-        Arc::new(Self {
-            job,
-            inner,
-            emit,
-            to_local,
-            stop: Mutex::new(Some(tx)),
-            flusher: Mutex::new(flusher),
-            path,
-        })
+        Arc::new(Self { job, inner, emit, to_local, stop: Mutex::new(Some(tx)), flusher: Mutex::new(flusher), path })
     }
 
     pub fn job(&self) -> &'static str {

@@ -10,11 +10,10 @@ use acervo_core::platform::Platform;
 use acervo_win::WinPlatform;
 use windows::core::HSTRING;
 use windows::Win32::Media::MediaFoundation::{
-    IMFMediaType, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-    MFCreateSinkWriterFromURL, MFMediaType_Video, MFShutdown, MFStartup, MFVideoFormat_H264,
-    MFVideoFormat_RGB32, MFVideoInterlace_Progressive, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_VIDEO_ROTATION,
+    IMFMediaType, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL, MFMediaType_Video, MFShutdown,
+    MFStartup, MFVideoFormat_H264, MFVideoFormat_RGB32, MFVideoInterlace_Progressive, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
+    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+    MF_MT_VIDEO_ROTATION,
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
@@ -28,13 +27,10 @@ fn video_type(subtype: &windows::core::GUID) -> IMFMediaType {
         let t = MFCreateMediaType().unwrap();
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).unwrap();
         t.SetGUID(&MF_MT_SUBTYPE, subtype).unwrap();
-        t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
-            .unwrap();
-        t.SetUINT64(&MF_MT_FRAME_SIZE, ((W as u64) << 32) | H as u64)
-            .unwrap();
+        t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).unwrap();
+        t.SetUINT64(&MF_MT_FRAME_SIZE, ((W as u64) << 32) | H as u64).unwrap();
         t.SetUINT64(&MF_MT_FRAME_RATE, (30u64 << 32) | 1).unwrap();
-        t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1)
-            .unwrap();
+        t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1).unwrap();
         t
     }
 }
@@ -45,8 +41,7 @@ fn make_mp4_with(path: &Path, frames: i64, rotation: Option<u32>, paint: impl Fn
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, 0).unwrap();
-        let writer =
-            MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, None).unwrap();
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, None).unwrap();
         let out = video_type(&MFVideoFormat_H264);
         out.SetUINT32(&MF_MT_AVG_BITRATE, 2_000_000).unwrap();
         if let Some(r) = rotation {
@@ -109,17 +104,13 @@ fn shell_thumbnail_of_a_real_mp4_is_upright() {
     make_mp4(&video);
     assert!(std::fs::metadata(&video).unwrap().len() > 1000);
     let out = dir.path().join("cache/c0/c0001.jpg");
-    let img = WinPlatform
-        .thumbnail(&video, MediaKind::Video, &[], &out, 160)
-        .unwrap();
+    let img = WinPlatform.thumbnail(&video, MediaKind::Video, &[], &out, 160).unwrap();
     assert!(out.is_file());
     assert_eq!(img.width.max(img.height), 160);
     // The Shell may add bands when framing: the central column is examined, at a quarter and
     // three quarters of the height of the non-black content.
     let cx = img.width / 2;
-    let rows: Vec<u32> = (0..img.height)
-        .filter(|&y| px(&img, cx, y).iter().map(|&v| v as u32).sum::<u32>() > 60)
-        .collect();
+    let rows: Vec<u32> = (0..img.height).filter(|&y| px(&img, cx, y).iter().map(|&v| v as u32).sum::<u32>() > 60).collect();
     let (top, bottom) = (rows[0], *rows.last().unwrap());
     let quarter = px(&img, cx, top + (bottom - top) / 4);
     let three = px(&img, cx, top + 3 * (bottom - top) / 4);
@@ -208,9 +199,7 @@ fn rotated_video_frames_match_the_shell_thumbnail() {
     let video = dir.path().join("vertical.mp4");
     // Green stripe in the left quarter of the stored frame.
     make_mp4_with(&video, 30, Some(90), |_, x, y| if x < W / 4 { [0, 200, 0, 0] } else { halves(y) });
-    let shell = WinPlatform
-        .thumbnail(&video, MediaKind::Video, &[], &dir.path().join("t.jpg"), 160)
-        .unwrap();
+    let shell = WinPlatform.thumbnail(&video, MediaKind::Video, &[], &dir.path().join("t.jpg"), 160).unwrap();
     let frames = WinPlatform.video_frames(&video, 160, 1_000, &|_| vec![500]).unwrap();
     let f = &frames[0].image;
     // If the container stored the rotation, the Shell delivers the video vertical; the
@@ -227,9 +216,7 @@ fn rotated_video_frames_match_the_shell_thumbnail() {
         let bottom = gray(f, f.width / 2, f.height - 5);
         assert!(top != bottom, "la franja debe estar en un extremo");
         let cx = shell.width / 2;
-        let rows: Vec<u32> = (0..shell.height)
-            .filter(|&y| px(&shell, cx, y).iter().map(|&v| v as u32).sum::<u32>() > 30)
-            .collect();
+        let rows: Vec<u32> = (0..shell.height).filter(|&y| px(&shell, cx, y).iter().map(|&v| v as u32).sum::<u32>() > 30).collect();
         let (st, sb) = (rows[0], *rows.last().unwrap());
         assert_eq!(top, gray(&shell, cx, st + 3), "la franja verde debe quedar del mismo lado que en el Shell");
         assert_eq!(bottom, gray(&shell, cx, sb - 3));
@@ -266,13 +253,7 @@ fn a_tiny_timeout_gives_up_instead_of_waiting() {
     let video = dir.path().join("clip.mp4");
     make_mp4_with(&video, 60, None, timed);
     let t = Instant::now();
-    let r = acervo_win::video::video_frames_with_timeout(
-        &video,
-        160,
-        1_000,
-        &|_| vec![0, 500, 1_000, 1_500],
-        Duration::from_millis(1),
-    );
+    let r = acervo_win::video::video_frames_with_timeout(&video, 160, 1_000, &|_| vec![0, 500, 1_000, 1_500], Duration::from_millis(1));
     assert!(t.elapsed() < Duration::from_secs(2));
     let e = r.unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::TimedOut, "{e}");

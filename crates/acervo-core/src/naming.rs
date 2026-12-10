@@ -16,10 +16,7 @@ pub fn normalize_ext(ext: &str) -> String {
 
 /// Name stem by date: `YYYY-MM-DD hh.mm.ss`.
 pub fn base_stem(dt: &DateTime) -> String {
-    format!(
-        "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
-        dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second
-    )
+    format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02}", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 }
 
 pub const SCREENSHOTS_DIR: &str = "Capturas";
@@ -54,14 +51,12 @@ pub fn is_screenshot(file_name: &str, meta: Option<&MediaMeta>) -> bool {
     if SCREENSHOT_MARKERS.iter().any(|m| n.contains(m)) {
         return true;
     }
-    meta.and_then(|m| m.user_comment.as_deref())
-        .map(|c| c.trim().eq_ignore_ascii_case("screenshot"))
-        .unwrap_or(false)
+    meta.and_then(|m| m.user_comment.as_deref()).map(|c| c.trim().eq_ignore_ascii_case("screenshot")).unwrap_or(false)
 }
 
 const RESERVED: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4",
+    "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
 /// Maximum length of a sanitized stem, in characters.

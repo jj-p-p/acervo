@@ -93,9 +93,7 @@ fn real_windows_pipeline_detects_clones_moves_and_undoes() {
     for a in &flow.analysis.analyzed {
         assert!(a.dhash.is_some(), "sin dHash real: {}", a.file.path.display());
     }
-    let dh = |rel: &str| {
-        flow.analysis.analyzed.iter().find(|a| rel_of(&w, &a.file.path) == rel).unwrap().dhash.unwrap()
-    };
+    let dh = |rel: &str| flow.analysis.analyzed.iter().find(|a| rel_of(&w, &a.file.path) == rel).unwrap().dhash.unwrap();
     let master = dh("D1/DCIM/_DSC0003.ARW");
     // The versions are not pixel-for-pixel equal to the master: the real dHash differs a little
     // (RAW preview versus JPG, WhatsApp recompression) and they are still detected.

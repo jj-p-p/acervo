@@ -436,23 +436,14 @@ mod tests {
         // Every form is trimmed to one block: open, closed and suffix.
         let big = VIDEO_CHUNK * 3;
         assert_eq!(parse_range(Some("bytes=0-"), big), Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 })));
-        assert_eq!(
-            parse_range(Some(&format!("bytes=10-{}", big - 1)), big),
-            Ok(Some(ByteRange { start: 10, end: 10 + VIDEO_CHUNK - 1 }))
-        );
-        assert_eq!(
-            parse_range(Some(&format!("bytes=-{}", big)), big),
-            Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 }))
-        );
+        assert_eq!(parse_range(Some(&format!("bytes=10-{}", big - 1)), big), Ok(Some(ByteRange { start: 10, end: 10 + VIDEO_CHUNK - 1 })));
+        assert_eq!(parse_range(Some(&format!("bytes=-{}", big)), big), Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 })));
         assert_eq!(
             parse_range(Some("bytes=-10"), big),
             Ok(Some(ByteRange { start: big - 10, end: big - 1 })),
             "un sufijo chico entra completo"
         );
-        assert_eq!(
-            parse_range(Some(&format!("bytes=0-{}", u64::MAX)), big),
-            Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 }))
-        );
+        assert_eq!(parse_range(Some(&format!("bytes=0-{}", u64::MAX)), big), Ok(Some(ByteRange { start: 0, end: VIDEO_CHUNK - 1 })));
         for bad in ["bytes=100-", "bytes=5-2", "bytes=-0", "bytes=a-b", "items=0-1", "bytes=0-1,4-5", "bytes=-"] {
             assert_eq!(parse_range(Some(bad), 100), Err(()), "{bad}");
         }

@@ -20,14 +20,7 @@ pub trait Platform: Send + Sync {
     /// orientation applied; creates the folder if missing; writes to a temporary and renames) and returns the
     /// reduced image to compute the dHash. For RAW, if the codec fails it uses `previews`.
     /// For video it returns the frame the Shell provides.
-    fn thumbnail(
-        &self,
-        path: &Path,
-        kind: MediaKind,
-        previews: &[Preview],
-        out_jpeg: &Path,
-        max_px: u32,
-    ) -> io::Result<RgbImage>;
+    fn thumbnail(&self, path: &Path, kind: MediaKind, previews: &[Preview], out_jpeg: &Path, max_px: u32) -> io::Result<RgbImage>;
 
     /// Decodes the whole image (oriented) with the long side limited to `max_px`.
     fn decode(&self, path: &Path, kind: MediaKind, previews: &[Preview], max_px: u32) -> io::Result<RgbImage>;

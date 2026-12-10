@@ -29,11 +29,7 @@ pub struct DedupeResult {
 pub fn preferred_copy(a: &Path, b: &Path) -> Ordering {
     let sa = a.to_string_lossy();
     let sb = b.to_string_lossy();
-    sa.chars()
-        .count()
-        .cmp(&sb.chars().count())
-        .then_with(|| sa.to_lowercase().cmp(&sb.to_lowercase()))
-        .then_with(|| sa.cmp(&sb))
+    sa.chars().count().cmp(&sb.chars().count()).then_with(|| sa.to_lowercase().cmp(&sb.to_lowercase())).then_with(|| sa.cmp(&sb))
 }
 
 enum Member {
@@ -45,12 +41,7 @@ enum Member {
 /// byte by byte. Library files are included in the comparison (`library_root` +
 /// `rel_path`). The ids are deterministic: they depend on content and paths, not on the order
 /// of `analyzed`.
-pub fn confirm(
-    analyzed: &mut [Analyzed],
-    library: &LibraryIndex,
-    library_root: &Path,
-    fs: &dyn FsOps,
-) -> io::Result<DedupeResult> {
+pub fn confirm(analyzed: &mut [Analyzed], library: &LibraryIndex, library_root: &Path, fs: &dyn FsOps) -> io::Result<DedupeResult> {
     confirm_par(analyzed, library, library_root, fs, 1, &|_| {}, &|| false).map(|r| r.expect("sin cancelación"))
 }
 
@@ -173,12 +164,8 @@ pub fn confirm_par(
     progress(total);
 
     let solved: Vec<Mutex<Option<Solved>>> = (0..work.len()).map(|_| Mutex::new(None)).collect();
-    let threads = if threads == 0 {
-        std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).min(8)
-    } else {
-        threads
-    }
-    .clamp(1, 64);
+    let threads =
+        if threads == 0 { std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).min(8) } else { threads }.clamp(1, 64);
     let next = AtomicUsize::new(0);
     let groups_done = AtomicU64::new(0);
     let bytes_done = AtomicU64::new(0);
@@ -294,10 +281,7 @@ pub(crate) mod tests {
             self.content.contains_key(p)
         }
         fn hash_file(&self, p: &Path) -> io::Result<Hash32> {
-            self.content
-                .get(p)
-                .map(|c| crate::hash::hash_bytes(c))
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no existe"))
+            self.content.get(p).map(|c| crate::hash::hash_bytes(c)).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no existe"))
         }
         fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool> {
             self.calls.lock().unwrap().push((a.to_path_buf(), b.to_path_buf()));
@@ -310,13 +294,7 @@ pub(crate) mod tests {
 
     fn src(path: &str, size: u64, hash: u8) -> Analyzed {
         Analyzed {
-            file: SourceFile {
-                path: PathBuf::from(path),
-                size,
-                mtime: None,
-                ext: "jpg".into(),
-                class: FileClass::Media(MediaKind::Image),
-            },
+            file: SourceFile { path: PathBuf::from(path), size, mtime: None, ext: "jpg".into(), class: FileClass::Media(MediaKind::Image) },
             hash: Hash32([hash; 32]),
             meta: None,
             meta_error: None,
@@ -388,10 +366,8 @@ pub(crate) mod tests {
         fs.content.insert(root.join("2019").join("03").join("x.jpg"), b"AAA".to_vec());
         fs.content.insert(PathBuf::from("C:/a.jpg"), b"AAA".to_vec());
         fs.content.insert(PathBuf::from("C:/b.jpg"), b"AAA".to_vec());
-        let lib = LibraryIndex {
-            files: vec![LibraryFile::basic(42, "2019/03/x.jpg", 3, Hash32([1; 32]))],
-            taken_stems: Default::default(),
-        };
+        let lib =
+            LibraryIndex { files: vec![LibraryFile::basic(42, "2019/03/x.jpg", 3, Hash32([1; 32]))], taken_stems: Default::default() };
         let mut v = vec![src("C:/b.jpg", 3, 1), src("C:/a.jpg", 3, 1)];
         let r = confirm(&mut v, &lib, &root, &fs).unwrap();
         assert_eq!(v[0].content_id, v[1].content_id);
@@ -466,13 +442,21 @@ pub(crate) mod tests {
         let (fs, mut v) = many();
         let last = Mutex::new(ConfirmProgress::default());
         let monotonic = std::sync::atomic::AtomicBool::new(true);
-        confirm_par(&mut v, &LibraryIndex::default(), Path::new("L:/"), &fs, 4, &|p| {
-            let mut l = last.lock().unwrap();
-            if p.groups_done < l.groups_done || p.bytes_done < l.bytes_done {
-                monotonic.store(false, std::sync::atomic::Ordering::SeqCst);
-            }
-            *l = p;
-        }, &|| false)
+        confirm_par(
+            &mut v,
+            &LibraryIndex::default(),
+            Path::new("L:/"),
+            &fs,
+            4,
+            &|p| {
+                let mut l = last.lock().unwrap();
+                if p.groups_done < l.groups_done || p.bytes_done < l.bytes_done {
+                    monotonic.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+                *l = p;
+            },
+            &|| false,
+        )
         .unwrap()
         .unwrap();
         let l = *last.lock().unwrap();

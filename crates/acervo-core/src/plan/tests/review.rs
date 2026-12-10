@@ -7,18 +7,10 @@ fn companions_of_a_raw_twin_never_inherit_its_clone_class() {
     // Finding 3: DSC1.JPG is a twin; its .xmp is left out with its own reason and the .MOV without a
     // readable date is not a Live Photo: it is imported as an independent video.
     let d = d0();
-    let an = vec![
-        raw("C:/a/DSC1.ARW", 1, d),
-        jpg("C:/a/DSC1.JPG", 2, d),
-        file("C:/a/DSC1.JPG.xmp", 3),
-        file("C:/a/DSC1.MOV", 4),
-    ];
+    let an = vec![raw("C:/a/DSC1.ARW", 1, d), jpg("C:/a/DSC1.JPG", 2, d), file("C:/a/DSC1.JPG.xmp", 3), file("C:/a/DSC1.MOV", 4)];
     let p = plan(&an);
     assert_eq!(excluded(&p, "C:/a/DSC1.JPG").0, ExclusionReason::RawTwin);
-    assert_eq!(
-        excluded(&p, "C:/a/DSC1.JPG.xmp"),
-        (ExclusionReason::CompanionOfExcluded, Some("C:/a/DSC1.JPG".into()), None)
-    );
+    assert_eq!(excluded(&p, "C:/a/DSC1.JPG.xmp"), (ExclusionReason::CompanionOfExcluded, Some("C:/a/DSC1.JPG".into()), None));
     assert!(matches!(entry(&p, "C:/a/DSC1.MOV").action, PlanAction::Import { .. }));
     assert!(!is_clone_reason(ExclusionReason::CompanionOfExcluded));
 }

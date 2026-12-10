@@ -56,12 +56,7 @@ pub struct LibraryInfo {
 }
 
 fn info(lib: &Library) -> LibraryInfo {
-    LibraryInfo {
-        path: lib.root().display().to_string(),
-        name: lib.name(),
-        item_count: lib.db().item_count().unwrap_or(0),
-        recovery: None,
-    }
+    LibraryInfo { path: lib.root().display().to_string(), name: lib.name(), item_count: lib.db().item_count().unwrap_or(0), recovery: None }
 }
 
 /// Notes in `registro.log` what recovery found and returns the report if the
@@ -215,7 +210,8 @@ pub async fn pick_folders(app: tauri::AppHandle, title: String) -> R<Vec<String>
 
 /// Protected synchronous command: a panic becomes an error instead of closing the app.
 fn guarded<T>(f: impl FnOnce() -> R<T>) -> R<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("fallo interno; quedó anotado en el registro de diagnóstico".into()))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err("fallo interno; quedó anotado en el registro de diagnóstico".into()))
 }
 
 #[tauri::command]
@@ -351,10 +347,7 @@ fn plan_view(state: &AppState) -> R<PlanView> {
 
 /// Runs `f` on the session in a worker thread (replanning can take seconds with
 /// hundreds of thousands of files).
-async fn session_cmd<T: Send + 'static>(
-    state: &Arc<AppState>,
-    f: impl FnOnce(&AppState) -> R<T> + Send + 'static,
-) -> R<T> {
+async fn session_cmd<T: Send + 'static>(state: &Arc<AppState>, f: impl FnOnce(&AppState) -> R<T> + Send + 'static) -> R<T> {
     let st = state.clone();
     blocking(move || f(&st)).await
 }
@@ -390,12 +383,8 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
         ));
         let emit = |p| st.emit_progress(JobProgress::from_core("analyze", p));
         let index = lib.index().map_err(err)?;
-        let scanned = scan::scan(
-            &roots,
-            &ScanOptions { exclude_dirs: Vec::new(), library_root: Some(lib.root().to_path_buf()) },
-            &emit,
-            &st.cancel,
-        );
+        let scanned =
+            scan::scan(&roots, &ScanOptions { exclude_dirs: Vec::new(), library_root: Some(lib.root().to_path_buf()) }, &emit, &st.cancel);
         for (p, e) in &scanned.errors {
             st.cancel.warn(&format!("No se pudo recorrer {}: {e}", p.display()));
         }
@@ -425,7 +414,8 @@ pub async fn import_analyze(state: St<'_>, sources: Vec<String>, mode: ImportMod
         let mut analysis = pipeline::analyze(scanned.files, &ctx, &emit_sync, &st.cancel);
         drop(cache);
         if analysis.cancelled || st.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-            st.cancel.warn("Análisis cancelado. Lo ya analizado queda guardado: si vuelves a analizar las mismas carpetas, continúa desde ahí");
+            st.cancel
+                .warn("Análisis cancelado. Lo ya analizado queda guardado: si vuelves a analizar las mismas carpetas, continúa desde ahí");
             return Err("análisis cancelado".into());
         }
         analysis.errors.extend(scanned.errors);
@@ -513,12 +503,7 @@ pub async fn import_set_near_decision(state: St<'_>, group_id: u32, discard: Vec
 }
 
 #[tauri::command]
-pub async fn import_clone_families(
-    state: St<'_>,
-    offset: u64,
-    limit: u64,
-    reason: Option<ExclusionReason>,
-) -> R<Value> {
+pub async fn import_clone_families(state: St<'_>, offset: u64, limit: u64, reason: Option<ExclusionReason>) -> R<Value> {
     session_cmd(state.inner(), move |st| {
         with_session(st, |s| {
             let p = s.families(offset, limit, reason);
@@ -579,16 +564,8 @@ pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
         session.check_owner(lib.root(), generation)?;
         let _log = st.start_log("execute");
         let emit = |p| st.emit_progress(JobProgress::from_core("execute", p));
-        let result = execute::execute(
-            &lib,
-            &session.plan,
-            &session.analysis.analyzed,
-            session.mode,
-            &session.sources,
-            &st.fs,
-            &emit,
-            &st.cancel,
-        );
+        let result =
+            execute::execute(&lib, &session.plan, &session.analysis.analyzed, session.mode, &session.sources, &st.fs, &emit, &st.cancel);
         st.forget_free_space();
         match result {
             Ok(r) => Ok(r),
@@ -603,9 +580,7 @@ pub async fn import_execute(state: St<'_>) -> R<ImportReport> {
                 // stays in the history and recovery finishes what is missing.
                 crate::crashlog::line(&format!("importación interrumpida: {e}"));
                 st.cancel.error(&format!("{e}"));
-                Err(format!(
-                    "{e}. Revisa el historial; si el problema sigue, cierra y vuelve a abrir la biblioteca."
-                ))
+                Err(format!("{e}. Revisa el historial; si el problema sigue, cierra y vuelve a abrir la biblioteca."))
             }
         }
     })
@@ -651,13 +626,7 @@ pub async fn release_overview(state: St<'_>, import_batch_id: i64) -> R<ReleaseO
 /// A page of clones of a class, grouped by the master that is kept. `offset` and
 /// `limit` count groups.
 #[tauri::command]
-pub async fn release_groups(
-    state: St<'_>,
-    import_batch_id: i64,
-    class: ReleaseClass,
-    offset: u64,
-    limit: u64,
-) -> R<Value> {
+pub async fn release_groups(state: St<'_>, import_batch_id: i64, class: ReleaseClass, offset: u64, limit: u64) -> R<Value> {
     let lib = state.require_library()?;
     blocking(move || {
         let all: Vec<ReleaseCandidate> = release::release_candidates(&lib, import_batch_id, &[class]).map_err(err)?;
@@ -689,8 +658,7 @@ pub async fn release_stage(state: St<'_>, import_batch_id: i64, classes: Vec<Rel
         let candidates = release::release_candidates(&lib, import_batch_id, &classes).map_err(err)?;
         let _log = st.start_log("release");
         let emit = |p| st.emit_progress(JobProgress::from_core("release", p));
-        release::release_stage(&lib, import_batch_id, &candidates, &acervo_win::volume_root, &st.fs, &emit, &st.cancel)
-            .map_err(err)
+        release::release_stage(&lib, import_batch_id, &candidates, &acervo_win::volume_root, &st.fs, &emit, &st.cancel).map_err(err)
     })
     .await
 }
@@ -763,12 +731,7 @@ pub async fn face_clusters(state: St<'_>, offset: u32, limit: u32) -> R<Value> {
 }
 
 #[tauri::command]
-pub async fn cluster_assign(
-    state: St<'_>,
-    cluster_id: i64,
-    person_id: Option<i64>,
-    new_name: Option<String>,
-) -> R<i64> {
+pub async fn cluster_assign(state: St<'_>, cluster_id: i64, person_id: Option<i64>, new_name: Option<String>) -> R<i64> {
     let lib = state.require_library()?;
     blocking(move || {
         let target = match (person_id, new_name) {
@@ -913,10 +876,24 @@ mod tests {
     pub(crate) fn fn_body<'a>(src: &'a str, name: &str) -> &'a str {
         let start = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no está {name}"));
         let rest = &src[start..];
-        let end = rest[1..].find("
-#[").or_else(|| rest[1..].find("
-fn ")).or_else(|| rest[1..].find("
-pub ")).map_or(rest.len(), |e| e + 1);
+        let end = rest[1..]
+            .find(
+                "
+#[",
+            )
+            .or_else(|| {
+                rest[1..].find(
+                    "
+fn ",
+                )
+            })
+            .or_else(|| {
+                rest[1..].find(
+                    "
+pub ",
+                )
+            })
+            .map_or(rest.len(), |e| e + 1);
         &rest[..end]
     }
 
@@ -928,8 +905,11 @@ pub ")).map_or(rest.len(), |e| e + 1);
         let src = include_str!("commands.rs");
         for f in ["library_open", "library_create", "close_library"] {
             let body = fn_body(src, f);
-            assert!(body.contains(".begin_job()"), "{f} debe reservar el trabajo:
-{body}");
+            assert!(
+                body.contains(".begin_job()"),
+                "{f} debe reservar el trabajo:
+{body}"
+            );
         }
         let close = fn_body(src, "close_library");
         let reserve = close.find(".begin_job()").unwrap();
@@ -943,8 +923,17 @@ pub ")).map_or(rest.len(), |e| e + 1);
     /// freezes and Windows closes it (ADR-0024).
     #[test]
     fn sync_commands_never_touch_the_library() {
-        const FORBIDDEN: [&str; 9] =
-            ["require_library", ".db()", ".library()", "library_with_generation", "session()", "with_session", "plan_view", "video_item", "serve::item"];
+        const FORBIDDEN: [&str; 9] = [
+            "require_library",
+            ".db()",
+            ".library()",
+            "library_with_generation",
+            "session()",
+            "with_session",
+            "plan_view",
+            "video_item",
+            "serve::item",
+        ];
         let mut checked = 0;
         for (file, src) in [("commands.rs", include_str!("commands.rs")), ("video.rs", include_str!("video.rs"))] {
             let src = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];

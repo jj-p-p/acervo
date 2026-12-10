@@ -223,11 +223,8 @@ fn under_root(p: &Path, root: &Path) -> Option<PathBuf> {
 }
 
 fn import_batch_done(lib: &Library, batch: i64) -> Result<()> {
-    let row: Option<(String, String)> = lib
-        .db()
-        .conn()
-        .query_row("SELECT kind, state FROM batches WHERE id = ?1", [batch], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()?;
+    let row: Option<(String, String)> =
+        lib.db().conn().query_row("SELECT kind, state FROM batches WHERE id = ?1", [batch], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     match row {
         Some((k, s)) if k == "import" && s == "done" => Ok(()),
         Some((k, _)) if k != "import" => Err(Error::Invalid(format!("el lote {batch} no es una importación"))),
@@ -314,13 +311,9 @@ pub fn release_candidates(lib: &Library, import_batch: i64, classes: &[ReleaseCl
         }
     }
 
-    for class in [
-        ReleaseClass::RawTwins,
-        ReleaseClass::RawDiscarded,
-        ReleaseClass::Exports,
-        ReleaseClass::Resized,
-        ReleaseClass::NearDiscarded,
-    ] {
+    for class in
+        [ReleaseClass::RawTwins, ReleaseClass::RawDiscarded, ReleaseClass::Exports, ReleaseClass::Resized, ReleaseClass::NearDiscarded]
+    {
         if !classes.contains(&class) {
             continue;
         }
@@ -394,15 +387,20 @@ pub fn release_overview(lib: &Library, import_batch: i64) -> Result<ReleaseOverv
     Ok(ReleaseOverview {
         import_batch_id: import_batch,
         classes: classes.into_iter().map(|(class, (count, bytes))| ReleaseClassSummary { class, count, bytes }).collect(),
-        per_volume: volumes
-            .into_iter()
-            .map(|((class, volume), bytes)| VolumeBytes { class, volume, bytes })
-            .collect(),
+        per_volume: volumes.into_iter().map(|((class, volume), bytes)| VolumeBytes { class, volume, bytes }).collect(),
     })
 }
 
 /// Verification each class requires, at the moment of calling it.
-fn verify(lib: &Library, fs: &dyn FsOps, original: &Path, class: ReleaseClass, keeper_rel: &str, keeper_hash: Hash32, hash: Hash32) -> std::result::Result<(), String> {
+fn verify(
+    lib: &Library,
+    fs: &dyn FsOps,
+    original: &Path,
+    class: ReleaseClass,
+    keeper_rel: &str,
+    keeper_hash: Hash32,
+    hash: Hash32,
+) -> std::result::Result<(), String> {
     let keeper = lib.abs(keeper_rel);
     if !fs.exists(&keeper) {
         return Err("lo conservado ya no está en la biblioteca".into());
@@ -573,11 +571,14 @@ pub fn release_stage(
         report.staged,
         report.skipped.len()
     ));
-    let state = if report.cancelled { "cancelled" } else if report.staged == 0 && !report.skipped.is_empty() { "failed" } else { "done" };
-    lib.db().conn().execute(
-        "UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3",
-        params![state, now_iso(), batch],
-    )?;
+    let state = if report.cancelled {
+        "cancelled"
+    } else if report.staged == 0 && !report.skipped.is_empty() {
+        "failed"
+    } else {
+        "done"
+    };
+    lib.db().conn().execute("UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3", params![state, now_iso(), batch])?;
     Ok(report)
 }
 
@@ -751,9 +752,7 @@ pub fn check_deletable(lib: &Library, batch: i64, path: &str) -> Result<PathBuf>
     let root = std::fs::canonicalize(&staging)?;
     let target = std::fs::canonicalize(p)?;
     if !target.starts_with(&root) || target == root || !target.is_file() {
-        return Err(Error::Invalid(format!(
-            "salvaguarda: {path} está fuera de la carpeta de preparación del lote {batch}; no se elimina"
-        )));
+        return Err(Error::Invalid(format!("salvaguarda: {path} está fuera de la carpeta de preparación del lote {batch}; no se elimina")));
     }
     Ok(PathBuf::from(path))
 }
@@ -781,9 +780,7 @@ fn unchanged_since_staging(lib: &Library, fs: &dyn FsOps, path: &Path, s: &Stage
             return Err("cambió desde que se preparó (su estado de archivo no coincide)".into());
         }
     }
-    let keeper = fs
-        .file_stamp(&lib.abs(&s.keeper_rel))
-        .map_err(|_| "lo conservado ya no está en la biblioteca".to_string())?;
+    let keeper = fs.file_stamp(&lib.abs(&s.keeper_rel)).map_err(|_| "lo conservado ya no está en la biblioteca".to_string())?;
     if let Some((_, keeper_then)) = &s.recorded {
         if !same_as_recorded(&keeper, keeper_then) {
             return Err("lo conservado en la biblioteca cambió desde que se preparó".into());
@@ -813,7 +810,12 @@ fn same_as_recorded(now: &FileStamp, then: &RecordedState) -> bool {
 }
 
 /// State of the staged clone and of its master, as the file system reports it right after the move.
-fn stage_state(lib: &Library, fs: &dyn FsOps, clone: &Path, keeper_rel: &str) -> std::result::Result<(RecordedState, RecordedState), String> {
+fn stage_state(
+    lib: &Library,
+    fs: &dyn FsOps,
+    clone: &Path,
+    keeper_rel: &str,
+) -> std::result::Result<(RecordedState, RecordedState), String> {
     let state = |s: FileStamp| RecordedState { identity: s.identity, change_time: s.change_time };
     let clone_stamp = fs.file_stamp(clone).map_err(|e| format!("no se pudo leer el clon: {e}"))?;
     let keeper_stamp = fs.file_stamp(&lib.abs(keeper_rel)).map_err(|e| format!("no se pudo leer lo conservado: {e}"))?;
@@ -851,13 +853,12 @@ pub fn release_delete(
     let state: Option<(String, String, String)> = lib
         .db()
         .conn()
-        .query_row("SELECT kind, state, started_at FROM batches WHERE id = ?1", [release_batch], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+        .query_row("SELECT kind, state, started_at FROM batches WHERE id = ?1", [release_batch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
     let staged_since = match &state {
-        Some((_, _, started)) => started_at_unix(started)
-            .ok_or_else(|| Error::Invalid(format!("fecha de preparación ilegible en el lote {release_batch}")))?,
+        Some((_, _, started)) => {
+            started_at_unix(started).ok_or_else(|| Error::Invalid(format!("fecha de preparación ilegible en el lote {release_batch}")))?
+        }
         None => 0,
     };
     match state.map(|(k, s, _)| (k, s)) {
@@ -982,9 +983,8 @@ pub fn prune_staging(_lib: &Library, batch: i64, dirs: &[PathBuf]) {
     for d in dirs.iter().rev() {
         // Locates the batch folder within the path.
         let comps: Vec<_> = d.components().collect();
-        let Some(pos) = comps.windows(2).position(|w| {
-            w[0].as_os_str() == STAGING_DIR && w[1].as_os_str() == batch.to_string().as_str()
-        }) else {
+        let Some(pos) = comps.windows(2).position(|w| w[0].as_os_str() == STAGING_DIR && w[1].as_os_str() == batch.to_string().as_str())
+        else {
             continue;
         };
         let stop: PathBuf = comps[..pos].iter().collect();
@@ -1038,10 +1038,7 @@ mod tests {
         ]);
         let shape: Vec<(i64, Vec<&str>)> =
             groups.iter().map(|g| (g.keeper_item_id, g.clones.iter().map(|c| c.original.as_str()).collect())).collect();
-        assert_eq!(
-            shape,
-            vec![(1, vec![r"H:\a\x.jpg"]), (2, vec![r"D:\c\x.jpg", r"E:\b\x.jpg"]), (3, vec![r"G:\z\y.jpg"])]
-        );
+        assert_eq!(shape, vec![(1, vec![r"H:\a\x.jpg"]), (2, vec![r"D:\c\x.jpg", r"E:\b\x.jpg"]), (3, vec![r"G:\z\y.jpg"])]);
         assert_eq!(groups[1].keeper_hash, Hash32([2; 32]));
         assert_eq!(groups[1].keeper_rel, "2020/01/2020-01-02 10.00.00.jpg");
         assert!(group_by_keeper(Vec::new()).is_empty());

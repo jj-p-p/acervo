@@ -16,8 +16,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::activity::{JobLog, LogBatch};
 use crate::config::{cache_dir, config_path, logs_dir, Config, Settings};
 use crate::power::KeepAwake;
-use crate::taskbar;
 use crate::session::ImportSession;
+use crate::taskbar;
 
 /// `job-progress` event (`JobProgress` contract).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -375,11 +375,7 @@ impl AppState {
         if !self.busy.load(Ordering::SeqCst) || !self.cancel.set_paused(paused) {
             return;
         }
-        self.cancel.info(if paused {
-            "En pausa: el archivo en curso termina y se verifica antes de detenerse"
-        } else {
-            "Reanudado"
-        });
+        self.cancel.info(if paused { "En pausa: el archivo en curso termina y se verifica antes de detenerse" } else { "Reanudado" });
         let last = self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(p) = last {
             self.emit_progress(p);

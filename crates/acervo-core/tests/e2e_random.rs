@@ -59,7 +59,14 @@ fn random_world(w: &World, rng: &mut Rng) -> (Vec<PathBuf>, HashMap<Hash32, u64>
     let shots = 2 + rng.below(6);
     for i in 0..shots {
         let seed = 1000 + i * 37 + rng.below(30);
-        let capture = dt(2010 + rng.below(12) as i32, 1 + rng.below(12) as u8, 1 + rng.below(28) as u8, rng.below(24) as u8, rng.below(60) as u8, rng.below(60) as u8);
+        let capture = dt(
+            2010 + rng.below(12) as i32,
+            1 + rng.below(12) as u8,
+            1 + rng.below(28) as u8,
+            rng.below(24) as u8,
+            rng.below(60) as u8,
+            rng.below(60) as u8,
+        );
         let mut cam = Shot::camera(capture, seed);
         cam.serial = if rng.chance(50) { Some("123456") } else { None };
         let stem = format!("_DSC{:04}", rng.below(20));
@@ -150,8 +157,7 @@ fn random_worlds_deleting_clones_keeps_every_photo() {
         let lib = library_files(&w);
         let lib_hashes: HashSet<Hash32> = lib.values().copied().collect();
         // Each deleted file was a candidate with its master in the library with that hash.
-        let cand_by_hash: HashMap<Hash32, &acervo_core::release::ReleaseCandidate> =
-            cands.iter().map(|c| (c.hash, c)).collect();
+        let cand_by_hash: HashMap<Hash32, &acervo_core::release::ReleaseCandidate> = cands.iter().map(|c| (c.hash, c)).collect();
         let after = sources_snapshot(&w);
         let now: HashSet<Hash32> = after.values().map(|v| v.0).chain(lib_hashes.iter().copied()).collect();
         for (rel, (h, _, _)) in &before {

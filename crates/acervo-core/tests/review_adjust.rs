@@ -15,7 +15,12 @@ fn an_item_whose_rename_cannot_be_reverted_is_never_orphaned() {
     let mut b = PlanBuilder::default();
     let mp4 = env.file("C0001.MP4", b"video");
     let xml = env.file("C0001M01.XML", b"<xml/>");
-    let v = b.import(analyzed(&mp4, MediaKind::Video, None), "2021/07/2021-07-01 23.30.00.mp4", Category::Dated, Some(dt(2021, 7, 1, 23, 30, 0)));
+    let v = b.import(
+        analyzed(&mp4, MediaKind::Video, None),
+        "2021/07/2021-07-01 23.30.00.mp4",
+        Category::Dated,
+        Some(dt(2021, 7, 1, 23, 30, 0)),
+    );
     b.companion(companion(&xml, CompanionKind::SonyXml), v, CompanionKind::SonyXml, "2021/07/2021-07-01 23.30.00.xml");
     run(&env, &b, ImportMode::Copy, &StdFs);
     let id: i64 = env.lib.db().conn().query_row("SELECT id FROM items", [], |r| r.get(0)).unwrap();

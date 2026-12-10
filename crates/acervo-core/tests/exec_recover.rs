@@ -13,7 +13,12 @@ const DST: &str = "2019/03/2019-03-12 18.42.07.jpg";
 fn one(env: &Env) -> PlanBuilder {
     let mut b = PlanBuilder::default();
     let f = env.file("DCIM/foto.jpg", b"contenido de la foto");
-    b.import(analyzed(&f, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 7))))), DST, Category::Dated, Some(dt(2019, 3, 12, 18, 42, 7)));
+    b.import(
+        analyzed(&f, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 7))))),
+        DST,
+        Category::Dated,
+        Some(dt(2019, 3, 12, 18, 42, 7)),
+    );
     b
 }
 
@@ -26,11 +31,7 @@ fn op_state(env: &Env) -> String {
 }
 
 fn items(env: &Env) -> (i64, i64) {
-    env.lib
-        .db()
-        .conn()
-        .query_row("SELECT COUNT(*), COALESCE(SUM(pending), 0) FROM items", [], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
+    env.lib.db().conn().query_row("SELECT COUNT(*), COALESCE(SUM(pending), 0) FROM items", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
 }
 
 /// Cut after the final rename and before marking `done`.
@@ -183,21 +184,19 @@ fn interrupted_adjust_rename_is_reverted() {
     let mut env = Env::new();
     run(&env, &one(&env), ImportMode::Copy, &StdFs);
     let id: i64 = env.lib.db().conn().query_row("SELECT id FROM items", [], |r| r.get(0)).unwrap();
-    let rep = acervo_core::adjust::adjust_dates(
-        &env.lib,
-        &[id],
-        &acervo_core::adjust::DateAdjustment::Shift { seconds: 3600 },
-        &StdFs,
-    )
-    .unwrap();
+    let rep =
+        acervo_core::adjust::adjust_dates(&env.lib, &[id], &acervo_core::adjust::DateAdjustment::Shift { seconds: 3600 }, &StdFs).unwrap();
     assert_eq!(rep.renamed, 1);
     const NEW: &str = "2019/03/2019-03-12 19.42.07.jpg";
     assert!(env.lib.abs(NEW).exists());
     // Cut state: pending journal and database with the previous values.
-    sql(&env, &format!(
-        "UPDATE ops SET state = 'pending' WHERE kind = 'rename';
+    sql(
+        &env,
+        &format!(
+            "UPDATE ops SET state = 'pending' WHERE kind = 'rename';
          UPDATE items SET rel_path = '{DST}', capture = '2019-03-12 18:42:07';"
-    ));
+        ),
+    );
     let r = env.reopen(&StdFs);
     assert!(r.reverted >= 1);
     assert!(env.lib.abs(DST).exists());

@@ -12,7 +12,12 @@ const A: &str = "2019/03/2019-03-12 18.42.07.jpg";
 fn one_photo(env: &Env) -> PlanBuilder {
     let mut b = PlanBuilder::default();
     let a = env.file("tarjeta/A.JPG", b"foto a");
-    b.import(analyzed(&a, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 7))))), A, Category::Dated, Some(dt(2019, 3, 12, 18, 42, 7)));
+    b.import(
+        analyzed(&a, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 7))))),
+        A,
+        Category::Dated,
+        Some(dt(2019, 3, 12, 18, 42, 7)),
+    );
     b
 }
 
@@ -41,12 +46,7 @@ fn a_rename_that_cannot_be_flushed_never_lets_the_source_go() {
 }
 
 fn reset_remove_source_to_pending(env: &Env) {
-    let n = env
-        .lib
-        .db()
-        .conn()
-        .execute("UPDATE ops SET state = 'pending' WHERE kind = 'remove_source'", [])
-        .unwrap();
+    let n = env.lib.db().conn().execute("UPDATE ops SET state = 'pending' WHERE kind = 'remove_source'", []).unwrap();
     assert_eq!(n, 1);
 }
 
@@ -65,12 +65,7 @@ fn recovery_raises_an_alert_and_touches_nothing_when_the_copy_is_missing() {
     assert_eq!(rec.alerts.len(), 1, "{rec:?}");
     assert_eq!(rec.completed, 0);
     assert_eq!(std::fs::read(env.lib.abs(A)).unwrap(), b"foto ?", "no se toca nada");
-    let state: String = env
-        .lib
-        .db()
-        .conn()
-        .query_row("SELECT state FROM ops WHERE kind = 'remove_source'", [], |r| r.get(0))
-        .unwrap();
+    let state: String = env.lib.db().conn().query_row("SELECT state FROM ops WHERE kind = 'remove_source'", [], |r| r.get(0)).unwrap();
     assert_eq!(state, "failed");
 }
 

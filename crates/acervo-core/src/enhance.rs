@@ -307,7 +307,6 @@ pub fn choose_upscaler(caps: &EnhanceCaps, opts: &EnhanceOptions, src: (u32, u32
     Upscaler::Standard
 }
 
-
 /// Minimum input area (in pixels) at which RTX super resolution acts. Measured on an
 /// RTX 5060 with driver 32.0.16.2101: 480x360 (172,800) and 640x352 act; 480x352,
 /// 640x240, 352x288 and 320x240 come out identical to common scaling. NVIDIA does not document it.
@@ -380,9 +379,9 @@ pub fn plan(source: &EnhanceSource, caps: &EnhanceCaps, opts: &EnhanceOptions) -
     }
     match &upscaler {
         Upscaler::None => notes.push("el video ya tiene ese tamaño o más; no se agranda".into()),
-        Upscaler::Standard if opts.super_resolution => notes.push(
-            "la superresolución RTX o Intel no está disponible en este equipo; se usa el escalado del controlador".into(),
-        ),
+        Upscaler::Standard if opts.super_resolution => {
+            notes.push("la superresolución RTX o Intel no está disponible en este equipo; se usa el escalado del controlador".into())
+        }
         _ => {}
     }
     let mut codec = opts.codec;
@@ -458,13 +457,7 @@ pub const ENGAGED_DIFF: f64 = 0.05;
 /// `<stem> (mejorada 2)`... avoiding occupied stems (lowercase).
 pub fn enhanced_stem(master_stem: &str, taken: &std::collections::HashSet<String>) -> String {
     (1u32..)
-        .map(|n| {
-            if n == 1 {
-                format!("{master_stem} ({ENHANCED_LABEL})")
-            } else {
-                format!("{master_stem} ({ENHANCED_LABEL} {n})")
-            }
-        })
+        .map(|n| if n == 1 { format!("{master_stem} ({ENHANCED_LABEL})") } else { format!("{master_stem} ({ENHANCED_LABEL} {n})") })
         .find(|s| !taken.contains(&s.to_lowercase()))
         .expect("siempre hay un número libre")
 }
@@ -585,14 +578,8 @@ mod tests {
         let p = plan(&src(640, 480), &caps(), &EnhanceOptions::default()).unwrap();
         assert!(!p.deinterlace);
         // No super resolution, nor deinterlacing, nor noise, nor HEVC.
-        let poor = EnhanceCaps {
-            rtx_vsr: false,
-            deinterlace: false,
-            deinterlace_adaptive: false,
-            denoise: false,
-            hevc_encoder: false,
-            ..caps()
-        };
+        let poor =
+            EnhanceCaps { rtx_vsr: false, deinterlace: false, deinterlace_adaptive: false, denoise: false, hevc_encoder: false, ..caps() };
         let s = EnhanceSource { interlace: Interlace::Mixed, ..src(640, 480) };
         let opts = EnhanceOptions { codec: OutputCodec::Hevc, ..EnhanceOptions::default() };
         let p = plan(&s, &poor, &opts).unwrap();
@@ -653,7 +640,6 @@ mod tests {
         assert!(mean_abs_diff(&[0; 100], &[[0u8; 99].as_slice(), &[10]].concat()) > ENGAGED_DIFF);
     }
 
-
     #[test]
     fn small_inputs_are_prescaled_for_rtx() {
         assert_eq!(vsr_input_size((640, 480), (1440, 1080)), PreScale::NotNeeded);
@@ -709,10 +695,9 @@ mod tests {
 
     #[test]
     fn options_deserialize_from_the_ui_shape() {
-        let o: EnhanceOptions = serde_json::from_str(
-            r#"{"size":"uhd2160","codec":"hevc","deinterlace":false,"denoise":"high","superResolution":true}"#,
-        )
-        .unwrap();
+        let o: EnhanceOptions =
+            serde_json::from_str(r#"{"size":"uhd2160","codec":"hevc","deinterlace":false,"denoise":"high","superResolution":true}"#)
+                .unwrap();
         assert_eq!(o.size, OutputSize::Uhd2160);
         assert_eq!(o.codec, OutputCodec::Hevc);
         assert_eq!(o.denoise, Denoise::High);

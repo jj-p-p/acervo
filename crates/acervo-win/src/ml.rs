@@ -8,13 +8,11 @@ use std::sync::Mutex;
 use acervo_core::platform::FaceEngine;
 use windows::core::{Interface, HSTRING};
 use windows::Foundation::IMemoryBufferReference;
-use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory6, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory6, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE};
 use windows::Win32::System::WinRT::IMemoryBufferByteAccess;
 use windows::AI::MachineLearning::{
-    LearningModel, LearningModelBinding, LearningModelDevice, LearningModelDeviceKind,
-    LearningModelSession, TensorFeatureDescriptor, TensorFloat,
+    LearningModel, LearningModelBinding, LearningModelDevice, LearningModelDeviceKind, LearningModelSession, TensorFeatureDescriptor,
+    TensorFloat,
 };
 
 use crate::util::{ensure_com, to_io};
@@ -44,10 +42,8 @@ pub fn verify_models(dir: &Path) -> io::Result<()> {
 }
 
 /// Order of YuNet outputs required by the `FaceEngine::detect` contract.
-pub const YUNET_OUTPUTS: [&str; 12] = [
-    "cls_8", "cls_16", "cls_32", "obj_8", "obj_16", "obj_32", "bbox_8", "bbox_16", "bbox_32",
-    "kps_8", "kps_16", "kps_32",
-];
+pub const YUNET_OUTPUTS: [&str; 12] =
+    ["cls_8", "cls_16", "cls_32", "obj_8", "obj_16", "obj_32", "bbox_8", "bbox_16", "bbox_32", "kps_8", "kps_16", "kps_32"];
 
 struct Model {
     session: LearningModelSession,
@@ -58,29 +54,16 @@ struct Model {
 
 impl Model {
     fn load(path: &Path, device: &LearningModelDevice, outputs: &[&str]) -> io::Result<Self> {
-        let model =
-            LearningModel::LoadFromFilePath(&HSTRING::from(path.as_os_str())).map_err(to_io)?;
-        let input = model
-            .InputFeatures()
-            .map_err(to_io)?
-            .GetAt(0)
-            .map_err(to_io)?;
+        let model = LearningModel::LoadFromFilePath(&HSTRING::from(path.as_os_str())).map_err(to_io)?;
+        let input = model.InputFeatures().map_err(to_io)?.GetAt(0).map_err(to_io)?;
         let name = input.Name().map_err(to_io)?;
         let desc: TensorFeatureDescriptor = input.cast().map_err(to_io)?;
         let shape: Vec<i64> = desc.Shape().map_err(to_io)?.into_iter().collect();
         if shape.iter().any(|&d| d <= 0) {
-            return Err(io::Error::other(
-                "el modelo tiene dimensiones de entrada dinámicas",
-            ));
+            return Err(io::Error::other("el modelo tiene dimensiones de entrada dinámicas"));
         }
-        let session =
-            LearningModelSession::CreateFromModelOnDevice(&model, device).map_err(to_io)?;
-        Ok(Self {
-            session,
-            input: name,
-            shape,
-            outputs: outputs.iter().map(|s| HSTRING::from(*s)).collect(),
-        })
+        let session = LearningModelSession::CreateFromModelOnDevice(&model, device).map_err(to_io)?;
+        Ok(Self { session, input: name, shape, outputs: outputs.iter().map(|s| HSTRING::from(*s)).collect() })
     }
 
     fn input_len(&self) -> usize {
@@ -89,24 +72,14 @@ impl Model {
 
     fn run(&self, data: &[f32]) -> io::Result<Vec<Vec<f32>>> {
         if data.len() != self.input_len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "tamaño de tensor de entrada incorrecto",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "tamaño de tensor de entrada incorrecto"));
         }
-        let tensor =
-            TensorFloat::CreateFromShapeArrayAndDataArray(&self.shape, data).map_err(to_io)?;
+        let tensor = TensorFloat::CreateFromShapeArrayAndDataArray(&self.shape, data).map_err(to_io)?;
         let binding = LearningModelBinding::CreateFromSession(&self.session).map_err(to_io)?;
         binding.Bind(&self.input, &tensor).map_err(to_io)?;
-        let result = self
-            .session
-            .Evaluate(&binding, &HSTRING::new())
-            .map_err(to_io)?;
+        let result = self.session.Evaluate(&binding, &HSTRING::new()).map_err(to_io)?;
         if !result.Succeeded().map_err(to_io)? {
-            return Err(io::Error::other(format!(
-                "Windows ML falló (0x{:08X})",
-                result.ErrorStatus().unwrap_or(0)
-            )));
+            return Err(io::Error::other(format!("Windows ML falló (0x{:08X})", result.ErrorStatus().unwrap_or(0))));
         }
         let outs = result.Outputs().map_err(to_io)?;
         let mut all = Vec::with_capacity(self.outputs.len());
@@ -153,32 +126,19 @@ pub struct WinFaceEngine {
 fn gpu_name() -> Option<String> {
     unsafe {
         let factory: IDXGIFactory6 = CreateDXGIFactory1().ok()?;
-        let adapter: IDXGIAdapter1 = factory
-            .EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
-            .ok()?;
+        let adapter: IDXGIAdapter1 = factory.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE).ok()?;
         let desc = adapter.GetDesc1().ok()?;
-        let end = desc
-            .Description
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(desc.Description.len());
+        let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
         Some(String::from_utf16_lossy(&desc.Description[..end]))
     }
 }
 
 fn load_on(kind: LearningModelDeviceKind, det: &Path, emb: &Path) -> io::Result<Engines> {
     let device = LearningModelDevice::Create(kind).map_err(to_io)?;
-    let engines = Engines {
-        detector: Model::load(det, &device, &YUNET_OUTPUTS)?,
-        embedder: Model::load(emb, &device, &["fc1"])?,
-    };
+    let engines = Engines { detector: Model::load(det, &device, &YUNET_OUTPUTS)?, embedder: Model::load(emb, &device, &["fc1"])? };
     // First test evaluation: some drivers only fail here.
-    engines
-        .detector
-        .run(&vec![0.0; engines.detector.input_len()])?;
-    engines
-        .embedder
-        .run(&vec![0.0; engines.embedder.input_len()])?;
+    engines.detector.run(&vec![0.0; engines.detector.input_len()])?;
+    engines.embedder.run(&vec![0.0; engines.embedder.input_len()])?;
     Ok(engines)
 }
 
@@ -193,38 +153,24 @@ impl WinFaceEngine {
             if !p.is_file() {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
-                    format!(
-                        "falta el modelo {} (ejecuta `python scripts/fetch-models.py`)",
-                        p.display()
-                    ),
+                    format!("falta el modelo {} (ejecuta `python scripts/fetch-models.py`)", p.display()),
                 ));
             }
         }
         verify_models(models_dir)?;
         if prefer_gpu {
-            if let Ok(engines) =
-                load_on(LearningModelDeviceKind::DirectXHighPerformance, &det, &emb)
-            {
+            if let Ok(engines) = load_on(LearningModelDeviceKind::DirectXHighPerformance, &det, &emb) {
                 let device = format!("GPU: {}", gpu_name().unwrap_or_else(|| "DirectML".into()));
-                return Ok(Self {
-                    engines: Mutex::new(engines),
-                    device,
-                });
+                return Ok(Self { engines: Mutex::new(engines), device });
             }
         }
         let engines = load_on(LearningModelDeviceKind::Cpu, &det, &emb)?;
-        Ok(Self {
-            engines: Mutex::new(engines),
-            device: "CPU".into(),
-        })
+        Ok(Self { engines: Mutex::new(engines), device: "CPU".into() })
     }
 
     fn with<T>(&self, f: impl FnOnce(&Engines) -> io::Result<T>) -> io::Result<T> {
         ensure_com();
-        let guard = self
-            .engines
-            .lock()
-            .map_err(|_| io::Error::other("motor de caras envenenado"))?;
+        let guard = self.engines.lock().map_err(|_| io::Error::other("motor de caras envenenado"))?;
         f(&guard)
     }
 }
@@ -235,8 +181,7 @@ impl FaceEngine for WinFaceEngine {
     }
 
     fn embed(&self, input: &[f32]) -> io::Result<Vec<f32>> {
-        self.with(|e| e.embedder.run(input))
-            .map(|mut v| v.remove(0))
+        self.with(|e| e.embedder.run(input)).map(|mut v| v.remove(0))
     }
 
     fn device(&self) -> String {

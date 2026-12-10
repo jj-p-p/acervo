@@ -37,7 +37,13 @@ fn file(path: &str, content: u32) -> Analyzed {
 fn shot(path: &str, content: u32, d: DateTime, w: u32, h: u32) -> Analyzed {
     let mut a = file(path, content);
     let m = a.meta.as_mut().unwrap();
-    m.capture = Some(Timestamp { dt: d, basis: acervo_meta::TimeBasis::Local, offset_minutes: None, subsec_ms: None, origin: TimeOrigin::ExifOriginal });
+    m.capture = Some(Timestamp {
+        dt: d,
+        basis: acervo_meta::TimeBasis::Local,
+        offset_minutes: None,
+        subsec_ms: None,
+        origin: TimeOrigin::ExifOriginal,
+    });
     m.make = Some("SONY".into());
     m.model = Some("ILCE-6000".into());
     m.software = Some("ILCE-6000 v3.20".into());
@@ -194,8 +200,7 @@ fn near_decisions_are_validated_per_group() {
     let d2 = dt(2020, 1, 1, 10, 0, 1);
     let mut s = {
         let a = vec![shot(r"D:\r\a.jpg", 1, d1, 6000, 4000), shot(r"D:\r\b.jpg", 2, d2, 6000, 4000), file(r"D:\r\c.jpg", 3)];
-        let analysis =
-            Analysis { analyzed: a, near_groups: vec![NearGroup { id: 7, members: vec![0, 1] }], ..Default::default() };
+        let analysis = Analysis { analyzed: a, near_groups: vec![NearGroup { id: 7, members: vec![0, 1] }], ..Default::default() };
         ImportSession::new(
             vec![PathBuf::from(r"D:\r")],
             ImportMode::Copy,

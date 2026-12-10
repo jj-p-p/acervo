@@ -434,7 +434,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let h = Hash32([9; 32]);
         // A stored decision is used without opening the file (which does not even exist).
-        std::fs::write(dir.path().join(video::decision_file_name(&h)), video::decision_to_text(&Playback::Proxy { reason: "AVI".into() })).unwrap();
+        std::fs::write(dir.path().join(video::decision_file_name(&h)), video::decision_to_text(&Playback::Proxy { reason: "AVI".into() }))
+            .unwrap();
         let v = Videos::default();
         let d = v.decision(dir.path(), Path::new("Z:/no/existe.avi"), &h);
         assert_eq!(d, Playback::Proxy { reason: "AVI".into() });

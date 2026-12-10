@@ -65,9 +65,7 @@ pub fn unescape(s: &str) -> String {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            _ if ent.starts_with("#x") || ent.starts_with("#X") => {
-                u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32)
-            }
+            _ if ent.starts_with("#x") || ent.starts_with("#X") => u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32),
             _ if ent.starts_with('#') => ent[1..].parse().ok().and_then(char::from_u32),
             _ => None,
         };
@@ -101,10 +99,7 @@ fn bag(out: &mut String, tag: &str, kind: &str, values: &[String]) {
 pub fn render(data: &SidecarData) -> String {
     let mut attrs = format!("\n    {OWNER_ATTR}\n    xmp:Rating=\"{}\"", data.rating.min(5));
     if let Some(d) = data.date {
-        let iso = format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-            d.year, d.month, d.day, d.hour, d.minute, d.second
-        );
+        let iso = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", d.year, d.month, d.day, d.hour, d.minute, d.second);
         attrs.push_str(&format!("\n    exif:DateTimeOriginal=\"{iso}\"\n    photoshop:DateCreated=\"{iso}\""));
     }
     if let Some(c) = &data.city {
@@ -228,10 +223,7 @@ fn list_items(block: &str) -> Vec<String> {
 /// Reads an XMP (own or from Lightroom/darktable/digiKam). It is tolerant: what it does not understand
 /// it ignores.
 pub fn parse(xml: &str) -> SidecarData {
-    let rating = simple(xml, "xmp:Rating")
-        .and_then(|r| r.trim().parse::<f64>().ok())
-        .map(|r| r.clamp(0.0, 5.0) as u8)
-        .unwrap_or(0);
+    let rating = simple(xml, "xmp:Rating").and_then(|r| r.trim().parse::<f64>().ok()).map(|r| r.clamp(0.0, 5.0) as u8).unwrap_or(0);
     let description = element(xml, "dc:description").map(list_items).and_then(|v| v.into_iter().next()).unwrap_or_default();
     let tags = element(xml, "dc:subject").map(list_items).unwrap_or_default();
     let people = element(xml, "Iptc4xmpExt:PersonInImage").map(list_items).unwrap_or_default();
@@ -259,21 +251,17 @@ pub fn sidecar_data(lib: &Library, item_id: i64) -> Result<(String, SidecarData)
     let row = lib
         .db()
         .conn()
-        .query_row(
-            "SELECT rel_path, rating, description, capture, date_source, city, country FROM items WHERE id = ?1",
-            [item_id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                ))
-            },
-        )
+        .query_row("SELECT rel_path, rating, description, capture, date_source, city, country FROM items WHERE id = ?1", [item_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+            ))
+        })
         .optional()?
         .ok_or_else(|| Error::Invalid(format!("no existe el ítem {item_id}")))?;
     let (rel, rating, description, capture, source, city, country) = row;
@@ -385,16 +373,10 @@ pub fn rebuild_from_sidecars(lib: &Library) -> Result<u64> {
         )?;
         for t in &d.tags {
             tx.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [t])?;
-            tx.execute(
-                "INSERT OR IGNORE INTO item_tags (item_id, tag_id) SELECT ?1, id FROM tags WHERE name = ?2",
-                params![id, t],
-            )?;
+            tx.execute("INSERT OR IGNORE INTO item_tags (item_id, tag_id) SELECT ?1, id FROM tags WHERE name = ?2", params![id, t])?;
         }
         for p in &d.people {
-            tx.execute(
-                "INSERT OR IGNORE INTO people (name, created_at) VALUES (?1, ?2)",
-                params![p, crate::db::now_iso()],
-            )?;
+            tx.execute("INSERT OR IGNORE INTO people (name, created_at) VALUES (?1, ?2)", params![p, crate::db::now_iso()])?;
         }
         tx.commit()?;
         updated += 1;

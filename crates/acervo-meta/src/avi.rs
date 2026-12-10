@@ -44,13 +44,8 @@ fn walk(src: &mut dyn Src, start: u64, end: u64, depth: u32, meta: &mut MediaMet
             b"IDIT" => {
                 let d = read_upto(src, data, len.min(64));
                 if let Some(dt) = clean_text(&d).as_deref().and_then(parse_avi) {
-                    meta.capture = Some(Timestamp {
-                        dt,
-                        basis: TimeBasis::Local,
-                        offset_minutes: None,
-                        subsec_ms: None,
-                        origin: TimeOrigin::AviIdit,
-                    });
+                    meta.capture =
+                        Some(Timestamp { dt, basis: TimeBasis::Local, offset_minutes: None, subsec_ms: None, origin: TimeOrigin::AviIdit });
                 }
             }
             _ => {}

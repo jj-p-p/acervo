@@ -39,8 +39,7 @@ pub fn begin_batch(lib: &Library, sources: &[String]) -> Result<i64> {
 /// Closes the batch: `done` if it generated something, `failed` if not.
 pub fn finish_batch(lib: &Library, batch: i64) -> Result<()> {
     let conn = lib.db().conn();
-    let done: i64 =
-        conn.query_row("SELECT COUNT(*) FROM ops WHERE batch_id = ?1 AND state = 'done'", [batch], |r| r.get(0))?;
+    let done: i64 = conn.query_row("SELECT COUNT(*) FROM ops WHERE batch_id = ?1 AND state = 'done'", [batch], |r| r.get(0))?;
     conn.execute(
         "UPDATE batches SET state = ?1, finished_at = ?2 WHERE id = ?3",
         params![if done > 0 { "done" } else { "failed" }, now_iso(), batch],
@@ -210,7 +209,10 @@ fn commit_inner(lib: &Library, fs: &dyn FsOps, res: &Reservation, meta: Generate
             ],
         )?;
         let item = tx.last_insert_rowid();
-        tx.execute("INSERT INTO item_tags (item_id, tag_id) SELECT ?1, tag_id FROM item_tags WHERE item_id = ?2", params![item, res.source_item])?;
+        tx.execute(
+            "INSERT INTO item_tags (item_id, tag_id) SELECT ?1, tag_id FROM item_tags WHERE item_id = ?2",
+            params![item, res.source_item],
+        )?;
         let data = serde_json::json!({ "source_item": res.source_item, "created_family": created }).to_string();
         tx.execute(
             "UPDATE ops SET size = ?1, hash = ?2, item_id = ?3, data = ?4 WHERE id = ?5 AND state = 'pending'",
@@ -245,8 +247,9 @@ pub fn abandon(lib: &Library, fs: &dyn FsOps, res: &Reservation, error: &str) ->
     }
     let mut conn = lib.db().conn();
     let tx = conn.transaction()?;
-    let row: Option<(Option<i64>, Option<String>)> =
-        tx.query_row("SELECT item_id, data FROM ops WHERE id = ?1 AND state = 'pending'", [res.op_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let row: Option<(Option<i64>, Option<String>)> = tx
+        .query_row("SELECT item_id, data FROM ops WHERE id = ?1 AND state = 'pending'", [res.op_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
     if let Some((item, data)) = row {
         tx.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![error, res.op_id])?;
         if let Some(item) = item {
@@ -263,8 +266,7 @@ pub fn abandon(lib: &Library, fs: &dyn FsOps, res: &Reservation, error: &str) ->
 pub(crate) fn unlink_family(tx: &rusqlite::Transaction<'_>, data: Option<&str>) -> Result<()> {
     let Some(v) = data.and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok()) else { return Ok(()) };
     let (Some(fid), Some(source)) = (v["created_family"].as_i64(), v["source_item"].as_i64()) else { return Ok(()) };
-    let others: i64 =
-        tx.query_row("SELECT COUNT(*) FROM items WHERE family_id = ?1 AND id != ?2", params![fid, source], |r| r.get(0))?;
+    let others: i64 = tx.query_row("SELECT COUNT(*) FROM items WHERE family_id = ?1 AND id != ?2", params![fid, source], |r| r.get(0))?;
     if others == 0 {
         tx.execute("UPDATE items SET family_id = NULL WHERE id = ?1 AND family_id = ?2", params![source, fid])?;
     }

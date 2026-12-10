@@ -58,9 +58,7 @@ fn a_preview_smaller_than_the_thumbnail_falls_back_to_the_full_decode() {
     let dir = tempfile::tempdir().unwrap();
     let (bytes, meta) = raw_with_preview((1200, 800), (160, 120), None);
     let out = dir.path().join("a.jpg");
-    let img = WinPlatform
-        .thumbnail_from_bytes(&bytes, &dir.path().join("x.arw"), MediaKind::Raw, Some(&meta), &out, 320)
-        .unwrap();
+    let img = WinPlatform.thumbnail_from_bytes(&bytes, &dir.path().join("x.arw"), MediaKind::Raw, Some(&meta), &out, 320).unwrap();
     assert!(!is_red(&img), "una vista previa de 160 px no alcanza para 320: se usa el códec");
     assert_eq!(img.width, 320);
 }

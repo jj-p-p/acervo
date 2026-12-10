@@ -26,14 +26,39 @@ fn library() -> (Env, Vec<i64>) {
     let f3 = env.file("c.mts", b"3");
     let f4 = env.file("d 50%_off.png", b"4");
     let f5 = env.file("Screenshot_1.png", b"5");
-    b.import(analyzed(&f1, MediaKind::Raw, Some(gps_meta(raw_meta(Some(dt(2019, 3, 12, 18, 0, 0))), -33.45, -70.66))), "2019/03/2019-03-12 18.00.00.arw", Category::Dated, Some(dt(2019, 3, 12, 18, 0, 0)));
+    b.import(
+        analyzed(&f1, MediaKind::Raw, Some(gps_meta(raw_meta(Some(dt(2019, 3, 12, 18, 0, 0))), -33.45, -70.66))),
+        "2019/03/2019-03-12 18.00.00.arw",
+        Category::Dated,
+        Some(dt(2019, 3, 12, 18, 0, 0)),
+    );
     let mut canon = jpeg_meta(Some(dt(2020, 6, 1, 10, 0, 0)));
     canon.make = Some("Canon".into());
     canon.model = Some("Canon EOS 80D".into());
-    b.import(analyzed(&f2, MediaKind::Image, Some(canon)), "2020/06/2020-06-01 10.00.00.jpg", Category::Dated, Some(dt(2020, 6, 1, 10, 0, 0)));
-    b.import(analyzed(&f3, MediaKind::Video, Some(video_meta(Some(dt(2020, 6, 2, 9, 0, 0))))), "2020/06/2020-06-02 09.00.00.mts", Category::Dated, Some(dt(2020, 6, 2, 9, 0, 0)));
-    b.import(analyzed(&f4, MediaKind::Image, Some(acervo_meta::MediaMeta::empty(MFormat::Png))), "Sin fecha/d 50%_off.png", Category::Undated, None);
-    b.import(analyzed(&f5, MediaKind::Image, None), "Capturas/2021/01/2021-01-01 08.00.00.png", Category::Screenshot, Some(dt(2021, 1, 1, 8, 0, 0)));
+    b.import(
+        analyzed(&f2, MediaKind::Image, Some(canon)),
+        "2020/06/2020-06-01 10.00.00.jpg",
+        Category::Dated,
+        Some(dt(2020, 6, 1, 10, 0, 0)),
+    );
+    b.import(
+        analyzed(&f3, MediaKind::Video, Some(video_meta(Some(dt(2020, 6, 2, 9, 0, 0))))),
+        "2020/06/2020-06-02 09.00.00.mts",
+        Category::Dated,
+        Some(dt(2020, 6, 2, 9, 0, 0)),
+    );
+    b.import(
+        analyzed(&f4, MediaKind::Image, Some(acervo_meta::MediaMeta::empty(MFormat::Png))),
+        "Sin fecha/d 50%_off.png",
+        Category::Undated,
+        None,
+    );
+    b.import(
+        analyzed(&f5, MediaKind::Image, None),
+        "Capturas/2021/01/2021-01-01 08.00.00.png",
+        Category::Screenshot,
+        Some(dt(2021, 1, 1, 8, 0, 0)),
+    );
     run(&env, &b, ImportMode::Copy, &StdFs);
     let ids = (1..=5).collect();
     (env, ids)
@@ -76,7 +101,12 @@ fn every_filter_selects_exactly_its_items() {
 fn tags_rating_favorite_people_and_place_filters() {
     let (env, _) = library();
     update_items(&env.lib, &[1, 2], &ItemPatch { add_tags: Some(vec!["Viaje".into(), " playa ".into()]), ..Default::default() }).unwrap();
-    update_items(&env.lib, &[2], &ItemPatch { rating: Some(4), favorite: Some(true), description: Some("Atardecer".into()), ..Default::default() }).unwrap();
+    update_items(
+        &env.lib,
+        &[2],
+        &ItemPatch { rating: Some(4), favorite: Some(true), description: Some("Atardecer".into()), ..Default::default() },
+    )
+    .unwrap();
     let tags = tags_list(&env.lib).unwrap();
     assert_eq!(tags.iter().map(|t| (t.name.as_str(), t.count)).collect::<Vec<_>>(), vec![("playa", 2), ("Viaje", 2)]);
     let viaje = tags.iter().find(|t| t.name == "Viaje").unwrap().id;
@@ -94,7 +124,23 @@ fn tags_rating_favorite_people_and_place_filters() {
     assert_eq!(ids_of(&env, MediaQuery { country: Some("Chile".into()), ..q() }), vec![1]);
     assert_eq!(ids_of(&env, MediaQuery { city: Some("Santiago".into()), ..q() }), vec![1]);
 
-    let faces = env.lib.db().insert_faces(2, &[acervo_core::db::faces::NewFace { x: 0.1, y: 0.1, w: 0.2, h: 0.2, score: 0.9, landmarks: [0.0; 10], embedding: vec![1.0; 128], frame_ms: None }]).unwrap();
+    let faces = env
+        .lib
+        .db()
+        .insert_faces(
+            2,
+            &[acervo_core::db::faces::NewFace {
+                x: 0.1,
+                y: 0.1,
+                w: 0.2,
+                h: 0.2,
+                score: 0.9,
+                landmarks: [0.0; 10],
+                embedding: vec![1.0; 128],
+                frame_ms: None,
+            }],
+        )
+        .unwrap();
     let ana = env.lib.db().person_create("Ana").unwrap();
     env.lib.db().faces_assign(&faces, Some(ana)).unwrap();
     assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), ..q() }), vec![2]);
@@ -113,11 +159,14 @@ fn tags_rating_favorite_people_and_place_filters() {
     assert_eq!(f.years.iter().map(|y| y.value.as_str()).collect::<Vec<_>>(), vec!["2021", "2020", "2019"]);
 
     let tl = timeline(&env.lib, &q()).unwrap();
-    assert_eq!(tl, vec![
-        MonthBucket { year: 2021, month: 1, count: 1 },
-        MonthBucket { year: 2020, month: 6, count: 2 },
-        MonthBucket { year: 2019, month: 3, count: 1 },
-    ]);
+    assert_eq!(
+        tl,
+        vec![
+            MonthBucket { year: 2021, month: 1, count: 1 },
+            MonthBucket { year: 2020, month: 6, count: 2 },
+            MonthBucket { year: 2019, month: 3, count: 1 },
+        ]
+    );
     // The timeline follows the direction of the query, like the grid.
     let asc = timeline(&env.lib, &MediaQuery { sort: Some("date_asc".into()), ..q() }).unwrap();
     assert_eq!(asc.iter().map(|b| (b.year, b.month)).collect::<Vec<_>>(), vec![(2019, 3), (2020, 6), (2021, 1)]);
@@ -128,7 +177,16 @@ fn tags_rating_favorite_people_and_place_filters() {
 fn people_found_in_videos_filter_like_photos_and_combine_with_the_kind() {
     use acervo_core::db::faces::NewFace;
     let (env, _) = library();
-    let face = |frame_ms: Option<u64>| NewFace { x: 0.1, y: 0.1, w: 0.2, h: 0.2, score: 0.9, landmarks: [0.0; 10], embedding: vec![1.0; 128], frame_ms };
+    let face = |frame_ms: Option<u64>| NewFace {
+        x: 0.1,
+        y: 0.1,
+        w: 0.2,
+        h: 0.2,
+        score: 0.9,
+        landmarks: [0.0; 10],
+        embedding: vec![1.0; 128],
+        frame_ms,
+    };
     // Item 2: photo. Item 3: MTS video with Ana's face at second 12 and Luis's.
     let in_photo = env.lib.db().insert_faces(2, &[face(None)]).unwrap();
     let in_video = env.lib.db().insert_faces(3, &[face(Some(12_000)), face(Some(30_000))]).unwrap();
@@ -138,7 +196,11 @@ fn people_found_in_videos_filter_like_photos_and_combine_with_the_kind() {
     env.lib.db().faces_assign(&[in_video[1]], Some(luis)).unwrap();
 
     assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), ..q() }), vec![3, 2]);
-    assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), kinds: Some(vec!["video".into()]), ..q() }), vec![3], "videos de Ana");
+    assert_eq!(
+        ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), kinds: Some(vec!["video".into()]), ..q() }),
+        vec![3],
+        "videos de Ana"
+    );
     assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana]), kinds: Some(vec!["image".into()]), ..q() }), vec![2], "fotos de Ana");
     assert_eq!(ids_of(&env, MediaQuery { person_ids: Some(vec![ana, luis]), ..q() }), vec![3], "los dos juntos solo en el video");
     assert!(ids_of(&env, MediaQuery { person_ids: Some(vec![luis]), kinds: Some(vec!["image".into()]), ..q() }).is_empty());
@@ -156,7 +218,12 @@ fn people_found_in_videos_filter_like_photos_and_combine_with_the_kind() {
 #[test]
 fn edits_write_the_sidecar_and_validate_input() {
     let (env, _) = library();
-    update_items(&env.lib, &[2], &ItemPatch { rating: Some(3), add_tags: Some(vec!["a<b>".into()]), description: Some("Hola & chao".into()), ..Default::default() }).unwrap();
+    update_items(
+        &env.lib,
+        &[2],
+        &ItemPatch { rating: Some(3), add_tags: Some(vec!["a<b>".into()]), description: Some("Hola & chao".into()), ..Default::default() },
+    )
+    .unwrap();
     let path = env.lib.abs("2020/06/2020-06-01 10.00.00.xmp");
     let x = xmp::parse(&std::fs::read_to_string(&path).unwrap());
     assert_eq!(x.rating, 3);
@@ -252,12 +319,8 @@ fn families_are_stored_grouped_and_listed_master_first() {
     assert_eq!(d.versions.iter().filter(|v| v.master).count(), 1);
 
     // The clone is recorded with its family and its kind.
-    let (fam, kind): (Option<i64>, Option<String>) = env
-        .lib
-        .db()
-        .conn()
-        .query_row("SELECT family_id, version_kind FROM excluded", [], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap();
+    let (fam, kind): (Option<i64>, Option<String>) =
+        env.lib.db().conn().query_row("SELECT family_id, version_kind FROM excluded", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!(fam, Some(fid));
     assert_eq!(kind.as_deref(), Some("resized"));
 }
@@ -275,16 +338,17 @@ fn a_family_joins_its_member_already_in_the_library() {
     if let PlanAction::Exclude { library_item, .. } = &mut b2.plan.entries[r].action {
         *library_item = Some(1);
     }
-    let e = b2.import(analyzed(&exp2, MediaKind::Image, None), "2019/03/2019-03-12 18.42.07 (export 2).jpg", Category::Dated, Some(dt(2019, 3, 12, 18, 42, 7)));
+    let e = b2.import(
+        analyzed(&exp2, MediaKind::Image, None),
+        "2019/03/2019-03-12 18.42.07 (export 2).jpg",
+        Category::Dated,
+        Some(dt(2019, 3, 12, 18, 42, 7)),
+    );
     b2.family(r, 1, VersionKind::Raw, true);
     b2.family(e, 1, VersionKind::Export, false);
     run(&env, &b2, ImportMode::Copy, &StdFs);
-    let new_fid: i64 = env
-        .lib
-        .db()
-        .conn()
-        .query_row("SELECT family_id FROM items WHERE rel_path LIKE '%(export 2)%'", [], |r| r.get(0))
-        .unwrap();
+    let new_fid: i64 =
+        env.lib.db().conn().query_row("SELECT family_id FROM items WHERE rel_path LIKE '%(export 2)%'", [], |r| r.get(0)).unwrap();
     assert_eq!(new_fid, fid);
     let raw_id: i64 = env.lib.db().conn().query_row("SELECT id FROM items WHERE kind = 'raw'", [], |r| r.get(0)).unwrap();
     assert_eq!(item_detail(&env.lib, raw_id).unwrap().versions.len(), 4);
@@ -302,16 +366,20 @@ fn adjusting_one_version_renames_the_whole_family_together() {
         let mut s = conn.prepare("SELECT rel_path FROM items WHERE family_id IS NOT NULL ORDER BY is_master DESC, id").unwrap();
         s.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
     };
-    assert_eq!(names, vec![
-        "2019/03/2019-03-12 19.42.07.arw".to_string(),
-        "2019/03/2019-03-12 19.42.07 (jpg).jpg".to_string(),
-        "2019/03/2019-03-12 19.42.07 (export).jpg".to_string(),
-    ]);
+    assert_eq!(
+        names,
+        vec![
+            "2019/03/2019-03-12 19.42.07.arw".to_string(),
+            "2019/03/2019-03-12 19.42.07 (jpg).jpg".to_string(),
+            "2019/03/2019-03-12 19.42.07 (export).jpg".to_string(),
+        ]
+    );
     for n in &names {
         assert!(env.lib.abs(n).exists(), "{n}");
     }
     // The family holds and undoing returns everything together.
-    let fams: i64 = env.lib.db().conn().query_row("SELECT COUNT(DISTINCT family_id) FROM items WHERE family_id IS NOT NULL", [], |r| r.get(0)).unwrap();
+    let fams: i64 =
+        env.lib.db().conn().query_row("SELECT COUNT(DISTINCT family_id) FROM items WHERE family_id IS NOT NULL", [], |r| r.get(0)).unwrap();
     assert_eq!(fams, 1);
     let undo = undo_batch(&env.lib, rep.batch_id, &StdFs, &no_progress).unwrap();
     assert!(undo.problems.is_empty(), "{:?}", undo.problems);

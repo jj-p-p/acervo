@@ -24,7 +24,12 @@ fn companions_are_never_release_candidates_in_any_class() {
     // A record with the class and the kept file of the primary (as the plan did before the
     // fix): it must still not be proposed.
     b.exclude(companion(&twin_xmp, CompanionKind::Xmp), ExclusionReason::RawTwin, Some(r));
-    let v = b.import(analyzed(&video, MediaKind::Video, None), "2021/07/2021-07-01 09.00.00.mp4", Category::Dated, Some(dt(2021, 7, 1, 9, 0, 0)));
+    let v = b.import(
+        analyzed(&video, MediaKind::Video, None),
+        "2021/07/2021-07-01 09.00.00.mp4",
+        Category::Dated,
+        Some(dt(2021, 7, 1, 9, 0, 0)),
+    );
     b.companion(companion(&xml, CompanionKind::SonyXml), v, CompanionKind::SonyXml, "2021/07/2021-07-01 09.00.00.xml");
     let report = run(&env, &b, ImportMode::Copy, &StdFs);
 

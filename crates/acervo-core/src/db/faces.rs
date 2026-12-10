@@ -222,25 +222,19 @@ fn items_of_faces(tx: &Transaction<'_>, face_ids: &[i64]) -> Result<Vec<i64>> {
         return Ok(Vec::new());
     }
     let marks = vec!["?"; face_ids.len()].join(",");
-    let mut stmt = tx.prepare(&format!(
-        "SELECT DISTINCT item_id FROM faces WHERE id IN ({marks}) ORDER BY item_id"
-    ))?;
+    let mut stmt = tx.prepare(&format!("SELECT DISTINCT item_id FROM faces WHERE id IN ({marks}) ORDER BY item_id"))?;
     let rows = stmt.query_map(params_from_iter(face_ids), |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<i64>>>()?)
 }
 
 fn person_exists(tx: &Transaction<'_>, id: i64) -> Result<()> {
-    let found: Option<i64> =
-        tx.query_row("SELECT id FROM people WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+    let found: Option<i64> = tx.query_row("SELECT id FROM people WHERE id = ?1", [id], |r| r.get(0)).optional()?;
     found.map(|_| ()).ok_or_else(|| Error::Invalid(format!("no existe la persona {id}")))
 }
 
 fn find_or_create_person(tx: &Transaction<'_>, name: &str) -> Result<i64> {
     let name = clean_name(name)?;
-    if let Some(id) = tx
-        .query_row("SELECT id FROM people WHERE name = ?1", [&name], |r| r.get(0))
-        .optional()?
-    {
+    if let Some(id) = tx.query_row("SELECT id FROM people WHERE name = ?1", [&name], |r| r.get(0)).optional()? {
         return Ok(id);
     }
     tx.execute("INSERT INTO people (name, created_at) VALUES (?1, ?2)", params![name, now_iso()])?;
@@ -297,8 +291,7 @@ impl Db {
             let mut stmt = tx.prepare("SELECT person_id FROM face_rejections WHERE face_id = ?1")?;
             for (nf, o) in inherited.iter().enumerate() {
                 if let Some(o) = o {
-                    rejections[nf] =
-                        stmt.query_map([o.id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+                    rejections[nf] = stmt.query_map([o.id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
                 }
             }
         }
@@ -334,10 +327,7 @@ impl Db {
             )?;
             let id = tx.last_insert_rowid();
             for p in &rejections[nf] {
-                tx.execute(
-                    "INSERT OR IGNORE INTO face_rejections (face_id, person_id) VALUES (?1, ?2)",
-                    params![id, p],
-                )?;
+                tx.execute("INSERT OR IGNORE INTO face_rejections (face_id, person_id) VALUES (?1, ?2)", params![id, p])?;
             }
             ids.push(id);
         }
@@ -392,9 +382,8 @@ impl Db {
     /// All faces with their vector, to cluster and suggest.
     pub fn faces_for_clustering(&self) -> Result<Vec<FaceRow>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT id, item_id, embedding, person_id, cluster_id, dismissed, auto_assigned FROM faces ORDER BY id",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT id, item_id, embedding, person_id, cluster_id, dismissed, auto_assigned FROM faces ORDER BY id")?;
         let rows = stmt.query_map([], |r| {
             Ok(FaceRow {
                 id: r.get(0)?,
@@ -471,9 +460,7 @@ impl Db {
         )?;
         let mut out = Vec::with_capacity(groups.len());
         for (id, n) in groups {
-            let faces = sample
-                .query_map(params![id, CLUSTER_SAMPLE], face_ref)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let faces = sample.query_map(params![id, CLUSTER_SAMPLE], face_ref)?.collect::<rusqlite::Result<Vec<_>>>()?;
             out.push(Cluster { id, size: n as u64, faces });
         }
         Ok((total as u64, out))
@@ -532,12 +519,7 @@ impl Db {
              FROM people p ORDER BY n DESC, p.name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok(Person {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                face_count: r.get::<_, i64>(2)? as u64,
-                cover_face_id: r.get(3)?,
-            })
+            Ok(Person { id: r.get(0)?, name: r.get(1)?, face_count: r.get::<_, i64>(2)? as u64, cover_face_id: r.get(3)? })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -556,8 +538,7 @@ impl Db {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         person_exists(&tx, id)?;
-        tx.execute("UPDATE people SET name = ?1 WHERE id = ?2", params![name, id])
-            .map_err(|e| unique_to_invalid(e, &name))?;
+        tx.execute("UPDATE people SET name = ?1 WHERE id = ?2", params![name, id]).map_err(|e| unique_to_invalid(e, &name))?;
         let items = person_items(&tx, id)?;
         tx.commit()?;
         Ok(items)
@@ -574,10 +555,7 @@ impl Db {
         person_exists(&tx, into)?;
         let items = person_items(&tx, from)?;
         tx.execute("UPDATE faces SET person_id = ?1 WHERE person_id = ?2", params![into, from])?;
-        tx.execute(
-            "UPDATE faces SET suggested_person_id = ?1 WHERE suggested_person_id = ?2",
-            params![into, from],
-        )?;
+        tx.execute("UPDATE faces SET suggested_person_id = ?1 WHERE suggested_person_id = ?2", params![into, from])?;
         tx.execute(
             "INSERT OR IGNORE INTO face_rejections (face_id, person_id)
              SELECT face_id, ?1 FROM face_rejections WHERE person_id = ?2",
@@ -601,8 +579,7 @@ impl Db {
 
     pub fn person_faces(&self, id: i64, offset: u32, limit: u32) -> Result<(u64, Vec<FaceRef>)> {
         let conn = self.conn();
-        let total: i64 =
-            conn.query_row("SELECT COUNT(*) FROM faces WHERE person_id = ?1", [id], |r| r.get(0))?;
+        let total: i64 = conn.query_row("SELECT COUNT(*) FROM faces WHERE person_id = ?1", [id], |r| r.get(0))?;
         let mut stmt = conn.prepare(
             "SELECT id, item_id, score, frame_ms FROM faces WHERE person_id = ?1
              ORDER BY score DESC, id LIMIT ?2 OFFSET ?3",
@@ -658,8 +635,7 @@ impl Db {
         let tx = conn.transaction()?;
         person_exists(&tx, person)?;
         {
-            let mut ins =
-                tx.prepare("INSERT OR IGNORE INTO face_rejections (face_id, person_id) VALUES (?1, ?2)")?;
+            let mut ins = tx.prepare("INSERT OR IGNORE INTO face_rejections (face_id, person_id) VALUES (?1, ?2)")?;
             let mut free = tx.prepare(
                 "UPDATE faces SET
                     auto_assigned = CASE WHEN person_id = ?2 THEN 0 ELSE auto_assigned END,
@@ -690,11 +666,7 @@ impl Db {
     pub fn is_rejected(&self, face_id: i64, person_id: i64) -> Result<bool> {
         let found: Option<i64> = self
             .conn()
-            .query_row(
-                "SELECT 1 FROM face_rejections WHERE face_id = ?1 AND person_id = ?2",
-                params![face_id, person_id],
-                |r| r.get(0),
-            )
+            .query_row("SELECT 1 FROM face_rejections WHERE face_id = ?1 AND person_id = ?2", params![face_id, person_id], |r| r.get(0))
             .optional()?;
         Ok(found.is_some())
     }
@@ -737,19 +709,13 @@ impl Db {
 }
 
 fn person_items(tx: &Transaction<'_>, person: i64) -> Result<Vec<i64>> {
-    let mut stmt =
-        tx.prepare("SELECT DISTINCT item_id FROM faces WHERE person_id = ?1 ORDER BY item_id")?;
+    let mut stmt = tx.prepare("SELECT DISTINCT item_id FROM faces WHERE person_id = ?1 ORDER BY item_id")?;
     let rows = stmt.query_map([person], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<i64>>>()?)
 }
 
 fn face_ref(r: &rusqlite::Row<'_>) -> rusqlite::Result<FaceRef> {
-    Ok(FaceRef {
-        id: r.get(0)?,
-        item_id: r.get(1)?,
-        score: r.get(2)?,
-        frame_ms: r.get::<_, Option<i64>>(3)?.map(|v| v.max(0) as u64),
-    })
+    Ok(FaceRef { id: r.get(0)?, item_id: r.get(1)?, score: r.get(2)?, frame_ms: r.get::<_, Option<i64>>(3)?.map(|v| v.max(0) as u64) })
 }
 
 fn unique_to_invalid(e: rusqlite::Error, name: &str) -> Error {
@@ -1047,8 +1013,7 @@ mod tests {
         let s = db.person_suggestions(p, 10).unwrap();
         assert_eq!(s.iter().map(|r| r.id).collect::<Vec<_>>(), vec![f[0]]);
         // The rejected suggestion is not even stored (the viewer would show it).
-        let stored: Option<i64> =
-            db.conn().query_row("SELECT suggested_person_id FROM faces WHERE id = ?1", [f[1]], |r| r.get(0)).unwrap();
+        let stored: Option<i64> = db.conn().query_row("SELECT suggested_person_id FROM faces WHERE id = ?1", [f[1]], |r| r.get(0)).unwrap();
         assert_eq!(stored, None);
         // Rejecting a suggestion removes it.
         db.faces_reject(&[f[0]], p).unwrap();

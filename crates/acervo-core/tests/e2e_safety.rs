@@ -161,12 +161,8 @@ fn a_new_version_from_another_disk_joins_its_family_in_the_library() {
     let flow2 = analyze_and_plan(&w.lib, &w.thumbs, &[w.disk("D4")], decisions("todas"), &StdFs, &TestPlatform, None);
     let r2 = run(&w.lib, &flow2, ImportMode::Copy, &StdFs);
     assert_eq!(r2.imported, 1);
-    let new_rel: String = w
-        .lib
-        .db()
-        .conn()
-        .query_row("SELECT rel_path FROM items WHERE batch_id = ?1", [r2.batch_id], |r| r.get(0))
-        .unwrap();
+    let new_rel: String =
+        w.lib.db().conn().query_row("SELECT rel_path FROM items WHERE batch_id = ?1", [r2.batch_id], |r| r.get(0)).unwrap();
     assert_eq!(new_rel, "2020/05/2020-05-01 10.00.00 (export 3).jpg");
     assert_eq!(family_of(&w, &new_rel), Some(master_fam), "la versión nueva debe unirse a la familia de B");
 }
@@ -237,7 +233,6 @@ fn adjusting_a_family_moves_all_versions_together_and_undo_restores_them() {
 
     let undo = undo_batch(&w.lib, report.batch_id, &StdFs, &no_progress).unwrap();
     assert!(undo.problems.is_empty(), "{:?}", undo.problems);
-    let after: std::collections::BTreeMap<_, _> =
-        library_files(&w).into_iter().filter(|(k, _)| !k.ends_with(".xmp")).collect();
+    let after: std::collections::BTreeMap<_, _> = library_files(&w).into_iter().filter(|(k, _)| !k.ends_with(".xmp")).collect();
     assert_eq!(after, lib_before, "deshacer el ajuste debía devolver los nombres");
 }

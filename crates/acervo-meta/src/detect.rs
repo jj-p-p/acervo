@@ -4,8 +4,8 @@ use crate::{Format, RawKind};
 
 /// Extensions of TIFF-based RAW (they break ties against a plain TIFF).
 const TIFF_RAW_EXTS: &[&str] = &[
-    "arw", "srf", "sr2", "cr2", "nef", "nrw", "dng", "pef", "srw", "3fr", "iiq", "erf", "kdc", "dcr", "mos", "rwl",
-    "mef", "raw", "orf", "rw2",
+    "arw", "srf", "sr2", "cr2", "nef", "nrw", "dng", "pef", "srw", "3fr", "iiq", "erf", "kdc", "dcr", "mos", "rwl", "mef", "raw", "orf",
+    "rw2",
 ];
 /// RAW without a metadata parser, recognized by extension.
 const OTHER_RAW_EXTS: &[&str] = &["crw", "x3f", "mrw"];

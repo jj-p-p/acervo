@@ -39,12 +39,8 @@ pub fn dhash(img: &RgbImage) -> u64 {
     if w == 0 || h == 0 || img.data.len() < w * h * 3 {
         return 0;
     }
-    let gray: Vec<f64> = img
-        .data
-        .chunks_exact(3)
-        .take(w * h)
-        .map(|p| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64)
-        .collect();
+    let gray: Vec<f64> =
+        img.data.chunks_exact(3).take(w * h).map(|p| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64).collect();
     let small = area_resize(&gray, w, h, 9, 8);
     let mut bits = 0u64;
     for y in 0..8 {
@@ -164,12 +160,7 @@ pub fn near_groups_par(
         }
     }
 
-    let threads = if threads == 0 {
-        std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4)
-    } else {
-        threads
-    }
-    .clamp(1, 64);
+    let threads = if threads == 0 { std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4) } else { threads }.clamp(1, 64);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = std::sync::atomic::AtomicU64::new(0);
     let comparisons = std::sync::atomic::AtomicU64::new(0);
@@ -336,9 +327,9 @@ mod tests {
         let base = 0x0123_4567_89AB_CDEFu64;
         let v = vec![
             a("C:/a.jpg", 1, base, (320, 240)),
-            a("C:/b.jpg", 2, base ^ 0b11_1111, (160, 120)), // distancia 6
+            a("C:/b.jpg", 2, base ^ 0b11_1111, (160, 120)),  // distancia 6
             a("C:/c.jpg", 3, base ^ 0b111_1111, (320, 240)), // distance 7 with a, 1 with b
-            a("C:/d.jpg", 4, base, (240, 320)), // different aspect ratio
+            a("C:/d.jpg", 4, base, (240, 320)),              // different aspect ratio
             a("C:/e.jpg", 5, !base, (320, 240)),
         ];
         let g = near_groups(&v);
@@ -357,11 +348,7 @@ mod tests {
 
     #[test]
     fn identical_content_is_not_a_near_group_and_uses_preferred_copy() {
-        let v = vec![
-            a("C:/long/dir/x.jpg", 1, 5, (10, 10)),
-            a("C:/x.jpg", 1, 5, (10, 10)),
-            a("C:/y.jpg", 2, 5, (10, 10)),
-        ];
+        let v = vec![a("C:/long/dir/x.jpg", 1, 5, (10, 10)), a("C:/x.jpg", 1, 5, (10, 10)), a("C:/y.jpg", 2, 5, (10, 10))];
         let g = near_groups(&v);
         assert_eq!(g, vec![NearGroup { id: 1, members: vec![1, 2] }]);
         let only_dups = vec![a("C:/x.jpg", 1, 5, (10, 10)), a("C:/z.jpg", 1, 5, (10, 10))];
@@ -447,12 +434,17 @@ mod tests {
     fn near_search_reports_progress_up_to_the_total() {
         let v = mixed_set();
         let last = std::sync::Mutex::new((0u64, 0u64));
-        near_groups_par(&v, 4, &|d, t| {
-            let mut l = last.lock().unwrap();
-            if d > l.0 {
-                *l = (d, t);
-            }
-        }, &|| false)
+        near_groups_par(
+            &v,
+            4,
+            &|d, t| {
+                let mut l = last.lock().unwrap();
+                if d > l.0 {
+                    *l = (d, t);
+                }
+            },
+            &|| false,
+        )
         .unwrap();
         let (d, t) = *last.lock().unwrap();
         assert_eq!((d, t), (3000, 3000));

@@ -5,9 +5,8 @@
 use acervo_meta::DateTime;
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::System::Time::{
-    FileTimeToSystemTime, GetDynamicTimeZoneInformation, SystemTimeToFileTime,
-    SystemTimeToTzSpecificLocalTimeEx, TzSpecificLocalTimeToSystemTimeEx,
-    DYNAMIC_TIME_ZONE_INFORMATION,
+    FileTimeToSystemTime, GetDynamicTimeZoneInformation, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx,
+    TzSpecificLocalTimeToSystemTimeEx, DYNAMIC_TIME_ZONE_INFORMATION,
 };
 
 /// Seconds between 1601-01-01 (FILETIME epoch) and 1970-01-01.
@@ -18,10 +17,7 @@ fn unix_to_systemtime(unix: i64) -> Option<SYSTEMTIME> {
     if ticks < 0 {
         return None;
     }
-    let ft = FILETIME {
-        dwLowDateTime: ticks as u32,
-        dwHighDateTime: (ticks >> 32) as u32,
-    };
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let mut st = SYSTEMTIME::default();
     unsafe { FileTimeToSystemTime(&ft, &mut st) }.ok()?;
     Some(st)

@@ -485,12 +485,7 @@ fn ctx_run_cached(
 }
 
 /// Runs the analysis in another thread.
-fn spawn_analysis(
-    files: Vec<SourceFile>,
-    thumbs: PathBuf,
-    fs: Arc<DiskFs>,
-    cancel: Arc<Cancel>,
-) -> mpsc::Receiver<Analysis> {
+fn spawn_analysis(files: Vec<SourceFile>, thumbs: PathBuf, fs: Arc<DiskFs>, cancel: Arc<Cancel>) -> mpsc::Receiver<Analysis> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let plat = CountPlatform::default();
@@ -604,10 +599,7 @@ fn with_the_cache_unchanged_files_are_not_read_again() {
     for (a, b) in first.analyzed.iter().zip(&second.analyzed) {
         assert_eq!((&a.meta, &a.meta_error, a.thumb_dims), (&b.meta, &b.meta_error, b.thumb_dims));
     }
-    assert!(
-        ev.lock().unwrap().iter().all(|p| p.stage != "analyze"),
-        "sin lecturas no hay avance de lectura que medir"
-    );
+    assert!(ev.lock().unwrap().iter().all(|p| p.stage != "analyze"), "sin lecturas no hay avance de lectura que medir");
 
     // A file with another size and another with another date are reread; the rest are not.
     let mut changed = files.clone();

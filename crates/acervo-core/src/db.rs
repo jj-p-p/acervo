@@ -10,10 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::model::{
-    Category, CompanionKind, DateSource, DateTime, ExclusionReason, Hash32, ImportMode,
-    MediaKind, VersionKind,
-};
+use crate::model::{Category, CompanionKind, DateSource, DateTime, ExclusionReason, Hash32, ImportMode, MediaKind, VersionKind};
 
 pub mod faces;
 
@@ -107,7 +104,6 @@ UPDATE items SET faces_state = 0
  WHERE kind = 'video' AND faces_state != 0
    AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.item_id = items.id);
 "#;
-
 
 /// v5: enhanced versions of videos (ADR-0022). Widens three `CHECK` constraints: the version
 /// kind `enhanced`, the batch `enhance` and the operation `generate` (a file the
@@ -372,10 +368,7 @@ impl Db {
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn()
-            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
-            .optional()?)
+        Ok(self.conn().query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
@@ -389,8 +382,7 @@ impl Db {
 
     /// Number of visible items (excluding pending ones).
     pub fn item_count(&self) -> Result<u64> {
-        let n: i64 =
-            self.conn().query_row("SELECT COUNT(*) FROM items WHERE pending = 0", [], |r| r.get(0))?;
+        let n: i64 = self.conn().query_row("SELECT COUNT(*) FROM items WHERE pending = 0", [], |r| r.get(0))?;
         Ok(n as u64)
     }
 
@@ -428,13 +420,8 @@ impl Db {
     /// Number of items by faces state: (pending, finished).
     pub fn faces_progress(&self) -> Result<(u64, u64)> {
         let conn = self.conn();
-        let pending: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM items WHERE pending = 0 AND faces_state = 0",
-            [],
-            |r| r.get(0),
-        )?;
-        let done: i64 =
-            conn.query_row("SELECT COUNT(*) FROM items WHERE pending = 0 AND faces_state != 0", [], |r| r.get(0))?;
+        let pending: i64 = conn.query_row("SELECT COUNT(*) FROM items WHERE pending = 0 AND faces_state = 0", [], |r| r.get(0))?;
+        let done: i64 = conn.query_row("SELECT COUNT(*) FROM items WHERE pending = 0 AND faces_state != 0", [], |r| r.get(0))?;
         Ok((pending as u64, done as u64))
     }
 
@@ -447,14 +434,8 @@ impl Db {
     /// ([`WORK_IN_PROGRESS`]) by an abrupt shutdown. Returns how many it changed.
     pub fn fail_interrupted_work(&self) -> Result<usize> {
         let conn = self.conn();
-        let a = conn.execute(
-            "UPDATE items SET thumb_state = ?1 WHERE thumb_state = ?2",
-            params![WORK_FAILED, WORK_IN_PROGRESS],
-        )?;
-        let b = conn.execute(
-            "UPDATE items SET faces_state = ?1 WHERE faces_state = ?2",
-            params![WORK_FAILED, WORK_IN_PROGRESS],
-        )?;
+        let a = conn.execute("UPDATE items SET thumb_state = ?1 WHERE thumb_state = ?2", params![WORK_FAILED, WORK_IN_PROGRESS])?;
+        let b = conn.execute("UPDATE items SET faces_state = ?1 WHERE faces_state = ?2", params![WORK_FAILED, WORK_IN_PROGRESS])?;
         Ok(a + b)
     }
 
@@ -597,10 +578,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 pub fn now_iso() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let dt = DateTime::from_unix(secs);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second
-    )
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 }
 
 /// `YYYY-MM-DD hh:mm:ss`, the form in which the database stores capture dates.
@@ -611,13 +589,7 @@ pub fn fmt_capture(dt: &DateTime) -> String {
 /// Strict inverse of [`fmt_capture`]; also accepts `T` as separator.
 pub fn parse_capture(s: &str) -> Option<DateTime> {
     let b = s.as_bytes();
-    if b.len() != 19
-        || b[4] != b'-'
-        || b[7] != b'-'
-        || (b[10] != b' ' && b[10] != b'T')
-        || b[13] != b':'
-        || b[16] != b':'
-    {
+    if b.len() != 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b' ' && b[10] != b'T') || b[13] != b':' || b[16] != b':' {
         return None;
     }
     let num = |r: std::ops::Range<usize>| -> Option<u32> {
@@ -628,14 +600,7 @@ pub fn parse_capture(s: &str) -> Option<DateTime> {
             None
         }
     };
-    DateTime::new(
-        num(0..4)? as i32,
-        num(5..7)? as u8,
-        num(8..10)? as u8,
-        num(11..13)? as u8,
-        num(14..16)? as u8,
-        num(17..19)? as u8,
-    )
+    DateTime::new(num(0..4)? as i32, num(5..7)? as u8, num(8..10)? as u8, num(11..13)? as u8, num(14..16)? as u8, num(17..19)? as u8)
 }
 
 pub fn blob_hash(v: Vec<u8>) -> Hash32 {
@@ -888,9 +853,8 @@ mod tests {
         drop(old);
         // An up-to-date database does not generate new backups.
         drop(Db::open(&path).unwrap());
-        let backups = std::fs::read_dir(dir.path()).unwrap().filter(|e| {
-            e.as_ref().unwrap().file_name().to_string_lossy().contains(".respaldo-")
-        });
+        let backups =
+            std::fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".respaldo-"));
         assert_eq!(backups.count(), 1);
     }
 
@@ -929,8 +893,9 @@ mod tests {
             let conn = db.conn();
             let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
             assert_eq!(v, SCHEMA_VERSION);
-            let kept: (String, i64, String) =
-                conn.query_row("SELECT rel_path, family_id, version_kind FROM items", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+            let kept: (String, i64, String) = conn
+                .query_row("SELECT rel_path, family_id, version_kind FROM items", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap();
             assert_eq!(kept, ("2019/a.mts".into(), 7, "export".into()));
             assert_eq!(conn.query_row("SELECT COUNT(*) FROM ops", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
             // The new values go in.
@@ -992,7 +957,12 @@ mod tests {
             "INSERT INTO items (rel_path, hash, size, kind, format, category, capture, date_source,
                                 width, height, orientation, original_path, original_name, added_at, faces_state)
              VALUES (?1, ?2, 1, ?3, 'mp4', 'dated', NULL, NULL, 10, 10, 1, 'x', 'x', 'now', ?4)",
-            rusqlite::params![rel, rel.as_bytes().iter().copied().chain(std::iter::repeat(0)).take(32).collect::<Vec<u8>>(), kind, faces_state],
+            rusqlite::params![
+                rel,
+                rel.as_bytes().iter().copied().chain(std::iter::repeat(0)).take(32).collect::<Vec<u8>>(),
+                kind,
+                faces_state
+            ],
         )
         .unwrap();
         conn.last_insert_rowid()
@@ -1071,7 +1041,8 @@ mod tests {
         let p = plan("SELECT 1 FROM ops WHERE src = 'x'");
         assert!(p.contains("ops_src"), "{p}");
         // The safeguard of each deletion (`release::check_deletable`).
-        let p = plan("SELECT json_extract(data, '$.staging') FROM ops WHERE batch_id = 5 AND kind = 'stage' AND state = 'done' AND dst = 'x'");
+        let p =
+            plan("SELECT json_extract(data, '$.staging') FROM ops WHERE batch_id = 5 AND kind = 'stage' AND state = 'done' AND dst = 'x'");
         assert!(p.contains("ops_batch_kind_dst") && p.contains("dst=?"), "{p}");
         // "Was it already deleted?" for each staged file (`release_pending`, `staged_files`).
         let p = plan("SELECT o.id FROM ops o WHERE o.batch_id = 5 AND o.kind = 'stage' AND NOT EXISTS (SELECT 1 FROM ops d WHERE d.batch_id = o.batch_id AND d.kind = 'delete' AND d.state = 'done' AND d.src = o.dst)");

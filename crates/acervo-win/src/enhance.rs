@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use acervo_core::enhance::{
-    filter_level, mean_abs_diff, vendor_of, Denoise, EnhanceCaps, EnhancePlan, EnhanceSource, GpuVendor, Interlace,
-    OutputCodec, Stage, Upscaler, ENGAGED_DIFF,
+    filter_level, mean_abs_diff, vendor_of, Denoise, EnhanceCaps, EnhancePlan, EnhanceSource, GpuVendor, Interlace, OutputCodec, Stage,
+    Upscaler, ENGAGED_DIFF,
 };
 use windows::core::{Interface, GUID};
 use windows::Win32::Foundation::{HMODULE, RECT};
@@ -30,14 +30,13 @@ use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LE
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIFactory6, DXGI_ADAPTER_FLAG_SOFTWARE,
-    DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIFactory6, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
 };
 use windows::Win32::Media::MediaFoundation::*;
 
 use crate::transcode::{
-    attributes, compact_nv12, duration_of, find_streams, hi_lo, nv12_layout, nv12_sample, open_reader, pack, pcm_type,
-    rotation_of, video_type, watched, with_timeout, MfSession, STALL_TIMEOUT,
+    attributes, compact_nv12, duration_of, find_streams, hi_lo, nv12_layout, nv12_sample, open_reader, pack, pcm_type, rotation_of,
+    video_type, watched, with_timeout, MfSession, STALL_TIMEOUT,
 };
 use crate::util::to_io;
 
@@ -245,7 +244,11 @@ struct VpCaps {
 fn enumerator(gpu: &Gpu, c: &VpConfig) -> io::Result<(ID3D11VideoProcessorEnumerator, VpCaps)> {
     let rate = DXGI_RATIONAL { Numerator: c.fps.0.max(1), Denominator: c.fps.1.max(1) };
     let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
-        InputFrameFormat: if c.deinterlace { D3D11_VIDEO_FRAME_FORMAT_INTERLACED_TOP_FIELD_FIRST } else { D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE },
+        InputFrameFormat: if c.deinterlace {
+            D3D11_VIDEO_FRAME_FORMAT_INTERLACED_TOP_FIELD_FIRST
+        } else {
+            D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE
+        },
         InputFrameRate: rate,
         InputWidth: c.in_width,
         InputHeight: c.in_height,
@@ -263,7 +266,10 @@ fn enumerator(gpu: &Gpu, c: &VpConfig) -> io::Result<(ID3D11VideoProcessorEnumer
     ] {
         let support = unsafe { en.CheckVideoProcessorFormat(fmt) }.unwrap_or(0);
         if support & flag == 0 {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, format!("el procesador de video no acepta el formato de {what} {fmt:?}")));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("el procesador de video no acepta el formato de {what} {fmt:?}"),
+            ));
         }
     }
     // The conversion index with the best deinterlacing.
@@ -349,7 +355,9 @@ fn set_super_resolution(gpu: &Gpu, vp: &ID3D11VideoProcessor, vendor: GpuVendor,
                     };
                     hr >= 0
                 };
-                call(INTEL_FN_VERSION, &mut version, false) && call(INTEL_FN_MODE, &mut mode, false) && call(INTEL_FN_SCALING, &mut scaling, true)
+                call(INTEL_FN_VERSION, &mut version, false)
+                    && call(INTEL_FN_MODE, &mut mode, false)
+                    && call(INTEL_FN_SCALING, &mut scaling, true)
             }
             _ => false,
         }
@@ -472,7 +480,10 @@ impl VideoProcessorStage {
     fn measure(&mut self) -> io::Result<f64> {
         let fields = self.last_fields;
         if self.reference.is_none() {
-            let vp = d3d(unsafe { self.gpu.video_device.CreateVideoProcessor(&self.enumerator, self.caps.rate_index) }, "procesador de referencia")?;
+            let vp = d3d(
+                unsafe { self.gpu.video_device.CreateVideoProcessor(&self.enumerator, self.caps.rate_index) },
+                "procesador de referencia",
+            )?;
             let tex = self.gpu.gpu_texture(self.config.out_width, self.config.out_height, self.config.out_format)?;
             let view = output_view(&self.gpu, &self.enumerator, &tex)?;
             self.configure(&vp, true);
@@ -905,7 +916,16 @@ impl Drop for Writer {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn make_writer(dst: &Path, w: u32, h: u32, fps: (u32, u32), codec: OutputCodec, bitrate: u32, audio_in: Option<&IMFMediaType>, hardware: bool) -> Result<Writer, Failure> {
+fn make_writer(
+    dst: &Path,
+    w: u32,
+    h: u32,
+    fps: (u32, u32),
+    codec: OutputCodec,
+    bitrate: u32,
+    audio_in: Option<&IMFMediaType>,
+    hardware: bool,
+) -> Result<Writer, Failure> {
     let attrs = setup(attributes(3), "atributos del escritor")?;
     unsafe {
         setup(attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4), "contenedor MP4")?;
@@ -995,7 +1015,8 @@ fn fields_of(sample: &IMFSample, default: Interlace) -> FieldOrder {
 /// SD, BT.709 otherwise); the following ones, the previous one's NV12 BT.709 output.
 fn build_chain(gpu: &Gpu, plan: &EnhancePlan, s: &Source) -> io::Result<Vec<Box<dyn EnhanceStage>>> {
     let sd = s.height.min(s.width) <= 576;
-    let mut input = (s.width, s.height, if sd { DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601 } else { DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709 });
+    let mut input =
+        (s.width, s.height, if sd { DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601 } else { DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709 });
     let mut chain: Vec<Box<dyn EnhanceStage>> = Vec::new();
     for stage in &plan.stages {
         match stage {
@@ -1050,7 +1071,16 @@ fn measure_now(frame: u64) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(src: &Path, dst: &Path, plan: &EnhancePlan, hardware: bool, codec: OutputCodec, want_audio: bool, cancel: &AtomicBool, tick: &dyn Fn(f64)) -> Result<EnhanceReport, Failure> {
+fn run(
+    src: &Path,
+    dst: &Path,
+    plan: &EnhancePlan,
+    hardware: bool,
+    codec: OutputCodec,
+    want_audio: bool,
+    cancel: &AtomicBool,
+    tick: &dyn Fn(f64),
+) -> Result<EnhanceReport, Failure> {
     let s = open_source(src, want_audio)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(interrupted());
@@ -1083,14 +1113,29 @@ fn run(src: &Path, dst: &Path, plan: &EnhancePlan, hardware: bool, codec: Output
         let (mut index, mut flags, mut ts) = (0u32, 0u32, 0i64);
         let mut sample: Option<IMFSample> = None;
         streaming(
-            unsafe { s.reader.ReadSample(MF_SOURCE_READER_ANY_STREAM.0 as u32, 0, Some(&mut index), Some(&mut flags), Some(&mut ts), Some(&mut sample)) },
+            unsafe {
+                s.reader.ReadSample(
+                    MF_SOURCE_READER_ANY_STREAM.0 as u32,
+                    0,
+                    Some(&mut index),
+                    Some(&mut flags),
+                    Some(&mut ts),
+                    Some(&mut sample),
+                )
+            },
             "lectura del video",
         )?;
         if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
             return Err(fatal(io::Error::new(io::ErrorKind::InvalidData, "el video está dañado")));
         }
         let is_video = index == s.v_index;
-        let out_stream = if is_video { Some(w.video) } else if Some(index) == s.a_index { w.audio } else { None };
+        let out_stream = if is_video {
+            Some(w.video)
+        } else if Some(index) == s.a_index {
+            w.audio
+        } else {
+            None
+        };
         if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 && is_video {
             let cur = streaming(unsafe { s.reader.GetCurrentMediaType(index) }, "tipo de video")?;
             if hi_lo(unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0)) != (s.width, s.height) {
@@ -1167,11 +1212,19 @@ fn run(src: &Path, dst: &Path, plan: &EnhancePlan, hardware: bool, codec: Output
     })
 }
 
-fn enhance_now(src: &Path, dst: &Path, plan: &EnhancePlan, opts: EnhanceRunOptions, cancel: &AtomicBool, tick: &dyn Fn(f64)) -> io::Result<EnhanceReport> {
+fn enhance_now(
+    src: &Path,
+    dst: &Path,
+    plan: &EnhancePlan,
+    opts: EnhanceRunOptions,
+    cancel: &AtomicBool,
+    tick: &dyn Fn(f64),
+) -> io::Result<EnhanceReport> {
     let _mf = MfSession::start()?;
     // Attempts: codec requested by hardware, by software, H.264 if it was HEVC, and without audio.
     let mut attempts: Vec<(bool, OutputCodec, bool)> = Vec::new();
-    let codecs: &[OutputCodec] = if plan.codec == OutputCodec::Hevc { &[OutputCodec::Hevc, OutputCodec::H264] } else { &[OutputCodec::H264] };
+    let codecs: &[OutputCodec] =
+        if plan.codec == OutputCodec::Hevc { &[OutputCodec::Hevc, OutputCodec::H264] } else { &[OutputCodec::H264] };
     for &c in codecs {
         if opts.hardware_encoder {
             attempts.push((true, c, true));

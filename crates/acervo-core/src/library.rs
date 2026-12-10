@@ -279,16 +279,13 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
             OwnFile::VerifiedCopy(_) => ("copy", "copy"),
             OwnFile::Generated(_) => ("generate", "generate"),
         };
-        let mut stmt = conn
-            .prepare("SELECT src FROM ops WHERE batch_id = ?1 AND kind IN (?3, ?4) AND dst = ?2 COLLATE NOCASE")?;
+        let mut stmt = conn.prepare("SELECT src FROM ops WHERE batch_id = ?1 AND kind IN (?3, ?4) AND dst = ?2 COLLATE NOCASE")?;
         let rows = stmt.query_map(params![batch, rel, kinds.0, kinds.1], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     let journaled = sources.len();
     if journaled == 0 {
-        return Err(Error::Invalid(format!(
-            "salvaguarda: {rel} no figura en el diario como copia del lote {batch}; no se elimina"
-        )));
+        return Err(Error::Invalid(format!("salvaguarda: {rel} no figura en el diario como copia del lote {batch}; no se elimina")));
     }
     let mut abs = lib.abs(rel);
     if matches!(what, OwnFile::Partial) {
@@ -299,10 +296,7 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
     let root = std::fs::canonicalize(lib.root())?;
     let target = std::fs::canonicalize(&abs)?;
     if !target.starts_with(&root) || target.components().any(|c| c == Component::ParentDir) {
-        return Err(Error::Invalid(format!(
-            "salvaguarda: {} está fuera de la biblioteca; no se elimina",
-            abs.display()
-        )));
+        return Err(Error::Invalid(format!("salvaguarda: {} está fuera de la biblioteca; no se elimina", abs.display())));
     }
     if let OwnFile::Generated(expected) = what {
         if fs.hash_file(&abs)? != expected {
@@ -318,10 +312,7 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
     if let OwnFile::VerifiedCopy(expected) = what {
         let actual = fs.hash_file(&abs)?;
         if actual != expected {
-            return Err(Error::Invalid(format!(
-                "{} cambió desde que se copió; no se elimina",
-                abs.display()
-            )));
+            return Err(Error::Invalid(format!("{} cambió desde que se copió; no se elimina", abs.display())));
         }
         // The original is verified on the physical disk (a source just returned to its disk
         // must really be written before removing the last copy).
@@ -349,14 +340,7 @@ pub fn remove_own_file(lib: &Library, fs: &dyn FsOps, batch: i64, rel: &str, wha
 /// 2. `src` is not inside the library;
 /// 3. the library copy exists, its hash is the journal's and it is byte-identical to
 ///    `src` at this moment.
-pub fn remove_source_after_copy(
-    lib: &Library,
-    fs: &dyn FsOps,
-    batch: i64,
-    src: &Path,
-    dst_rel: &str,
-    hash: Hash32,
-) -> Result<()> {
+pub fn remove_source_after_copy(lib: &Library, fs: &dyn FsOps, batch: i64, src: &Path, dst_rel: &str, hash: Hash32) -> Result<()> {
     checked_rel(dst_rel)?;
     let src_text = src.display().to_string();
     let (pending, copied): (i64, i64) = lib.db().conn().query_row(
@@ -447,11 +431,7 @@ mod tests {
 
     fn insert_copy_op_from(lib: &Library, batch: i64, dst: &str, src: &str) {
         let conn = lib.db().conn();
-        conn.execute(
-            "INSERT OR IGNORE INTO batches (id, kind, state, started_at) VALUES (?1, 'import', 'done', 'x')",
-            [batch],
-        )
-        .unwrap();
+        conn.execute("INSERT OR IGNORE INTO batches (id, kind, state, started_at) VALUES (?1, 'import', 'done', 'x')", [batch]).unwrap();
         conn.execute(
             "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state)
              VALUES (?1, 0, 'copy', ?4, ?2, 1, ?3, 'done')",

@@ -81,9 +81,7 @@ impl GeoIndex {
             if line.trim().is_empty() {
                 continue;
             }
-            let (code, name) = line
-                .split_once('\t')
-                .ok_or_else(|| format!("countries línea {}: falta el tabulador", i + 1))?;
+            let (code, name) = line.split_once('\t').ok_or_else(|| format!("countries línea {}: falta el tabulador", i + 1))?;
             country_names.insert(code.trim().to_string(), name.trim().to_string());
         }
 
@@ -97,14 +95,8 @@ impl GeoIndex {
             if f.len() != 5 {
                 return Err(format!("cities línea {}: se esperaban 5 campos", i + 1));
             }
-            let lat: f64 = f[3]
-                .trim()
-                .parse()
-                .map_err(|_| format!("cities línea {}: latitud inválida", i + 1))?;
-            let lon: f64 = f[4]
-                .trim()
-                .parse()
-                .map_err(|_| format!("cities línea {}: longitud inválida", i + 1))?;
+            let lat: f64 = f[3].trim().parse().map_err(|_| format!("cities línea {}: latitud inválida", i + 1))?;
+            let lon: f64 = f[4].trim().parse().map_err(|_| format!("cities línea {}: longitud inválida", i + 1))?;
             if !valid_coords(lat, lon) || f[2].trim().is_empty() {
                 return Err(format!("cities línea {}: coordenadas o país fuera de rango", i + 1));
             }
@@ -141,11 +133,7 @@ impl GeoIndex {
             return None;
         }
         let c = &self.cities[best];
-        let country = self
-            .countries
-            .get(&c.country_code)
-            .cloned()
-            .unwrap_or_else(|| c.country_code.clone());
+        let country = self.countries.get(&c.country_code).cloned().unwrap_or_else(|| c.country_code.clone());
         let near = dist <= CITY_RADIUS_KM;
         Some(Place {
             city: near.then(|| c.name.clone()),
@@ -197,8 +185,7 @@ impl GeoIndex {
 mod tests {
     use super::*;
 
-    const COUNTRIES: &str =
-        "CL\tChile\nES\tEspaña\nJP\tJapón\nNZ\tNueva Zelanda\nFJ\tFiyi\nAR\tArgentina\nNO\tNoruega\n";
+    const COUNTRIES: &str = "CL\tChile\nES\tEspaña\nJP\tJapón\nNZ\tNueva Zelanda\nFJ\tFiyi\nAR\tArgentina\nNO\tNoruega\n";
     const CITIES: &str = "\
 Santiago\tSantiago Metropolitan\tCL\t-33.4569\t-70.6483
 Valparaíso\tValparaíso\tCL\t-33.0393\t-71.6273

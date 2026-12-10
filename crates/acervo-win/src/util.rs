@@ -88,22 +88,10 @@ mod tests {
 
     #[test]
     fn long_path_forms() {
-        assert_eq!(
-            s(&long_path(Path::new(r"C:\a\b\..\c.jpg")).unwrap()),
-            r"\\?\C:\a\c.jpg"
-        );
-        assert_eq!(
-            s(&long_path(Path::new(r"C:/x/y.jpg")).unwrap()),
-            r"\\?\C:\x\y.jpg"
-        );
-        assert_eq!(
-            s(&long_path(Path::new(r"\\srv\fotos\a.jpg")).unwrap()),
-            r"\\?\UNC\srv\fotos\a.jpg"
-        );
-        assert_eq!(
-            s(&long_path(Path::new(r"\\?\D:\z.jpg")).unwrap()),
-            r"\\?\D:\z.jpg"
-        );
+        assert_eq!(s(&long_path(Path::new(r"C:\a\b\..\c.jpg")).unwrap()), r"\\?\C:\a\c.jpg");
+        assert_eq!(s(&long_path(Path::new(r"C:/x/y.jpg")).unwrap()), r"\\?\C:\x\y.jpg");
+        assert_eq!(s(&long_path(Path::new(r"\\srv\fotos\a.jpg")).unwrap()), r"\\?\UNC\srv\fotos\a.jpg");
+        assert_eq!(s(&long_path(Path::new(r"\\?\D:\z.jpg")).unwrap()), r"\\?\D:\z.jpg");
     }
 
     #[test]
@@ -124,9 +112,7 @@ mod tests {
 
     #[test]
     fn win32_errors_keep_their_kind() {
-        let e = to_io(windows::core::Error::from_hresult(windows::core::HRESULT(
-            0x8007_0050u32 as i32,
-        )));
+        let e = to_io(windows::core::Error::from_hresult(windows::core::HRESULT(0x8007_0050u32 as i32)));
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(e.raw_os_error(), Some(80));
     }

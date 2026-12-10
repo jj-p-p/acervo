@@ -10,9 +10,7 @@ const MAX_DEPTH: u32 = 16;
 const MAX_BOXES: usize = 10_000;
 /// Seconds between 1904-01-01 and 1970-01-01.
 pub(crate) const EPOCH_1904: i64 = 2_082_844_800;
-const CR3_UUID: [u8; 16] = [
-    0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
-];
+const CR3_UUID: [u8; 16] = [0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48];
 const MAX_EXIF_ITEM: u64 = 4 * 1024 * 1024;
 
 /// `true` if an extent of `len` bytes still fits in the Exif item after `have` bytes. Extent lengths
@@ -99,11 +97,7 @@ fn parse_iloc(d: &[u8]) -> Vec<ItemLoc> {
     let len_size = d[4] & 0x0f;
     let base_size = d[5] >> 4;
     let index_size = if version == 1 || version == 2 { d[5] & 0x0f } else { 0 };
-    let (count, mut p) = if version < 2 {
-        (be16(d, 6).unwrap_or(0) as u32, 8usize)
-    } else {
-        (be32(d, 6).unwrap_or(0), 10usize)
-    };
+    let (count, mut p) = if version < 2 { (be16(d, 6).unwrap_or(0) as u32, 8usize) } else { (be32(d, 6).unwrap_or(0), 10usize) };
     for _ in 0..count.min(10_000) {
         let id = if version < 2 {
             let v = be16(d, p).map(|v| v as u32);

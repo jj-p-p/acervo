@@ -76,10 +76,7 @@ struct Group {
 pub fn dedup(mut found: Vec<FrameFace>, threshold: f32) -> Vec<VideoPerson> {
     found.retain(|f| faces::normalize(&f.face.embedding).is_some());
     found.sort_by(|a, b| {
-        quality(&b.face)
-            .total_cmp(&quality(&a.face))
-            .then(a.frame_ms.cmp(&b.frame_ms))
-            .then(a.face.bbox[0].total_cmp(&b.face.bbox[0]))
+        quality(&b.face).total_cmp(&quality(&a.face)).then(a.frame_ms.cmp(&b.frame_ms)).then(a.face.bbox[0].total_cmp(&b.face.bbox[0]))
     });
     let mut groups: Vec<Group> = Vec::new();
     for f in found {
@@ -111,9 +108,7 @@ pub fn dedup(mut found: Vec<FrameFace>, threshold: f32) -> Vec<VideoPerson> {
     }
     let mut out: Vec<VideoPerson> = groups
         .into_iter()
-        .filter_map(|g| {
-            Some(VideoPerson { embedding: faces::normalize(&g.sum)?, frames: g.frames.len() as u32, best: g.best })
-        })
+        .filter_map(|g| Some(VideoPerson { embedding: faces::normalize(&g.sum)?, frames: g.frames.len() as u32, best: g.best }))
         .collect();
     out.sort_by(|a, b| a.best.frame_ms.cmp(&b.best.frame_ms).then(a.best.face.bbox[0].total_cmp(&b.best.face.bbox[0])));
     out
@@ -187,11 +182,7 @@ mod tests {
     #[test]
     fn different_people_stay_apart_and_come_out_in_time_order() {
         let got = dedup(
-            vec![
-                at(5_000, face(10.0, 80.0, 0.9, &LUIS)),
-                at(1_000, face(10.0, 80.0, 0.9, &ANA)),
-                at(9_000, face(10.0, 80.0, 0.8, &LUIS)),
-            ],
+            vec![at(5_000, face(10.0, 80.0, 0.9, &LUIS)), at(1_000, face(10.0, 80.0, 0.9, &ANA)), at(9_000, face(10.0, 80.0, 0.8, &LUIS))],
             VIDEO_DEDUP_THRESHOLD,
         );
         assert_eq!(got.len(), 2);
@@ -202,10 +193,7 @@ mod tests {
     #[test]
     fn two_faces_in_the_same_frame_are_never_merged() {
         // Twins: almost equal vectors, but they appear together in the same frame.
-        let got = dedup(
-            vec![at(1_000, face(10.0, 80.0, 0.9, &ANA)), at(1_000, face(500.0, 80.0, 0.9, &ANA2))],
-            VIDEO_DEDUP_THRESHOLD,
-        );
+        let got = dedup(vec![at(1_000, face(10.0, 80.0, 0.9, &ANA)), at(1_000, face(500.0, 80.0, 0.9, &ANA2))], VIDEO_DEDUP_THRESHOLD);
         assert_eq!(got.len(), 2);
         assert!(got[0].best.face.bbox[0] < got[1].best.face.bbox[0], "ordenadas por posición");
     }

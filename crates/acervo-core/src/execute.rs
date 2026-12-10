@@ -35,17 +35,13 @@ use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
 use crate::db::{
-    blob_hash, category_str, companion_str, date_source_str, fmt_capture, kind_str, mode_str,
-    now_iso, reason_str, version_str, Error, Result,
+    blob_hash, category_str, companion_str, date_source_str, fmt_capture, kind_str, mode_str, now_iso, reason_str, version_str, Error,
+    Result,
 };
 use crate::library::{
-    checked_rel, prune_empty_dirs, remove_own_file, remove_source_after_copy, remove_source_partial, Library, OwnFile,
-    PARTIAL_SUFFIX,
+    checked_rel, prune_empty_dirs, remove_own_file, remove_source_after_copy, remove_source_partial, Library, OwnFile, PARTIAL_SUFFIX,
 };
-use crate::model::{
-    Analyzed, Cancel, Format, Hash32, ImportMode, MediaKind, Plan, PlanAction,
-    Progress,
-};
+use crate::model::{Analyzed, Cancel, Format, Hash32, ImportMode, MediaKind, Plan, PlanAction, Progress};
 use crate::platform::{FileStamp, FsOps};
 
 /// Margin of free space required in addition to what will be written.
@@ -444,7 +440,12 @@ fn analysed_stamp(ctx: &Ctx, i: usize) -> Option<FileStamp> {
     let e = &ctx.plan.entries[i];
     let file = &ctx.analyzed.get(e.source_index)?.file;
     let mtime = file.mtime?;
-    (file.path == e.source && file.size == e.size).then_some(FileStamp { size: e.size, mtime: Some(mtime), identity: None, change_time: None })
+    (file.path == e.source && file.size == e.size).then_some(FileStamp {
+        size: e.size,
+        mtime: Some(mtime),
+        identity: None,
+        change_time: None,
+    })
 }
 
 /// Rename of an original on the same volume into the library (ADR-0019). The rename does not
@@ -681,14 +682,7 @@ pub fn execute_with_workers(
                 Msg::Done(r) => {
                     done += 1;
                     bytes_done += r.size;
-                    progress(Progress {
-                        stage: "execute",
-                        done,
-                        total,
-                        detail: Some(r.path.clone()),
-                        bytes_done,
-                        bytes_total,
-                    });
+                    progress(Progress { stage: "execute", done, total, detail: Some(r.path.clone()), bytes_done, bytes_total });
                     let seq = r.seq;
                     results[seq] = Some(r);
                 }
@@ -844,17 +838,7 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
         tx.execute(
             "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, companion_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9)",
-            params![
-                ctx.batch,
-                r.seq as i64,
-                op_kind,
-                r.path,
-                dst_rel,
-                e.size as i64,
-                e.hash.0.to_vec(),
-                item_id,
-                companion_id
-            ],
+            params![ctx.batch, r.seq as i64, op_kind, r.path, dst_rel, e.size as i64, e.hash.0.to_vec(), item_id, companion_id],
         )?;
         let op = tx.last_insert_rowid();
         tx.commit()?;
@@ -893,16 +877,7 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
                     tx.execute(
                         "INSERT INTO ops (batch_id, seq, kind, src, dst, size, hash, state, item_id, companion_id)
                          VALUES (?1, ?2, 'remove_source', ?3, ?4, ?5, ?6, 'pending', ?7, ?8)",
-                        params![
-                            ctx.batch,
-                            r.seq as i64,
-                            r.path,
-                            dst_rel,
-                            e.size as i64,
-                            e.hash.0.to_vec(),
-                            item_id,
-                            companion_id
-                        ],
+                        params![ctx.batch, r.seq as i64, r.path, dst_rel, e.size as i64, e.hash.0.to_vec(), item_id, companion_id],
                     )?;
                     remove_op = Some(tx.last_insert_rowid());
                 }
@@ -971,10 +946,7 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
                 ctx.cancel.info(&format!("Original quitado de su disco tras comparar byte a byte: {}", r.path));
             }
             Err(err) => {
-                ctx.lib.db().conn().execute(
-                    "UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2",
-                    params![describe(&err), rs],
-                )?;
+                ctx.lib.db().conn().execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![describe(&err), rs])?;
                 r.source = Some(Err(describe(&err)));
                 ctx.cancel.warn(&format!("El original queda en su lugar: {}: {}", r.path, describe(&err)));
             }
@@ -1002,9 +974,7 @@ fn assign_families(tx: &rusqlite::Transaction<'_>, plan: &Plan) -> Result<HashMa
         if out.contains_key(&f.id) {
             continue;
         }
-        let existing: Option<Option<i64>> = tx
-            .query_row("SELECT family_id FROM items WHERE id = ?1", [item], |r| r.get(0))
-            .optional()?;
+        let existing: Option<Option<i64>> = tx.query_row("SELECT family_id FROM items WHERE id = ?1", [item], |r| r.get(0)).optional()?;
         let Some(existing) = existing else { continue };
         let fid = match existing {
             Some(fid) => fid,
@@ -1102,9 +1072,7 @@ fn exif_capture_of(a: &Analyzed) -> Option<(crate::model::DateTime, Option<u16>)
 
 fn describe(e: &Error) -> String {
     match e {
-        Error::Io(io) if io.kind() == std::io::ErrorKind::AlreadyExists => {
-            "el destino ya existe; no se reemplaza".into()
-        }
+        Error::Io(io) if io.kind() == std::io::ErrorKind::AlreadyExists => "el destino ya existe; no se reemplaza".into(),
         Error::Io(io) => format!("error de archivo: {io}"),
         Error::Db(rusqlite::Error::SqliteFailure(f, _)) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
             "ese nombre ya está ocupado en la biblioteca".into()
@@ -1134,7 +1102,8 @@ fn check_op_paths(lib: &Library, op: &Op) -> Result<()> {
     }
     if matches!(op.kind.as_str(), "copy" | "move" | "remove_source" | "stage") {
         let src = Path::new(&op.src);
-        let clean = src.is_absolute() && !src.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir));
+        let clean =
+            src.is_absolute() && !src.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir));
         if !clean || !source_roots(lib, op.batch)?.iter().any(|r| crate::scan::is_under(src, Path::new(r))) {
             return Err(outside(&op.src));
         }
@@ -1145,16 +1114,10 @@ fn check_op_paths(lib: &Library, op: &Op) -> Result<()> {
 /// Source folders of the import a batch belongs to (its own for an import, its parent's for a release).
 fn source_roots(lib: &Library, batch: i64) -> Result<Vec<String>> {
     let conn = lib.db().conn();
-    let (kind, parent): (String, Option<i64>) = conn.query_row(
-        "SELECT kind, parent_batch FROM batches WHERE id = ?1",
-        [batch],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (kind, parent): (String, Option<i64>) =
+        conn.query_row("SELECT kind, parent_batch FROM batches WHERE id = ?1", [batch], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let owner = if kind == "release" { parent.unwrap_or(-1) } else { batch };
-    let sources: Option<String> = conn
-        .query_row("SELECT sources FROM batches WHERE id = ?1", [owner], |r| r.get(0))
-        .optional()?
-        .flatten();
+    let sources: Option<String> = conn.query_row("SELECT sources FROM batches WHERE id = ?1", [owner], |r| r.get(0)).optional()?.flatten();
     Ok(sources.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
@@ -1216,10 +1179,7 @@ fn finish_undo(lib: &Library, op: &Op) -> Result<()> {
 }
 
 fn set_op_state(lib: &Library, op: i64, state: &str, error: Option<&str>) -> Result<()> {
-    lib.db().conn().execute(
-        "UPDATE ops SET state = ?1, error = COALESCE(?2, error) WHERE id = ?3",
-        params![state, error, op],
-    )?;
+    lib.db().conn().execute("UPDATE ops SET state = ?1, error = COALESCE(?2, error) WHERE id = ?3", params![state, error, op])?;
     Ok(())
 }
 
@@ -1257,10 +1217,7 @@ fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
     let from = lib.abs(&op.dst);
     let to = PathBuf::from(&op.src);
     if fs.exists(&to) {
-        return Err(Error::Io(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "ya hay un archivo en la ruta original",
-        )));
+        return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "ya hay un archivo en la ruta original")));
     }
     if let Some(parent) = to.parent() {
         fs.create_dir_all(parent)?;
@@ -1289,11 +1246,7 @@ fn restore_source(lib: &Library, fs: &dyn FsOps, op: &Op) -> Result<()> {
 /// Undoes a batch (import or date adjustment) walking the journal backwards.
 pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(Progress)) -> Result<UndoReport> {
     let _job = lib.begin_job("deshacer")?;
-    let state: Option<String> = lib
-        .db()
-        .conn()
-        .query_row("SELECT state FROM batches WHERE id = ?1", [batch], |r| r.get(0))
-        .optional()?;
+    let state: Option<String> = lib.db().conn().query_row("SELECT state FROM batches WHERE id = ?1", [batch], |r| r.get(0)).optional()?;
     match state.as_deref() {
         None => return Err(Error::Invalid(format!("no existe el lote {batch}"))),
         Some("undone") => return Err(Error::Invalid(format!("el lote {batch} ya se deshizo"))),
@@ -1303,9 +1256,7 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     // A later batch that touched the same items (an adjustment, a clone preparation)
     // must be undone first.
     if let Some(l) = later_batch(lib, batch)? {
-        return Err(Error::Invalid(format!(
-            "el lote {l} cambió archivos de este lote; deshaz primero el lote {l}"
-        )));
+        return Err(Error::Invalid(format!("el lote {l} cambió archivos de este lote; deshaz primero el lote {l}")));
     }
 
     let ops = load_ops(lib, "batch_id = ?1 AND state = 'done' ORDER BY seq DESC, id DESC", [batch])?;
@@ -1342,10 +1293,7 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
             continue;
         }
         if op.kind == "stage" && !fs.exists(&op_dst(lib, op)) && crate::release::was_deleted(lib, op.batch, &op.dst)? {
-            report.problems.push(Problem {
-                path: op.src.clone(),
-                error: "se eliminó definitivamente; no se puede restaurar".into(),
-            });
+            report.problems.push(Problem { path: op.src.clone(), error: "se eliminó definitivamente; no se puede restaurar".into() });
             continue;
         }
         if let Err(err) = check_op_paths(lib, op) {
@@ -1386,10 +1334,7 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
     }
     crate::release::prune_staging(lib, batch, &staging_dirs);
     if report.problems.is_empty() {
-        lib.db().conn().execute(
-            "UPDATE batches SET state = 'undone', finished_at = ?1 WHERE id = ?2",
-            params![now_iso(), batch],
-        )?;
+        lib.db().conn().execute("UPDATE batches SET state = 'undone', finished_at = ?1 WHERE id = ?2", params![now_iso(), batch])?;
     }
     Ok(report)
 }
@@ -1493,9 +1438,8 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
         "generate" => {
             // Completes only if the hash is already in the journal (it is recorded before renaming) and
             // the destination has it; otherwise the partial and the pending item are discarded.
-            let complete = !crate::derived::unhashed(&op.hash)
-                && fs.exists(&dst)
-                && fs.hash_file(&dst).map(|h| h == op.hash).unwrap_or(false);
+            let complete =
+                !crate::derived::unhashed(&op.hash) && fs.exists(&dst) && fs.hash_file(&dst).map(|h| h == op.hash).unwrap_or(false);
             if fs.exists(&partial_path(lib, &op.dst)) {
                 remove_own_file(lib, fs, op.batch, &op.dst, OwnFile::Partial)?;
             }
@@ -1541,10 +1485,7 @@ fn recover_pending(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
                     op.src,
                     dst.display()
                 );
-                lib.db().conn().execute(
-                    "UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2",
-                    params![msg, op.id],
-                )?;
+                lib.db().conn().execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![msg, op.id])?;
                 report.alerts.push(Problem { path: op.src.clone(), error: msg });
             }
         }

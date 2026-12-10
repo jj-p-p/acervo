@@ -271,11 +271,7 @@ pub struct LibraryIndex {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanAction {
     /// Enters the library at `dest_rel` (relative, separator `/`).
-    Import {
-        dest_rel: String,
-        category: Category,
-        date: Option<ResolvedDate>,
-    },
+    Import { dest_rel: String, category: Category, date: Option<ResolvedDate> },
     /// Companion that accompanies entry `primary` (index in `Plan::entries`).
     Companion { primary: usize, kind: CompanionKind, dest_rel: String },
     /// Does not enter. `keeper` is the index of the entry that does enter (duplicate, RAW twin,
@@ -580,10 +576,7 @@ impl Default for JobControl {
 
 impl std::fmt::Debug for JobControl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("JobControl")
-            .field("cancelled", &self.is_cancelled())
-            .field("paused", &self.is_paused())
-            .finish()
+        f.debug_struct("JobControl").field("cancelled", &self.is_cancelled()).field("paused", &self.is_paused()).finish()
     }
 }
 

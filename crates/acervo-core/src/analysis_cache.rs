@@ -159,16 +159,7 @@ impl AnalysisCache {
                 Some((u32::try_from(a.first()?.as_u64()?).ok()?, u32::try_from(a.get(1)?.as_u64()?).ok()?))
             }
         };
-        Some(Analyzed {
-            file: file.clone(),
-            hash,
-            meta,
-            meta_error,
-            sidecar_time: None,
-            dhash,
-            thumb_dims,
-            content_id: 0,
-        })
+        Some(Analyzed { file: file.clone(), hash, meta, meta_error, sidecar_time: None, dhash, thumb_dims, content_id: 0 })
     }
 
     /// Adds a result. It is written in a batch; see [`AnalysisCache::flush`]. Files without a
@@ -208,9 +199,7 @@ impl AnalysisCache {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;
         {
-            let mut st = tx.prepare_cached(
-                "INSERT OR REPLACE INTO entries (path, size, mtime, hash, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-            )?;
+            let mut st = tx.prepare_cached("INSERT OR REPLACE INTO entries (path, size, mtime, hash, data) VALUES (?1, ?2, ?3, ?4, ?5)")?;
             for r in &rows {
                 st.execute(params![r.key, r.size as i64, r.mtime, r.hash.0.to_vec(), r.data])?;
             }
@@ -325,14 +314,7 @@ fn ts_from_json(v: &Value) -> Option<Timestamp> {
     let a = v.get("dt")?.as_array()?;
     let n = |i: usize| a.get(i).and_then(Value::as_i64);
     let u8_ = |i: usize| n(i).and_then(|x| u8::try_from(x).ok());
-    let dt = DateTime {
-        year: i32::try_from(n(0)?).ok()?,
-        month: u8_(1)?,
-        day: u8_(2)?,
-        hour: u8_(3)?,
-        minute: u8_(4)?,
-        second: u8_(5)?,
-    };
+    let dt = DateTime { year: i32::try_from(n(0)?).ok()?, month: u8_(1)?, day: u8_(2)?, hour: u8_(3)?, minute: u8_(4)?, second: u8_(5)? };
     let origin_s = v.get("origin")?.as_str()?;
     Some(Timestamp {
         dt,
@@ -369,10 +351,7 @@ pub(crate) fn meta_to_json(m: &MediaMeta) -> Value {
             "focal": e.focal_mm,
         }),
     );
-    o.insert(
-        "previews".into(),
-        Value::Array(m.previews.iter().map(|p| json!([p.offset, p.len, p.width, p.height])).collect()),
-    );
+    o.insert("previews".into(), Value::Array(m.previews.iter().map(|p| json!([p.offset, p.len, p.width, p.height])).collect()));
     o.insert("user_comment".into(), json!(m.user_comment));
     Value::Object(o)
 }

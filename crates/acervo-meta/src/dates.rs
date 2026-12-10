@@ -24,14 +24,7 @@ pub(crate) fn parse_exif(s: &str) -> Option<DateTime> {
     if year == 0 {
         return None;
     }
-    DateTime::new(
-        year,
-        num(&b[5..7])? as u8,
-        num(&b[8..10])? as u8,
-        num(&b[11..13])? as u8,
-        num(&b[14..16])? as u8,
-        num(&b[17..19])? as u8,
-    )
+    DateTime::new(year, num(&b[5..7])? as u8, num(&b[8..10])? as u8, num(&b[11..13])? as u8, num(&b[14..16])? as u8, num(&b[17..19])? as u8)
 }
 
 /// EXIF subseconds (`"5"` = 500 ms, `"123456"` = 123 ms).
@@ -112,14 +105,7 @@ pub(crate) fn parse_avi(s: &str) -> Option<DateTime> {
         return None;
     }
     let year = num(parts[4].as_bytes())? as i32;
-    DateTime::new(
-        year,
-        month,
-        day,
-        num(hms[0].as_bytes())? as u8,
-        num(hms[1].as_bytes())? as u8,
-        num(hms[2].as_bytes())? as u8,
-    )
+    DateTime::new(year, month, day, num(hms[0].as_bytes())? as u8, num(hms[1].as_bytes())? as u8, num(hms[2].as_bytes())? as u8)
 }
 
 #[cfg(test)]
@@ -160,18 +146,9 @@ mod tests {
 
     #[test]
     fn iso8601_variants() {
-        assert_eq!(
-            parse_iso8601("2016-07-02T10:11:12+01:00"),
-            Some((dt(2016, 7, 2, 10, 11, 12), None, Some(60)))
-        );
-        assert_eq!(
-            parse_iso8601("2019-03-12T18:42:07-0300"),
-            Some((dt(2019, 3, 12, 18, 42, 7), None, Some(-180)))
-        );
-        assert_eq!(
-            parse_iso8601("2019-03-12T18:42:07.25Z"),
-            Some((dt(2019, 3, 12, 18, 42, 7), Some(250), Some(0)))
-        );
+        assert_eq!(parse_iso8601("2016-07-02T10:11:12+01:00"), Some((dt(2016, 7, 2, 10, 11, 12), None, Some(60))));
+        assert_eq!(parse_iso8601("2019-03-12T18:42:07-0300"), Some((dt(2019, 3, 12, 18, 42, 7), None, Some(-180))));
+        assert_eq!(parse_iso8601("2019-03-12T18:42:07.25Z"), Some((dt(2019, 3, 12, 18, 42, 7), Some(250), Some(0))));
         assert_eq!(parse_iso8601("2019-03-12T18:42:07"), Some((dt(2019, 3, 12, 18, 42, 7), None, None)));
         assert_eq!(parse_iso8601("2019-03-12T18:42:07junk"), None);
         assert_eq!(parse_iso8601("2019-03-12"), None);

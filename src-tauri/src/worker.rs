@@ -12,8 +12,7 @@ use std::time::Duration;
 use acervo_core::db::faces::{FaceRow, NewFace};
 use acervo_core::db::{WorkItem, WORK_DONE, WORK_FAILED, WORK_IN_PROGRESS, WORK_PENDING};
 use acervo_core::faces::{
-    self, FaceCluster, FaceParams, AUTO_ASSIGN_MARGIN, AUTO_ASSIGN_THRESHOLD, CLUSTER_THRESHOLD, DETECTOR_VERSION,
-    SUGGEST_THRESHOLD,
+    self, FaceCluster, FaceParams, AUTO_ASSIGN_MARGIN, AUTO_ASSIGN_THRESHOLD, CLUSTER_THRESHOLD, DETECTOR_VERSION, SUGGEST_THRESHOLD,
 };
 use acervo_core::geo::GeoIndex;
 use acervo_core::library::Library;
@@ -69,10 +68,7 @@ pub fn assign_clusters(rows: &[FaceRow]) -> Vec<(i64, Option<i64>)> {
         .filter(|r| r.person_id.is_none() && r.cluster_id.is_none() && !r.dismissed)
         .map(|r| (r.id, r.embedding.clone()))
         .collect();
-    faces::cluster_incremental(&mut clusters, &fresh, CLUSTER_THRESHOLD, &mut next_id)
-        .into_iter()
-        .map(|(f, c)| (f, Some(c)))
-        .collect()
+    faces::cluster_incremental(&mut clusters, &fresh, CLUSTER_THRESHOLD, &mut next_id).into_iter().map(|(f, c)| (f, Some(c))).collect()
 }
 
 /// Centroids of the people from their faces confirmed by the user (those
@@ -84,8 +80,7 @@ fn person_centroids(rows: &[FaceRow]) -> Vec<(i64, Vec<f32>)> {
             people.entry(p).or_default().push(&r.embedding);
         }
     }
-    let mut centroids: Vec<(i64, Vec<f32>)> =
-        people.into_iter().filter_map(|(p, embs)| faces::centroid(&embs).map(|c| (p, c))).collect();
+    let mut centroids: Vec<(i64, Vec<f32>)> = people.into_iter().filter_map(|(p, embs)| faces::centroid(&embs).map(|c| (p, c))).collect();
     centroids.sort_by_key(|(p, _)| *p);
     centroids
 }
@@ -94,11 +89,8 @@ fn person_centroids(rows: &[FaceRow]) -> Vec<(i64, Vec<f32>)> {
 /// by person id).
 fn ranked(r: &FaceRow, centroids: &[(i64, Vec<f32>)], rejected: &dyn Fn(i64, i64) -> bool) -> Vec<(i64, f32)> {
     let Some(e) = faces::normalize(&r.embedding) else { return Vec::new() };
-    let mut out: Vec<(i64, f32)> = centroids
-        .iter()
-        .filter(|(p, c)| c.len() == e.len() && !rejected(r.id, *p))
-        .map(|(p, c)| (*p, faces::cosine(c, &e)))
-        .collect();
+    let mut out: Vec<(i64, f32)> =
+        centroids.iter().filter(|(p, c)| c.len() == e.len() && !rejected(r.id, *p)).map(|(p, c)| (*p, faces::cosine(c, &e))).collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     out
 }
@@ -180,11 +172,8 @@ pub fn faces_for_item(
         return faces_for_video(lib, platform, engine, item, faces_dir);
     }
     let path = lib.abs(&item.rel_path);
-    let previews = if item.kind == MediaKind::Raw {
-        acervo_meta::read_meta(&path).map(|m| m.previews).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let previews =
+        if item.kind == MediaKind::Raw { acervo_meta::read_meta(&path).map(|m| m.previews).unwrap_or_default() } else { Vec::new() };
     let img = platform.decode(&path, item.kind, &previews, FACES_DECODE_PX).map_err(|e| e.to_string())?;
     let found = faces::detect_faces_tiled(&img, engine, &FaceParams::default()).map_err(|e| e.to_string())?;
     let new: Vec<NewFace> = found.iter().map(|f| NewFace::from_found(f, None)).collect();
@@ -204,9 +193,7 @@ fn faces_for_video(
     faces_dir: &Path,
 ) -> Result<usize, String> {
     let path = lib.abs(&item.rel_path);
-    let frames = platform
-        .video_frames(&path, VIDEO_FRAME_PX, VIDEO_TOLERANCE_MS, &video_faces::frame_times)
-        .map_err(|e| e.to_string())?;
+    let frames = platform.video_frames(&path, VIDEO_FRAME_PX, VIDEO_TOLERANCE_MS, &video_faces::frame_times).map_err(|e| e.to_string())?;
     let params = FaceParams::default();
     let mut found = Vec::new();
     for fr in &frames {
@@ -339,12 +326,7 @@ fn photo_threads() -> usize {
 
 /// Processes `items` with up to `threads` threads, each item only once, while `go()`
 /// allows it. If `work` returns `false` (the database does not respond) all stop.
-pub fn run_parallel<T: Sync>(
-    items: &[T],
-    threads: usize,
-    go: &(dyn Fn() -> bool + Sync),
-    work: &(dyn Fn(&T) -> bool + Sync),
-) {
+pub fn run_parallel<T: Sync>(items: &[T], threads: usize, go: &(dyn Fn() -> bool + Sync), work: &(dyn Fn(&T) -> bool + Sync)) {
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {

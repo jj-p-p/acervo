@@ -14,7 +14,7 @@ use acervo_core::execute::{self, ImportReport};
 use acervo_core::hash::hash_file;
 use acervo_core::library::Library;
 use acervo_core::model::*;
-use acervo_core::pipeline::{self, AnalyzeContext, Analysis};
+use acervo_core::pipeline::{self, Analysis, AnalyzeContext};
 use acervo_core::plan::{self, PlanInput};
 use acervo_core::platform::{FsOps, Platform};
 use acervo_core::scan::{self, ScanOptions};
@@ -118,18 +118,7 @@ impl Shot {
     }
 
     pub fn bare(width: u32, height: u32, seed: u64) -> Shot {
-        Shot {
-            make: None,
-            model: None,
-            software: None,
-            serial: None,
-            capture: None,
-            subsec: None,
-            width,
-            height,
-            seed,
-            variant: 0,
-        }
+        Shot { make: None, model: None, software: None, serial: None, capture: None, subsec: None, width, height, seed, variant: 0 }
     }
 
     pub fn has_exif(&self) -> bool {
@@ -339,10 +328,8 @@ pub fn mp4(utc_unix: i64, brand: &[u8; 4], salt: u32) -> Vec<u8> {
     out
 }
 
-const UUID_MDPM: [u8; 20] = [
-    0x17, 0xee, 0x8c, 0x60, 0xf8, 0x4d, 0x11, 0xd9, 0x8c, 0xd6, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66, b'M', b'D', b'P',
-    b'M',
-];
+const UUID_MDPM: [u8; 20] =
+    [0x17, 0xee, 0x8c, 0x60, 0xf8, 0x4d, 0x11, 0xd9, 0x8c, 0xd6, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66, b'M', b'D', b'P', b'M'];
 
 /// AVCHD `.MTS` (192-byte TS packets) with an MDPM SEI of the given date (local time).
 pub fn mts(d: &DateTime, salt: u8) -> Vec<u8> {
@@ -640,16 +627,8 @@ pub fn analyze_and_plan_cached(
         }
     }
     let index = lib.index().unwrap();
-    let ctx = AnalyzeContext {
-        platform,
-        fs,
-        library: &index,
-        library_root: lib.root(),
-        thumbs_dir: thumbs,
-        threads: 3,
-        max_in_flight: 0,
-        cache,
-    };
+    let ctx =
+        AnalyzeContext { platform, fs, library: &index, library_root: lib.root(), thumbs_dir: thumbs, threads: 3, max_in_flight: 0, cache };
     let analysis = pipeline::analyze(files, &ctx, &no_progress, &cancel);
     assert!(!analysis.cancelled);
     let plan = replan(lib, &analysis, &decisions, platform);

@@ -21,8 +21,7 @@ use acervo_win::{wic, WinFs, WinPlatform};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, WriteFile, FILE_FLAG_NO_BUFFERING, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ,
-    OPEN_EXISTING,
+    CreateFileW, WriteFile, FILE_FLAG_NO_BUFFERING, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, OPEN_EXISTING,
 };
 
 const PREFIX: &str = "acervo-perf-tmp-";

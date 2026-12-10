@@ -101,8 +101,7 @@ fn crash_at_every_step(mode: ImportMode, cross_volume: bool, panic: bool) {
 
         // Undoing whatever was left done leaves the sources bit for bit.
         let batch: i64 = w.lib.db().conn().query_row("SELECT MAX(id) FROM batches", [], |r| r.get(0)).unwrap();
-        let state: String =
-            w.lib.db().conn().query_row("SELECT state FROM batches WHERE id = ?1", [batch], |r| r.get(0)).unwrap();
+        let state: String = w.lib.db().conn().query_row("SELECT state FROM batches WHERE id = ?1", [batch], |r| r.get(0)).unwrap();
         assert_ne!(state, "running", "{ctx}: tras recuperar, el lote no puede seguir en curso");
         if let Ok(undo) = undo_batch(&w.lib, batch, &fs_ok, &no_progress) {
             assert!(undo.problems.is_empty(), "{ctx}: {:?}", undo.problems);

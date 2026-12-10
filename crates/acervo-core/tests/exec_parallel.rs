@@ -38,12 +38,7 @@ fn photos(env: &Env, n: usize, with_xmp: &[usize]) -> PlanBuilder {
         let p = env.file(&format!("tarjeta/{}", img(i)), data.as_bytes());
         let d = dt(2020, 1, 1, 10, (i / 60) as u8, (i % 60) as u8);
         let kind = if i == 0 { MediaKind::Raw } else { MediaKind::Image };
-        primary.push(b.import(
-            analyzed(&p, kind, Some(jpeg_meta(Some(d)))),
-            &format!("2020/01/IMG_{i:04}.jpg"),
-            Category::Dated,
-            Some(d),
-        ));
+        primary.push(b.import(analyzed(&p, kind, Some(jpeg_meta(Some(d)))), &format!("2020/01/IMG_{i:04}.jpg"), Category::Dated, Some(d)));
     }
     if n >= 2 {
         b.family(primary[0], 1, VersionKind::Raw, true);
@@ -135,14 +130,8 @@ fn db_rows(env: &Env, batch: i64, rel: &dyn Fn(&str) -> String) -> Rows {
              ORDER BY c.rel_path",
         )
         .unwrap();
-    let companions = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    let mut st = conn
-        .prepare("SELECT seq, kind, src, dst, state, error FROM ops WHERE batch_id = ?1 ORDER BY seq, kind")
-        .unwrap();
+    let companions = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap).collect();
+    let mut st = conn.prepare("SELECT seq, kind, src, dst, state, error FROM ops WHERE batch_id = ?1 ORDER BY seq, kind").unwrap();
     let ops = st
         .query_map([batch], |r| Ok((r.get(0)?, r.get(1)?, rel(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?)))
         .unwrap()
@@ -416,12 +405,8 @@ fn a_rotational_disk_does_one_heavy_operation_at_a_time() {
     // Source and library on the same mechanical disk: copying and rereading never overlap.
     let env = Env::new();
     let b = photos(&env, 6, &[]);
-    let fs = ParFs {
-        other_volumes: vec![env.src.clone()],
-        rotational: Some(true),
-        copy_delay: Duration::from_millis(10),
-        ..Default::default()
-    };
+    let fs =
+        ParFs { other_volumes: vec![env.src.clone()], rotational: Some(true), copy_delay: Duration::from_millis(10), ..Default::default() };
     let r = exec(&env, &b, ImportMode::Move, &fs, 4);
     assert_eq!((r.imported, r.sources_removed), (6, 6));
     assert_eq!(fs.max_in_flight.load(Ordering::SeqCst), 1, "{:?}", fs.events());

@@ -13,12 +13,9 @@ use acervo_win::{WinFaceEngine, WinPlatform};
 fn models_dir() -> PathBuf {
     let dir = std::env::var_os("ACERVO_MODELS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/models")
-        });
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/models"));
     assert!(
-        dir.join(acervo_win::ml::DETECTOR_FILE).is_file()
-            && dir.join(acervo_win::ml::EMBEDDER_FILE).is_file(),
+        dir.join(acervo_win::ml::DETECTOR_FILE).is_file() && dir.join(acervo_win::ml::EMBEDDER_FILE).is_file(),
         "faltan los modelos en {}: ejecuta `python scripts/fetch-models.py`",
         dir.display()
     );
@@ -36,11 +33,7 @@ fn crop(img: &RgbImage, x0: u32, y0: u32, w: u32, h: u32) -> RgbImage {
         let i = ((y * img.width + x0) * 3) as usize;
         data.extend_from_slice(&img.data[i..i + (w * 3) as usize]);
     }
-    RgbImage {
-        width: w,
-        height: h,
-        data,
-    }
+    RgbImage { width: w, height: h, data }
 }
 
 #[test]
@@ -56,17 +49,10 @@ fn finds_exactly_one_face_with_plausible_landmarks() {
     let f = &faces[0];
     // Armstrong's face occupies approximately x 255-360, y 95-215 of 500x625.
     let [x, y, w, h] = f.bbox;
-    assert!(
-        x > 0.45 && x + w < 0.78 && y > 0.1 && y + h < 0.4,
-        "caja {:?}",
-        f.bbox
-    );
+    assert!(x > 0.45 && x + w < 0.78 && y > 0.1 && y + h < 0.4, "caja {:?}", f.bbox);
     let [re, le, nose, rm, lm] = f.landmarks;
     // Eyes at about the same height, the person's "right" one on the left of the image.
-    assert!(
-        re[0] < le[0] && (re[1] - le[1]).abs() < 0.03,
-        "{re:?} {le:?}"
-    );
+    assert!(re[0] < le[0] && (re[1] - le[1]).abs() < 0.03, "{re:?} {le:?}");
     assert!(re[1] > 0.2 && re[1] < 0.3, "{re:?}");
     // Nose below the eyes and mouth below the nose.
     assert!(nose[1] > re[1] && rm[1] > nose[1] && lm[1] > nose[1]);
@@ -108,26 +94,14 @@ fn image_without_faces_gives_no_detections() {
             seed ^= seed >> 7;
             seed ^= seed << 17;
             let n = (seed % 24) as u32;
-            data.extend_from_slice(&[
-                (x * 255 / 640 + n).min(255) as u8,
-                (y * 255 / 480) as u8,
-                (90 + n) as u8,
-            ]);
+            data.extend_from_slice(&[(x * 255 / 640 + n).min(255) as u8, (y * 255 / 480) as u8, (90 + n) as u8]);
         }
     }
-    let img = RgbImage {
-        width: 640,
-        height: 480,
-        data,
-    };
-    assert!(detect_faces(&img, &engine, &FaceParams::default())
-        .unwrap()
-        .is_empty());
+    let img = RgbImage { width: 640, height: 480, data };
+    assert!(detect_faces(&img, &engine, &FaceParams::default()).unwrap().is_empty());
     // And the moon in the portrait itself is not a face either.
     let moon = crop(&portrait(), 0, 40, 240, 300);
-    assert!(detect_faces(&moon, &engine, &FaceParams::default())
-        .unwrap()
-        .is_empty());
+    assert!(detect_faces(&moon, &engine, &FaceParams::default()).unwrap().is_empty());
 }
 
 #[test]
@@ -145,9 +119,6 @@ fn engine_rejects_wrong_tensor_sizes() {
     assert!(engine.embed(&[0.0; 10]).is_err());
     let out = engine.detect(&vec![0.0; 3 * 640 * 640]).unwrap();
     let sizes: Vec<usize> = out.iter().map(Vec::len).collect();
-    assert_eq!(
-        sizes,
-        vec![6400, 1600, 400, 6400, 1600, 400, 25600, 6400, 1600, 64000, 16000, 4000]
-    );
+    assert_eq!(sizes, vec![6400, 1600, 400, 6400, 1600, 400, 25600, 6400, 1600, 64000, 16000, 4000]);
     assert_eq!(engine.embed(&vec![0.0; 3 * 112 * 112]).unwrap().len(), 128);
 }

@@ -110,9 +110,7 @@ impl Tiff<'_> {
                 raw_value: u32_at(&body, o + 8, self.e)?,
             });
         }
-        let next = read_vec(self.src, abs + 2 + body_len, 4, 4)
-            .and_then(|b| u32_at(&b, 0, self.e))
-            .unwrap_or(0);
+        let next = read_vec(self.src, abs + 2 + body_len, 4, 4).and_then(|b| u32_at(&b, 0, self.e)).unwrap_or(0);
         Some((entries, next))
     }
 
@@ -222,8 +220,7 @@ pub(crate) fn parse(src: &mut dyn Src, base: u64, role: Role, opts: Opts, meta: 
             }
         }
         Role::Main => {
-            let (first, mut next) =
-                t.read_ifd(ifd0).ok_or_else(|| MetaError::Corrupt("IFD0 ilegible".into()))?;
+            let (first, mut next) = t.read_ifd(ifd0).ok_or_else(|| MetaError::Corrupt("IFD0 ilegible".into()))?;
             apply_ifd0(&mut t, &first, &mut c, meta);
             collect_subifds(&mut t, &first, &mut images, 0);
             images.insert(0, ImageIfd { entries: first });
@@ -851,10 +848,7 @@ pub(crate) mod tests {
     #[test]
     fn zero_dates_and_bad_orientation_are_ignored() {
         let exif = Ifd::new().ascii(0x9003, "0000:00:00 00:00:00");
-        let m = run(
-            &tiff(Endian::Big, &Ifd::new().short(0x0112, 9).with(0x8769, Val::Ifd(Box::new(exif)))),
-            ALL,
-        );
+        let m = run(&tiff(Endian::Big, &Ifd::new().short(0x0112, 9).with(0x8769, Val::Ifd(Box::new(exif)))), ALL);
         assert!(m.capture.is_none());
         assert!(m.orientation.is_none());
     }

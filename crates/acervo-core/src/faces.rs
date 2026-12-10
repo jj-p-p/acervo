@@ -21,13 +21,7 @@ pub const STRIDES: [u32; 3] = [8, 16, 32];
 /// ArcFace reference points at 112x112 (person's right eye, left eye,
 /// nose, right mouth corner, left mouth corner), the same ones used by
 /// OpenCV's `FaceRecognizerSF::alignCrop`.
-pub const ARCFACE_REF: [[f32; 2]; 5] = [
-    [38.2946, 51.6963],
-    [73.5318, 51.5014],
-    [56.0252, 71.7366],
-    [41.5493, 92.3655],
-    [70.7299, 92.2041],
-];
+pub const ARCFACE_REF: [[f32; 2]; 5] = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
 
 /// Detection parameters (defaults from ADR-0010).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -606,11 +600,8 @@ pub fn cluster_incremental(
 /// Candidate faces for a person: those reaching `threshold` against their centroid, from
 /// highest to lowest similarity (ties by id).
 pub fn suggest(person_centroid: &[f32], candidates: &[(i64, &[f32])], threshold: f32) -> Vec<(i64, f32)> {
-    let mut out: Vec<(i64, f32)> = candidates
-        .iter()
-        .map(|(id, e)| (*id, cosine(person_centroid, e)))
-        .filter(|(_, s)| *s >= threshold)
-        .collect();
+    let mut out: Vec<(i64, f32)> =
+        candidates.iter().map(|(id, e)| (*id, cosine(person_centroid, e))).filter(|(_, s)| *s >= threshold).collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     out
 }
@@ -882,10 +873,7 @@ mod tests {
 
     #[test]
     fn clustering_picks_the_most_similar_cluster() {
-        let mut clusters = vec![
-            FaceCluster { id: 1, sum: unit(0.0), count: 1 },
-            FaceCluster { id: 2, sum: unit(30.0), count: 1 },
-        ];
+        let mut clusters = vec![FaceCluster { id: 1, sum: unit(0.0), count: 1 }, FaceCluster { id: 2, sum: unit(30.0), count: 1 }];
         let mut next = 3;
         // At 20°: cos 20° ≈ 0.94 with 1 and cos 10° ≈ 0.98 with 2.
         let a = cluster_incremental(&mut clusters, &[(9, unit(20.0))], 0.5, &mut next);
@@ -1016,13 +1004,7 @@ mod tests {
     }
 
     fn photo_with_square(w: u32, h: u32, sx: u32, sy: u32, side: u32) -> RgbImage {
-        img_from_fn(w, h, |x, y| {
-            if x >= sx && x < sx + side && y >= sy && y < sy + side {
-                [255, 255, 255]
-            } else {
-                [40, 60, 80]
-            }
-        })
+        img_from_fn(w, h, |x, y| if x >= sx && x < sx + side && y >= sy && y < sy + side { [255, 255, 255] } else { [40, 60, 80] })
     }
 
     #[test]

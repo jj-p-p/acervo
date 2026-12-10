@@ -20,43 +20,21 @@ fn measure() {
         }
     }
     let big = dir.path().join("24mp.jpg");
-    wic::encode_jpeg(
-        &RgbImage {
-            width: w,
-            height: h,
-            data,
-        },
-        &big,
-        92,
-    )
-    .unwrap();
+    wic::encode_jpeg(&RgbImage { width: w, height: h, data }, &big, 92).unwrap();
     let out = dir.path().join("t.jpg");
-    WinPlatform
-        .thumbnail(&big, MediaKind::Image, &[], &out, 320)
-        .unwrap();
+    WinPlatform.thumbnail(&big, MediaKind::Image, &[], &out, 320).unwrap();
     let t = Instant::now();
     for _ in 0..10 {
-        WinPlatform
-            .thumbnail(&big, MediaKind::Image, &[], &out, 320)
-            .unwrap();
+        WinPlatform.thumbnail(&big, MediaKind::Image, &[], &out, 320).unwrap();
     }
     eprintln!("miniatura 320 px de JPEG 24 MP: {:?}", t.elapsed() / 10);
     let t = Instant::now();
-    WinPlatform
-        .decode(&big, MediaKind::Image, &[], 1280)
-        .unwrap();
+    WinPlatform.decode(&big, MediaKind::Image, &[], 1280).unwrap();
     eprintln!("decodificación a 1280 px: {:?}", t.elapsed());
 
-    let models =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/models");
+    let models = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/models");
     let portrait = WinPlatform
-        .decode(
-            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/portrait.jpg"),
-            MediaKind::Image,
-            &[],
-            4096,
-        )
+        .decode(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/portrait.jpg"), MediaKind::Image, &[], 4096)
         .unwrap();
     for gpu in [true, false] {
         let e = WinFaceEngine::new(&models, gpu).unwrap();

@@ -9,13 +9,11 @@ use acervo_meta::TimeOrigin;
 use crate::dates::resolve;
 use crate::dedupe::preferred_copy;
 use crate::model::{
-    Analyzed, Category, CompanionKind, DateResolution, DateSource, DateTime, ExclusionReason, FileClass,
-    LibraryFile, LibraryIndex, FamilyRef, KeepRule, MediaKind, NearGroup, Plan, PlanAction, PlanDecisions,
-    PlanEntry, PlanSummary, ResolvedDate, RetentionPolicy, SourceFile, VersionKind,
+    Analyzed, Category, CompanionKind, DateResolution, DateSource, DateTime, ExclusionReason, FamilyRef, FileClass, KeepRule, LibraryFile,
+    LibraryIndex, MediaKind, NearGroup, Plan, PlanAction, PlanDecisions, PlanEntry, PlanSummary, ResolvedDate, RetentionPolicy, SourceFile,
+    VersionKind,
 };
-use crate::naming::{
-    base_stem, category_dir, is_screenshot, join_rel, normalize_ext, sanitize_stem, NameAllocator,
-};
+use crate::naming::{base_stem, category_dir, is_screenshot, join_rel, normalize_ext, sanitize_stem, NameAllocator};
 use crate::scan::is_under;
 
 /// Maximum difference, in seconds, between an image and its Live Photo video.
@@ -38,13 +36,26 @@ pub struct PlanInput<'a> {
 /// of `analyzed`.
 #[derive(Clone, Debug)]
 enum Fate {
-    Import { dest_rel: String, category: Category, date: Option<crate::model::ResolvedDate> },
-    Exclude { reason: ExclusionReason, keeper: Option<usize>, library_item: Option<i64> },
+    Import {
+        dest_rel: String,
+        category: Category,
+        date: Option<crate::model::ResolvedDate>,
+    },
+    Exclude {
+        reason: ExclusionReason,
+        keeper: Option<usize>,
+        library_item: Option<i64>,
+    },
     /// Duplicate of `of`: if `of` enters, it is excluded as a duplicate of it; otherwise it inherits its
     /// exclusion.
-    Follow { of: usize },
+    Follow {
+        of: usize,
+    },
     /// Companion of `primary`: accompanies it or inherits its exclusion.
-    CompanionOf { primary: usize, kind: CompanionKind },
+    CompanionOf {
+        primary: usize,
+        kind: CompanionKind,
+    },
     /// Companion without a primary: it is neither imported nor touched.
     Orphan,
 }
@@ -77,11 +88,7 @@ fn library_analyzed(f: &LibraryFile, content_id: u32) -> Option<Analyzed> {
     meta.software = f.software.clone();
     meta.width = f.width;
     meta.height = f.height;
-    let name = if f.original_name.is_empty() {
-        f.rel_path.rsplit('/').next().unwrap_or("").to_string()
-    } else {
-        f.original_name.clone()
-    };
+    let name = if f.original_name.is_empty() { f.rel_path.rsplit('/').next().unwrap_or("").to_string() } else { f.original_name.clone() };
     Some(Analyzed {
         file: SourceFile { path: PathBuf::from(name), size: f.size, mtime: None, ext, class: FileClass::Media(kind) },
         hash: f.hash,
@@ -113,10 +120,7 @@ fn dir_key(p: &Path) -> String {
 }
 
 fn path_order(a: &Path, b: &Path) -> std::cmp::Ordering {
-    a.to_string_lossy()
-        .to_lowercase()
-        .cmp(&b.to_string_lossy().to_lowercase())
-        .then_with(|| a.cmp(b))
+    a.to_string_lossy().to_lowercase().cmp(&b.to_string_lossy().to_lowercase()).then_with(|| a.cmp(b))
 }
 
 fn is_jpeg_like(ext: &str) -> bool {
@@ -535,13 +539,7 @@ pub fn build(input: &PlanInput) -> Plan {
     }
 
     // 3. Content classes: keeper, already in library, duplicates.
-    let discarded_content: HashSet<u32> = input
-        .decisions
-        .discard_near
-        .iter()
-        .filter(|&&i| i < n)
-        .map(|&i| an[i].content_id)
-        .collect();
+    let discarded_content: HashSet<u32> = input.decisions.discard_near.iter().filter(|&&i| i < n).map(|&i| an[i].content_id).collect();
     let mut keepers: Vec<usize> = Vec::new();
     let mut library_reps: Vec<(usize, i64)> = Vec::new();
     for (content, members) in &by_content {
@@ -560,11 +558,7 @@ pub fn build(input: &PlanInput) -> Plan {
         if let Some(&item) = input.library_items_by_content.get(content) {
             library_reps.push((k, item));
             for i in open {
-                fate[i] = Some(Fate::Exclude {
-                    reason: ExclusionReason::AlreadyInLibrary,
-                    keeper: None,
-                    library_item: Some(item),
-                });
+                fate[i] = Some(Fate::Exclude { reason: ExclusionReason::AlreadyInLibrary, keeper: None, library_item: Some(item) });
             }
             continue;
         }
@@ -580,10 +574,7 @@ pub fn build(input: &PlanInput) -> Plan {
         if !discarded_content.contains(&an[k].content_id) {
             continue;
         }
-        let Some(group) = input
-            .near_groups
-            .iter()
-            .find(|g| g.members.iter().any(|&m| m < n && an[m].content_id == an[k].content_id))
+        let Some(group) = input.near_groups.iter().find(|g| g.members.iter().any(|&m| m < n && an[m].content_id == an[k].content_id))
         else {
             continue;
         };
@@ -596,11 +587,7 @@ pub fn build(input: &PlanInput) -> Plan {
             }
         });
         if let Some(kept) = kept {
-            fate[k] = Some(Fate::Exclude {
-                reason: ExclusionReason::NearDuplicateDiscarded,
-                keeper: Some(kept),
-                library_item: None,
-            });
+            fate[k] = Some(Fate::Exclude { reason: ExclusionReason::NearDuplicateDiscarded, keeper: Some(kept), library_item: None });
         }
     }
 
@@ -610,9 +597,7 @@ pub fn build(input: &PlanInput) -> Plan {
     //    rescaled. If at a level it matches a single master it is its clone; with two or more it is
     //    a clone of none. Library ones can only be masters.
     let photo = |i: usize| matches!(kind(i), Some(MediaKind::Image | MediaKind::Raw));
-    let members_of = |k: usize| -> Vec<usize> {
-        by_content[&an[k].content_id].iter().copied().filter(|&i| !excluded_dir(i)).collect()
-    };
+    let members_of = |k: usize| -> Vec<usize> { by_content[&an[k].content_id].iter().copied().filter(|&i| !excluded_dir(i)).collect() };
     // Library items: family masters (or those without a family) are
     // anchored members; their extra versions only count for the quota and the names. Those that
     // have no copy in this batch enter as virtual "analyzed" files, with index ≥ n.
@@ -624,10 +609,7 @@ pub fn build(input: &PlanInput) -> Plan {
     let mut lib_files: Vec<&LibraryFile> = input.library.files.iter().collect();
     lib_files.sort_by_key(|f| f.item_id);
     for f in lib_files {
-        if represented.contains(&f.item_id)
-            || !matches!(f.kind, Some(MediaKind::Image | MediaKind::Raw))
-            || !lib_anchor_ok(f.item_id)
-        {
+        if represented.contains(&f.item_id) || !matches!(f.kind, Some(MediaKind::Image | MediaKind::Raw)) || !lib_anchor_ok(f.item_id) {
             continue;
         }
         if let Some(a) = library_analyzed(f, next_content) {
@@ -653,10 +635,8 @@ pub fn build(input: &PlanInput) -> Plan {
     // The library first: its items are fixed masters and the new ones are compared against them.
     cands.sort_by_cached_key(|c| (c.library.is_none(), master_rank(all[c.rep])));
     // Library name of each anchored candidate, to name their new versions.
-    let lib_name: HashMap<usize, (String, String, Category, Option<ResolvedDate>)> = cands
-        .iter()
-        .filter_map(|c| c.library.and_then(|item| lib_by_item.get(&item)).map(|f| (c.rep, library_naming(f))))
-        .collect();
+    let lib_name: HashMap<usize, (String, String, Category, Option<ResolvedDate>)> =
+        cands.iter().filter_map(|c| c.library.and_then(|item| lib_by_item.get(&item)).map(|f| (c.rep, library_naming(f)))).collect();
     // Extra versions the family of each anchor item already has in the library.
     let lib_extras_of = |item: i64| -> usize {
         let Some(fid) = lib_by_item.get(&item).and_then(|f| f.family_id) else { return 0 };
@@ -742,14 +722,9 @@ pub fn build(input: &PlanInput) -> Plan {
     //     kind and the policy decides the master and what is kept. Manual decisions
     //     (chosen master, keep, clone) override the policy, but no family
     //     is left without versions.
-    let policy = if input.decisions.policy.is_valid() {
-        input.decisions.policy.clone()
-    } else {
-        RetentionPolicy::default()
-    };
-    let contents_of = |set: &std::collections::BTreeSet<usize>| -> HashSet<u32> {
-        set.iter().filter(|&&i| i < n).map(|&i| an[i].content_id).collect()
-    };
+    let policy = if input.decisions.policy.is_valid() { input.decisions.policy.clone() } else { RetentionPolicy::default() };
+    let contents_of =
+        |set: &std::collections::BTreeSet<usize>| -> HashSet<u32> { set.iter().filter(|&&i| i < n).map(|&i| an[i].content_id).collect() };
     let forced = contents_of(&input.decisions.forced_masters);
     let force_keep = contents_of(&input.decisions.force_keep);
     let force_clone = contents_of(&input.decisions.force_clone);
@@ -764,13 +739,7 @@ pub fn build(input: &PlanInput) -> Plan {
     let order_key = |ci: usize, k: VersionKind| {
         let a = all[cands[ci].rep];
         let p = a.file.path.to_string_lossy();
-        (
-            priority_of(k),
-            std::cmp::Reverse(pixels(a).unwrap_or(0)),
-            std::cmp::Reverse(a.file.size),
-            p.chars().count(),
-            p.to_lowercase(),
-        )
+        (priority_of(k), std::cmp::Reverse(pixels(a).unwrap_or(0)), std::cmp::Reverse(a.file.size), p.chars().count(), p.to_lowercase())
     };
     // Family per content: (anchor, kind, is master).
     let mut family_of_content: HashMap<u32, (usize, VersionKind, bool)> = HashMap::new();
@@ -1004,9 +973,7 @@ pub fn build(input: &PlanInput) -> Plan {
             v.first().copied()
         };
         let primary = match ck {
-            CompanionKind::SonyXml => stem
-                .strip_suffix("m01")
-                .and_then(|s| find(s, &|j| kind(j) == Some(MediaKind::Video))),
+            CompanionKind::SonyXml => stem.strip_suffix("m01").and_then(|s| find(s, &|j| kind(j) == Some(MediaKind::Video))),
             CompanionKind::Xmp => {
                 // `name.ext.xmp` points to a specific file; `stem.xmp` prefers the RAW.
                 let full = media_by_dir_stem.values().flatten().copied().find(|&j| {
@@ -1047,11 +1014,9 @@ pub fn build(input: &PlanInput) -> Plan {
                     Final::Import { dest_rel, .. } => Final::Companion { primary, kind, dest_rel },
                     // The companion of something left out does not inherit its clone class: it stays in
                     // its place and is never proposed for deletion (review, finding 3).
-                    Final::Exclude { .. } => Final::Exclude {
-                        reason: ExclusionReason::CompanionOfExcluded,
-                        keeper: Some(primary),
-                        library_item: None,
-                    },
+                    Final::Exclude { .. } => {
+                        Final::Exclude { reason: ExclusionReason::CompanionOfExcluded, keeper: Some(primary), library_item: None }
+                    }
                     Final::Companion { .. } | Final::Orphan => Final::Orphan,
                 },
             }
@@ -1166,14 +1131,7 @@ pub fn build(input: &PlanInput) -> Plan {
         } else {
             None
         };
-        entries.push(PlanEntry {
-            source_index: i,
-            source: a.file.path.clone(),
-            size: a.file.size,
-            hash: a.hash,
-            action,
-            family,
-        });
+        entries.push(PlanEntry { source_index: i, source: a.file.path.clone(), size: a.file.size, hash: a.hash, action, family });
     }
     summary.other_files += (n - kept.len()) as u64;
 
@@ -1183,10 +1141,7 @@ pub fn build(input: &PlanInput) -> Plan {
         matches!(
             finals.get(m),
             Some(Some(Final::Exclude {
-                reason: ExclusionReason::RawTwin
-                    | ExclusionReason::RawDiscarded
-                    | ExclusionReason::Export
-                    | ExclusionReason::Resized,
+                reason: ExclusionReason::RawTwin | ExclusionReason::RawDiscarded | ExclusionReason::Export | ExclusionReason::Resized,
                 ..
             }))
         )

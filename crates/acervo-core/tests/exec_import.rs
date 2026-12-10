@@ -3,7 +3,6 @@
 
 mod exec_support;
 
-
 use acervo_core::db::Error;
 use acervo_core::execute::{batches_list, excluded_of_batch, execute, undo_batch};
 use acervo_core::model::*;
@@ -29,11 +28,26 @@ fn typical(env: &Env) -> PlanBuilder {
     let mp4 = env.file("tarjeta2/PRIVATE/M4ROOT/CLIP/C0001.MP4", b"xavc s");
     let xml = env.file("tarjeta2/PRIVATE/M4ROOT/CLIP/C0001M01.XML", b"<xml/>");
 
-    let r = b.import(analyzed(&raw, MediaKind::Raw, Some(raw_meta(Some(dt(2019, 3, 12, 18, 42, 7))))), RAW, Category::Dated, Some(dt(2019, 3, 12, 18, 42, 7)));
+    let r = b.import(
+        analyzed(&raw, MediaKind::Raw, Some(raw_meta(Some(dt(2019, 3, 12, 18, 42, 7))))),
+        RAW,
+        Category::Dated,
+        Some(dt(2019, 3, 12, 18, 42, 7)),
+    );
     b.exclude(analyzed(&jpg, MediaKind::Image, Some(jpeg_meta(Some(dt(2019, 3, 12, 18, 42, 7))))), ExclusionReason::RawTwin, Some(r));
     b.exclude(analyzed(&dup, MediaKind::Raw, None), ExclusionReason::Duplicate, Some(r));
-    b.import(analyzed(&m1, MediaKind::Video, Some(video_meta(Some(dt(2019, 3, 12, 18, 45, 10))))), MTS1, Category::Dated, Some(dt(2019, 3, 12, 18, 45, 10)));
-    b.import(analyzed(&m2, MediaKind::Video, Some(video_meta(Some(dt(2020, 1, 1, 10, 0, 0))))), MTS2, Category::Dated, Some(dt(2020, 1, 1, 10, 0, 0)));
+    b.import(
+        analyzed(&m1, MediaKind::Video, Some(video_meta(Some(dt(2019, 3, 12, 18, 45, 10))))),
+        MTS1,
+        Category::Dated,
+        Some(dt(2019, 3, 12, 18, 45, 10)),
+    );
+    b.import(
+        analyzed(&m2, MediaKind::Video, Some(video_meta(Some(dt(2020, 1, 1, 10, 0, 0))))),
+        MTS2,
+        Category::Dated,
+        Some(dt(2020, 1, 1, 10, 0, 0)),
+    );
     let v = b.import(analyzed(&mp4, MediaKind::Video, None), MP4, Category::Dated, Some(dt(2021, 7, 1, 9, 0, 0)));
     b.companion(companion(&xml, CompanionKind::SonyXml), v, CompanionKind::SonyXml, XML);
     b
@@ -440,7 +454,15 @@ fn a_fatal_error_mid_run_reports_an_interrupted_batch_and_orphans_nothing() {
     let src = std::slice::from_ref(&env.src);
     let fs = TestFs::default();
     let r = acervo_core::execute::execute_with_workers(
-        &env.lib, &b.plan, &b.analyzed, ImportMode::Copy, src, &fs, &no_progress, &not_cancelled(), 1,
+        &env.lib,
+        &b.plan,
+        &b.analyzed,
+        ImportMode::Copy,
+        src,
+        &fs,
+        &no_progress,
+        &not_cancelled(),
+        1,
     );
     let batch = match r {
         Err(Error::Interrupted { batch, cause, .. }) => {
@@ -449,8 +471,7 @@ fn a_fatal_error_mid_run_reports_an_interrupted_batch_and_orphans_nothing() {
         }
         other => panic!("se esperaba un lote interrumpido: {other:?}"),
     };
-    let state: String =
-        env.lib.db().conn().query_row("SELECT state FROM batches WHERE id = ?1", [batch], |r| r.get(0)).unwrap();
+    let state: String = env.lib.db().conn().query_row("SELECT state FROM batches WHERE id = ?1", [batch], |r| r.get(0)).unwrap();
     assert_ne!(state, "running", "el lote se cierra enseguida");
     assert_eq!(snapshot(&env.src), before, "copiar no toca el origen");
 

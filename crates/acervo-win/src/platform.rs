@@ -27,24 +27,17 @@ pub const DECODE_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Runs `f` in its own thread and waits at most `timeout`. A panic inside is an error;
 /// if the cap is exceeded, the thread is abandoned (there is no safe way to stop a codec).
-pub fn with_timeout<T: Send + 'static>(
-    timeout: Duration,
-    f: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
+pub fn with_timeout<T: Send + 'static>(timeout: Duration, f: impl FnOnce() -> io::Result<T> + Send + 'static) -> io::Result<T> {
     let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("acervo-decodificar".into())
-        .spawn(move || {
-            let r = catch_unwind(AssertUnwindSafe(f))
-                .unwrap_or_else(|_| Err(io::Error::other("fallo interno al decodificar")));
-            let _ = tx.send(r);
-        })?;
+    std::thread::Builder::new().name("acervo-decodificar".into()).spawn(move || {
+        let r = catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(io::Error::other("fallo interno al decodificar")));
+        let _ = tx.send(r);
+    })?;
     match rx.recv_timeout(timeout) {
         Ok(r) => r,
-        Err(_) => Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!("Windows tardó más de {} s en decodificar la imagen", timeout.as_secs()),
-        )),
+        Err(_) => {
+            Err(io::Error::new(io::ErrorKind::TimedOut, format!("Windows tardó más de {} s en decodificar la imagen", timeout.as_secs())))
+        }
     }
 }
 
@@ -53,18 +46,12 @@ pub struct WinPlatform;
 
 fn read_range(path: &Path, p: &Preview) -> io::Result<Vec<u8>> {
     if p.len == 0 || p.len > MAX_PREVIEW_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "vista previa de tamaño inválido",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "vista previa de tamaño inválido"));
     }
     let mut f = std::fs::File::open(path)?;
     let file_len = f.metadata()?.len();
     if p.offset.checked_add(p.len).is_none_or(|end| end > file_len) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "vista previa fuera del archivo",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "vista previa fuera del archivo"));
     }
     f.seek(SeekFrom::Start(p.offset))?;
     let mut buf = vec![0u8; p.len as usize];
@@ -89,13 +76,8 @@ fn decode_still(path: &Path, previews: &[Preview], max_px: u32) -> io::Result<Rg
     let meta = acervo_meta::read_meta(path).ok();
     let meta_orientation = meta.as_ref().and_then(|m| m.orientation);
     let declared = meta.as_ref().and_then(|m| Some((m.width?, m.height?)));
-    let previews: Vec<Preview> = if previews.is_empty() {
-        meta.as_ref()
-            .map(|m| m.previews.clone())
-            .unwrap_or_default()
-    } else {
-        previews.to_vec()
-    };
+    let previews: Vec<Preview> =
+        if previews.is_empty() { meta.as_ref().map(|m| m.previews.clone()).unwrap_or_default() } else { previews.to_vec() };
 
     let orient = |d: wic::Decoded| {
         let o = meta_orientation.unwrap_or(d.orientation);
@@ -118,9 +100,7 @@ fn decode_still(path: &Path, previews: &[Preview], max_px: u32) -> io::Result<Rg
         }
     }
     // Last resort: the Shell already delivers the oriented thumbnail.
-    shell::thumbnail(path, max_px.min(1024))
-        .map(|img| fit_image(img, max_px))
-        .map_err(|_| first_error)
+    shell::thumbnail(path, max_px.min(1024)).map(|img| fit_image(img, max_px)).map_err(|_| first_error)
 }
 
 /// Range of a preview within the already-read content, validated.
@@ -137,13 +117,7 @@ fn preview_slice<'a>(bytes: &'a [u8], p: &Preview) -> Option<&'a [u8]> {
 /// disk again) and with the metadata already read from those bytes. For a RAW the embedded JPEG
 /// preview is tried first if it reaches the requested size: decoding the full RAW with the
 /// codec costs much more and adds nothing for a thumbnail.
-fn decode_still_bytes(
-    bytes: &[u8],
-    path: &Path,
-    kind: MediaKind,
-    meta: Option<&MediaMeta>,
-    max_px: u32,
-) -> io::Result<RgbImage> {
+fn decode_still_bytes(bytes: &[u8], path: &Path, kind: MediaKind, meta: Option<&MediaMeta>, max_px: u32) -> io::Result<RgbImage> {
     let meta_orientation = meta.and_then(|m| m.orientation);
     let declared = meta.and_then(|m| Some((m.width?, m.height?)));
     let previews: &[Preview] = meta.map(|m| m.previews.as_slice()).unwrap_or(&[]);
@@ -176,9 +150,7 @@ fn decode_still_bytes(
             return Ok(orient(d));
         }
     }
-    shell::thumbnail(path, max_px.min(1024))
-        .map(|img| fit_image(img, max_px))
-        .map_err(|_| first_error)
+    shell::thumbnail(path, max_px.min(1024)).map(|img| fit_image(img, max_px)).map_err(|_| first_error)
 }
 
 impl Platform for WinPlatform {
@@ -207,31 +179,16 @@ impl Platform for WinPlatform {
         tz::utc_to_local(unix_secs)
     }
 
-    fn thumbnail(
-        &self,
-        path: &Path,
-        kind: MediaKind,
-        previews: &[Preview],
-        out_jpeg: &Path,
-        max_px: u32,
-    ) -> io::Result<RgbImage> {
+    fn thumbnail(&self, path: &Path, kind: MediaKind, previews: &[Preview], out_jpeg: &Path, max_px: u32) -> io::Result<RgbImage> {
         let img = self.decode(path, kind, previews, max_px)?;
         wic::encode_jpeg(&img, out_jpeg, THUMB_QUALITY)?;
         Ok(img)
     }
 
-    fn decode(
-        &self,
-        path: &Path,
-        kind: MediaKind,
-        previews: &[Preview],
-        max_px: u32,
-    ) -> io::Result<RgbImage> {
+    fn decode(&self, path: &Path, kind: MediaKind, previews: &[Preview], max_px: u32) -> io::Result<RgbImage> {
         let (path, previews) = (path.to_path_buf(), previews.to_vec());
         with_timeout(DECODE_TIMEOUT, move || match kind {
-            MediaKind::Video => {
-                shell::thumbnail(&path, max_px.clamp(16, 1024)).map(|img| fit_image(img, max_px))
-            }
+            MediaKind::Video => shell::thumbnail(&path, max_px.clamp(16, 1024)).map(|img| fit_image(img, max_px)),
             MediaKind::Image | MediaKind::Raw => decode_still(&path, &previews, max_px),
         })
     }

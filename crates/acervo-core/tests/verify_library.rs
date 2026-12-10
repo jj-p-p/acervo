@@ -66,13 +66,9 @@ fn a_modified_file_and_a_missing_one_are_reported_and_left_alone() {
     let before = state(&env);
     let r = verify(&env, &not_cancelled());
     assert_eq!((r.total, r.checked, r.ok), (4, 4, 2));
-    let mut got: Vec<(String, VerifyIssue, bool)> =
-        r.problems.iter().map(|p| (p.rel_path.clone(), p.issue, p.companion)).collect();
+    let mut got: Vec<(String, VerifyIssue, bool)> = r.problems.iter().map(|p| (p.rel_path.clone(), p.issue, p.companion)).collect();
     got.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(
-        got,
-        vec![(B.to_string(), VerifyIssue::Mismatch, false), (XML.to_string(), VerifyIssue::Missing, true)]
-    );
+    assert_eq!(got, vec![(B.to_string(), VerifyIssue::Mismatch, false), (XML.to_string(), VerifyIssue::Missing, true)]);
     assert_eq!(state(&env), before, "no repara, no mueve, no borra: solo informa");
     assert_eq!(std::fs::read(env.lib.abs(B)).unwrap(), b"video UNO");
 }

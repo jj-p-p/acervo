@@ -8,21 +8,19 @@ use acervo_core::model::Hash32;
 use acervo_core::platform::FsOps;
 use windows::core::PCWSTR;
 use windows::Win32::Storage::FileSystem::{
-    DeleteFileW, GetDiskFreeSpaceExW, GetFileAttributesW, GetVolumeNameForVolumeMountPointW,
-    GetVolumePathNameW, MoveFileExW, SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN,
-    FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES, MOVEFILE_WRITE_THROUGH,
+    DeleteFileW, GetDiskFreeSpaceExW, GetFileAttributesW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW, MoveFileExW,
+    SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_FLAGS_AND_ATTRIBUTES, INVALID_FILE_ATTRIBUTES, MOVEFILE_WRITE_THROUGH,
 };
 
 use crate::util::{long_path, to_io, wide};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FileBasicInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION,
-    FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FileBasicInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Ioctl::{
-    PropertyStandardQuery, StorageDeviceSeekPenaltyProperty, DEVICE_SEEK_PENALTY_DESCRIPTOR,
-    IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_PROPERTY_QUERY,
+    PropertyStandardQuery, StorageDeviceSeekPenaltyProperty, DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY,
+    STORAGE_PROPERTY_QUERY,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 
@@ -44,15 +42,7 @@ impl VolumeHandle {
         }
         let w: Vec<u16> = dev.encode_utf16().chain(Some(0)).collect();
         let h = unsafe {
-            CreateFileW(
-                PCWSTR(w.as_ptr()),
-                0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                None,
-                OPEN_EXISTING,
-                FILE_FLAGS_AND_ATTRIBUTES(0),
-                None,
-            )
+            CreateFileW(PCWSTR(w.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None)
         }
         .map_err(to_io)?;
         Ok(Self(h))
@@ -86,9 +76,7 @@ fn disk_numbers(path: &Path) -> io::Result<Vec<u32>> {
     .map_err(to_io)?;
     let bytes: &[u8] = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast(), buf.len() * 8) };
     let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
-    let mut disks: Vec<u32> = (0..count.min(32))
-        .map(|i| u32::from_le_bytes(bytes[8 + i * 24..12 + i * 24].try_into().unwrap()))
-        .collect();
+    let mut disks: Vec<u32> = (0..count.min(32)).map(|i| u32::from_le_bytes(bytes[8 + i * 24..12 + i * 24].try_into().unwrap())).collect();
     disks.sort_unstable();
     disks.dedup();
     if disks.is_empty() {
@@ -184,9 +172,7 @@ fn nearest_existing(path: &Path) -> io::Result<PathBuf> {
         if cur.exists() {
             return Ok(cur.to_path_buf());
         }
-        cur = cur.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "ninguna carpeta de la ruta existe")
-        })?;
+        cur = cur.parent().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "ninguna carpeta de la ruta existe"))?;
     }
 }
 
@@ -237,8 +223,7 @@ pub fn set_hidden(path: &Path) -> io::Result<()> {
     if attrs == INVALID_FILE_ATTRIBUTES {
         return Err(io::Error::last_os_error());
     }
-    unsafe { SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attrs | FILE_ATTRIBUTE_HIDDEN.0)) }
-        .map_err(to_io)
+    unsafe { SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attrs | FILE_ATTRIBUTE_HIDDEN.0)) }.map_err(to_io)
 }
 
 impl FsOps for WinFs {
@@ -268,14 +253,7 @@ impl FsOps for WinFs {
         // Without MOVEFILE_REPLACE_EXISTING: fails if the destination exists. Without
         // MOVEFILE_COPY_ALLOWED: across volumes it fails (ERROR_NOT_SAME_DEVICE) instead of
         // copying and deleting the original on its own.
-        unsafe {
-            MoveFileExW(
-                PCWSTR(s.as_ptr()),
-                PCWSTR(d.as_ptr()),
-                MOVEFILE_WRITE_THROUGH,
-            )
-        }
-        .map_err(to_io)
+        unsafe { MoveFileExW(PCWSTR(s.as_ptr()), PCWSTR(d.as_ptr()), MOVEFILE_WRITE_THROUGH) }.map_err(to_io)
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
@@ -284,12 +262,8 @@ impl FsOps for WinFs {
         let meta = std::fs::symlink_metadata(path)?;
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if !meta.file_type().is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "solo se elimina un archivo regular (no carpetas ni enlaces)",
-            ));
+        if !meta.file_type().is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "solo se elimina un archivo regular (no carpetas ni enlaces)"));
         }
         let w = long_path(path)?;
         unsafe { DeleteFileW(PCWSTR(w.as_ptr())) }.map_err(to_io)
@@ -305,15 +279,10 @@ impl FsOps for WinFs {
 
     fn free_space(&self, path: &Path) -> io::Result<u64> {
         let existing = nearest_existing(path)?;
-        let dir = if existing.is_dir() {
-            existing
-        } else {
-            existing.parent().map(Path::to_path_buf).unwrap_or(existing)
-        };
+        let dir = if existing.is_dir() { existing } else { existing.parent().map(Path::to_path_buf).unwrap_or(existing) };
         let w = wide(dir.as_os_str());
         let mut free = 0u64;
-        unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), None, None) }
-            .map_err(to_io)?;
+        unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), None, None) }.map_err(to_io)?;
         Ok(free)
     }
 
@@ -333,10 +302,7 @@ impl FsOps for WinFs {
         use std::io::Read;
         use std::os::windows::fs::OpenOptionsExt;
         // Sequential read: the system reads ahead in large blocks.
-        let mut f = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN.0)
-            .open(path)?;
+        let mut f = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_SEQUENTIAL_SCAN.0).open(path)?;
         let len = f.metadata()?.len();
         let mut buf = Vec::with_capacity(len.min(acervo_core::pipeline::READ_ONCE_MAX) as usize);
         f.read_to_end(&mut buf)?;

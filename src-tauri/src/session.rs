@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use acervo_core::db::{fmt_capture, kind_str};
 use acervo_core::model::{
-    Analyzed, Category, DateSource, DateTime, ExclusionReason, ImportMode, LibraryIndex, Plan, PlanAction,
-    PlanDecisions, PlanSummary, RetentionPolicy,
+    Analyzed, Category, DateSource, DateTime, ExclusionReason, ImportMode, LibraryIndex, Plan, PlanAction, PlanDecisions, PlanSummary,
+    RetentionPolicy,
 };
 use acervo_core::pipeline::Analysis;
 use acervo_core::plan::{self, PlanInput};
@@ -164,18 +164,8 @@ impl ImportSession {
         for (i, a) in analysis.analyzed.iter().enumerate() {
             by_hash.entry(a.hash).or_insert(i);
         }
-        let mut s = Self {
-            sources,
-            mode,
-            analysis,
-            library,
-            decisions,
-            plan: Plan::default(),
-            utc_to_local,
-            now_unix,
-            owner: None,
-            by_hash,
-        };
+        let mut s =
+            Self { sources, mode, analysis, library, decisions, plan: Plan::default(), utc_to_local, now_unix, owner: None, by_hash };
         s.replan();
         s
     }
@@ -320,20 +310,12 @@ impl ImportSession {
             .map(|e| {
                 let a = &self.analysis.analyzed[e.source_index];
                 let (dest, capture, date_source, reason, keeper) = match &e.action {
-                    PlanAction::Import { dest_rel, date, .. } => (
-                        Some(dest_rel.clone()),
-                        date.map(|d| fmt_capture(&d.dt)),
-                        date.map(|d| d.source),
-                        None,
-                        None,
-                    ),
-                    PlanAction::Companion { dest_rel, primary, .. } => (
-                        Some(dest_rel.clone()),
-                        None,
-                        None,
-                        None,
-                        self.plan.entries.get(*primary).map(|p| p.source.display().to_string()),
-                    ),
+                    PlanAction::Import { dest_rel, date, .. } => {
+                        (Some(dest_rel.clone()), date.map(|d| fmt_capture(&d.dt)), date.map(|d| d.source), None, None)
+                    }
+                    PlanAction::Companion { dest_rel, primary, .. } => {
+                        (Some(dest_rel.clone()), None, None, None, self.plan.entries.get(*primary).map(|p| p.source.display().to_string()))
+                    }
                     PlanAction::Exclude { reason, keeper, library_item } => (
                         None,
                         self.capture_of(e.source_index),
@@ -346,9 +328,7 @@ impl ImportSession {
                     ),
                 };
                 let suggestion = match (&e.action, a.file.mtime) {
-                    (PlanAction::Import { category: Category::Undated, .. }, Some(m)) => {
-                        Some(fmt_capture(&(self.utc_to_local)(m)))
-                    }
+                    (PlanAction::Import { category: Category::Undated, .. }, Some(m)) => Some(fmt_capture(&(self.utc_to_local)(m))),
                     _ => None,
                 };
                 PlanRow {
@@ -489,11 +469,7 @@ impl ImportSession {
     }
 
     fn kept_in_plan(&self, index: usize) -> Option<bool> {
-        self.plan
-            .entries
-            .iter()
-            .find(|e| e.source_index == index)
-            .map(|e| matches!(e.action, PlanAction::Import { .. }))
+        self.plan.entries.iter().find(|e| e.source_index == index).map(|e| matches!(e.action, PlanAction::Import { .. }))
     }
 
     /// Manual decision on a version: `Some(true)` keep, `Some(false)` clone, `None`

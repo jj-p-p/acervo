@@ -38,7 +38,12 @@ impl Pools {
     }
 
     /// Serves the request in the pool it belongs to. It always responds: a panic is a 500.
-    pub fn dispatch(&self, state: std::sync::Arc<AppState>, req: Request<Vec<u8>>, respond: impl FnOnce(Response<Vec<u8>>) + Send + 'static) {
+    pub fn dispatch(
+        &self,
+        state: std::sync::Arc<AppState>,
+        req: Request<Vec<u8>>,
+        respond: impl FnOnce(Response<Vec<u8>>) + Send + 'static,
+    ) {
         let media = matches!(parse_route(req.uri().path()), Some(Route::Preview(_) | Route::Full(_) | Route::Face(_)));
         let job = Box::new(move || {
             let resp = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&state, &req)))
@@ -97,9 +102,7 @@ pub(crate) fn item(state: &AppState, id: i64) -> Option<(PathBuf, MediaKind, Has
     let row: Option<(String, String, Vec<u8>)> = lib
         .db()
         .conn()
-        .query_row("SELECT rel_path, kind, hash FROM items WHERE id = ?1 AND pending = 0", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+        .query_row("SELECT rel_path, kind, hash FROM items WHERE id = ?1 AND pending = 0", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()
         .ok()?;
     let (rel, kind, hash) = row?;
@@ -113,9 +116,7 @@ fn file_with_hash(state: &AppState, hash: &Hash32) -> Option<(PathBuf, MediaKind
         let row: Option<(String, String)> = lib
             .db()
             .conn()
-            .query_row("SELECT rel_path, kind FROM items WHERE hash = ?1 LIMIT 1", [hash.0.to_vec()], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row("SELECT rel_path, kind FROM items WHERE hash = ?1 LIMIT 1", [hash.0.to_vec()], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()
             .ok()?;
         if let Some((rel, kind)) = row {

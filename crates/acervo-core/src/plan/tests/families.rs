@@ -32,18 +32,11 @@ fn family() -> Vec<Analyzed> {
     ]
 }
 
-use KeepRule::{AsExtra, Always, Never};
+use KeepRule::{Always, AsExtra, Never};
 use VersionKind::{CameraJpeg, Export as Exp, Raw, Resized as Res};
 
 fn policy(priority: [VersionKind; 4], rules: [KeepRule; 4], max_extras: Option<u32>) -> RetentionPolicy {
-    RetentionPolicy {
-        priority: priority.to_vec(),
-        raw: rules[0],
-        camera_jpeg: rules[1],
-        export: rules[2],
-        resized: rules[3],
-        max_extras,
-    }
+    RetentionPolicy { priority: priority.to_vec(), raw: rules[0], camera_jpeg: rules[1], export: rules[2], resized: rules[3], max_extras }
 }
 
 const STD: [VersionKind; 4] = [Raw, CameraJpeg, Exp, Res];
@@ -92,10 +85,7 @@ fn outcomes(p: &Plan) -> [String; 4] {
 #[test]
 fn preset_only_the_best() {
     let p = run(only_best());
-    assert_eq!(
-        outcomes(&p),
-        [format!("{S}.arw"), format!("RawTwin -> {RAW}"), format!("Export -> {RAW}"), format!("Export -> {RAW}")]
-    );
+    assert_eq!(outcomes(&p), [format!("{S}.arw"), format!("RawTwin -> {RAW}"), format!("Export -> {RAW}"), format!("Export -> {RAW}")]);
     assert_eq!(p.summary.raw_twins, 1);
     assert_eq!(p.summary.exports, 2);
     let clone_bytes: u64 = family()[1..].iter().map(|a| a.file.size).sum();
@@ -177,7 +167,10 @@ fn force_clone_never_leaves_a_family_without_versions() {
         d.policy = raw_plus_jpg();
         d.force_clone.insert(0);
     });
-    assert_eq!(outcomes(&p), [format!("RawDiscarded -> {JPG}"), format!("{S}.jpg"), format!("Export -> {JPG}"), format!("Export -> {JPG}")]);
+    assert_eq!(
+        outcomes(&p),
+        [format!("RawDiscarded -> {JPG}"), format!("{S}.jpg"), format!("Export -> {JPG}"), format!("Export -> {JPG}")]
+    );
 }
 
 #[test]
@@ -246,7 +239,9 @@ fn identical_copies_of_members_are_duplicates_and_belong_to_the_family() {
 
 #[test]
 fn burst_of_three_camera_originals_has_no_clones() {
-    let shot = |path: &str, c: u32, h: u64| sw(px(visual(exif(file(path, c), d0(), Some("SONY"), Some("ILCE-6000")), h, 6000, 4000), 6000, 4000), CAM);
+    let shot = |path: &str, c: u32, h: u64| {
+        sw(px(visual(exif(file(path, c), d0(), Some("SONY"), Some("ILCE-6000")), h, 6000, 4000), 6000, 4000), CAM)
+    };
     let an = vec![shot("C:/b/DSC1.JPG", 1, H), shot("C:/b/DSC2.JPG", 2, H ^ 1), shot("C:/b/DSC3.JPG", 3, H ^ 2)];
     let p = plan(&an);
     for s in ["C:/b/DSC1.JPG", "C:/b/DSC2.JPG", "C:/b/DSC3.JPG"] {
@@ -270,7 +265,9 @@ fn whatsapp_copy_of_a_large_jpg_is_resized() {
 
 #[test]
 fn whatsapp_copy_of_a_burst_frame_matches_two_masters_and_is_kept() {
-    let shot = |path: &str, c: u32, h: u64| sw(px(visual(exif(file(path, c), d0(), Some("SONY"), Some("ILCE-6000")), h, 6000, 4000), 6000, 4000), CAM);
+    let shot = |path: &str, c: u32, h: u64| {
+        sw(px(visual(exif(file(path, c), d0(), Some("SONY"), Some("ILCE-6000")), h, 6000, 4000), 6000, 4000), CAM)
+    };
     let wa = px(visual(file("C:/wa/IMG-WA0001.jpg", 9), H ^ 0b10, 1600, 1067), 1600, 1067);
     let p = plan(&[shot("C:/b/DSC1.JPG", 1, H), shot("C:/b/DSC2.JPG", 2, H ^ 1), wa]);
     assert!(matches!(entry(&p, "C:/wa/IMG-WA0001.jpg").action, PlanAction::Import { .. }));
@@ -317,7 +314,8 @@ fn cam_jpg(path: &str, c: u32, h: u64, w: u32, hh: u32) -> Analyzed {
 #[test]
 fn export_and_resized_distance_bounds() {
     let m = || cam_jpg("C:/cam/A.JPG", 1, H, 6000, 4000);
-    let exp = |h: u64| sw(px(visual(exif(file("C:/e/x.jpg", 2), d0(), Some("SONY"), Some("ILCE-6000")), h, 3000, 2000), 3000, 2000), "GIMP 2.10");
+    let exp =
+        |h: u64| sw(px(visual(exif(file("C:/e/x.jpg", 2), d0(), Some("SONY"), Some("ILCE-6000")), h, 3000, 2000), 3000, 2000), "GIMP 2.10");
     assert_eq!(outcome(&plan(&[m(), exp(H ^ 0xFFF)]), "C:/e/x.jpg"), "Export -> C:/cam/A.JPG");
     assert!(matches!(entry(&plan(&[m(), exp(H ^ 0x1FFF)]), "C:/e/x.jpg").action, PlanAction::Import { .. }));
     let wa = |h: u64| px(visual(file("C:/wa/y.jpg", 3), h, 1600, 1067), 1600, 1067);
@@ -328,7 +326,9 @@ fn export_and_resized_distance_bounds() {
 
 #[test]
 fn two_edits_without_a_camera_original_are_not_clones_of_each_other() {
-    let ed = |path: &str, c: u32, s: &str| sw(px(visual(exif(file(path, c), d0(), Some("SONY"), Some("ILCE-6000")), H, 6000, 4000), 6000, 4000), s);
+    let ed = |path: &str, c: u32, s: &str| {
+        sw(px(visual(exif(file(path, c), d0(), Some("SONY"), Some("ILCE-6000")), H, 6000, 4000), 6000, 4000), s)
+    };
     let p = plan(&[ed("C:/a/x.jpg", 1, "Adobe Lightroom"), ed("C:/b/y.jpg", 2, "Snapseed 2.0")]);
     assert!(matches!(entry(&p, "C:/a/x.jpg").action, PlanAction::Import { .. }));
     assert!(matches!(entry(&p, "C:/b/y.jpg").action, PlanAction::Import { .. }));
@@ -412,8 +412,7 @@ fn retention_matches_the_interface_cases() {
                 d.forced_masters.insert(m);
             }
         });
-        let kept: Vec<usize> =
-            (0..4).filter(|&i| matches!(entry(&p, srcs[i]).action, PlanAction::Import { .. })).collect();
+        let kept: Vec<usize> = (0..4).filter(|&i| matches!(entry(&p, srcs[i]).action, PlanAction::Import { .. })).collect();
         assert_eq!(kept, c.kept, "{}", c.name);
         let master = (0..4).find(|&i| entry(&p, srcs[i]).family.is_some_and(|f| f.master));
         assert_eq!(master, Some(c.master), "{}", c.name);

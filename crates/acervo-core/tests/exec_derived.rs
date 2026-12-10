@@ -31,7 +31,12 @@ fn count(env: &Env, sql: &str) -> i64 {
 fn library_with_video(env: &Env) -> (i64, i64) {
     let mut b = PlanBuilder::default();
     let mp4 = env.file("C0001.MP4", b"video original de 2021");
-    b.import(analyzed(&mp4, MediaKind::Video, Some(video_meta(Some(dt(2021, 7, 1, 23, 30, 0))))), VIDEO, Category::Dated, Some(dt(2021, 7, 1, 23, 30, 0)));
+    b.import(
+        analyzed(&mp4, MediaKind::Video, Some(video_meta(Some(dt(2021, 7, 1, 23, 30, 0))))),
+        VIDEO,
+        Category::Dated,
+        Some(dt(2021, 7, 1, 23, 30, 0)),
+    );
     let rep = run(env, &b, ImportMode::Copy, &StdFs);
     let id = id_of(env, VIDEO);
     let conn = env.lib.db().conn();

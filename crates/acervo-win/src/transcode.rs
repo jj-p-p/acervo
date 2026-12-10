@@ -141,9 +141,9 @@ pub(crate) fn with_timeout_in<T: Send + 'static>(
     what: &'static str,
     f: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    let slot = limit.acquire(timeout).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::TimedOut, "hay demasiados trabajos de video en curso; espera a que terminen")
-    })?;
+    let slot = limit
+        .acquire(timeout)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "hay demasiados trabajos de video en curso; espera a que terminen"))?;
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new().name(format!("acervo-{what}")).spawn(move || {
         let _slot = slot;
@@ -152,10 +152,7 @@ pub(crate) fn with_timeout_in<T: Send + 'static>(
     })?;
     match rx.recv_timeout(timeout) {
         Ok(r) => r,
-        Err(_) => Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!("Windows tardó más de {} s en leer el video", timeout.as_secs()),
-        )),
+        Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, format!("Windows tardó más de {} s en leer el video", timeout.as_secs()))),
     }
 }
 
@@ -213,8 +210,7 @@ pub fn video_codec(subtype: &GUID) -> VideoCodec {
     if s == MFVideoFormat_AV1 {
         return VideoCodec::Av1;
     }
-    if [MFVideoFormat_DVSD, MFVideoFormat_DV25, MFVideoFormat_DV50, MFVideoFormat_DVH1, MFVideoFormat_DVHD, MFVideoFormat_DVSL]
-        .contains(&s)
+    if [MFVideoFormat_DVSD, MFVideoFormat_DV25, MFVideoFormat_DV50, MFVideoFormat_DVH1, MFVideoFormat_DVHD, MFVideoFormat_DVSL].contains(&s)
     {
         return VideoCodec::Dv;
     }
@@ -695,7 +691,14 @@ fn run(
         let mut sample: Option<IMFSample> = None;
         streaming(
             unsafe {
-                p.reader.ReadSample(MF_SOURCE_READER_ANY_STREAM.0 as u32, 0, Some(&mut index), Some(&mut flags), Some(&mut ts), Some(&mut sample))
+                p.reader.ReadSample(
+                    MF_SOURCE_READER_ANY_STREAM.0 as u32,
+                    0,
+                    Some(&mut index),
+                    Some(&mut flags),
+                    Some(&mut ts),
+                    Some(&mut sample),
+                )
             },
             "lectura del video",
         )?;
@@ -703,11 +706,20 @@ fn run(
             return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::InvalidData, "el video está dañado") });
         }
         let is_video = index == p.v_index;
-        let out_stream = if is_video { Some(w.video) } else if Some(index) == p.a_index { w.audio } else { None };
+        let out_stream = if is_video {
+            Some(w.video)
+        } else if Some(index) == p.a_index {
+            w.audio
+        } else {
+            None
+        };
         if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 && is_video {
             let cur = streaming(unsafe { p.reader.GetCurrentMediaType(index) }, "tipo de video")?;
             if hi_lo(unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0)) != (p.dw, p.dh) {
-                return Err(Failure { setup: false, error: io::Error::new(io::ErrorKind::Unsupported, "el video cambia de tamaño a mitad") });
+                return Err(Failure {
+                    setup: false,
+                    error: io::Error::new(io::ErrorKind::Unsupported, "el video cambia de tamaño a mitad"),
+                });
             }
         }
         if let (Some(s), Some(out)) = (sample, out_stream) {
@@ -762,7 +774,8 @@ fn run(
 
 fn transcode_now(src: &Path, dst: &Path, opts: TranscodeOptions, cancel: &AtomicBool, tick: &dyn Fn(f64)) -> io::Result<TranscodeReport> {
     let _mf = MfSession::start()?;
-    let attempts: &[(bool, bool)] = if opts.hardware { &[(true, true), (false, true), (false, false)] } else { &[(false, true), (false, false)] };
+    let attempts: &[(bool, bool)] =
+        if opts.hardware { &[(true, true), (false, true), (false, false)] } else { &[(false, true), (false, false)] };
     let mut last = io::Error::other("sin intentos");
     for &(hw, audio) in attempts {
         let _ = std::fs::remove_file(dst);

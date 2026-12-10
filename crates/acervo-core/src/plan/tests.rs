@@ -46,8 +46,7 @@ fn exif(mut a: Analyzed, d: DateTime, make: Option<&str>, model: Option<&str>) -
 }
 
 fn video_time(mut a: Analyzed, d: DateTime, origin: TimeOrigin) -> Analyzed {
-    a.meta.as_mut().unwrap().capture =
-        Some(Timestamp { dt: d, basis: TimeBasis::Local, offset_minutes: None, subsec_ms: None, origin });
+    a.meta.as_mut().unwrap().capture = Some(Timestamp { dt: d, basis: TimeBasis::Local, offset_minutes: None, subsec_ms: None, origin });
     a
 }
 
@@ -451,20 +450,12 @@ fn sony_xml_follows_its_video() {
 
 #[test]
 fn companion_of_excluded_primary_stays_out_with_its_own_reason() {
-    let an = vec![
-        file("C:/a/C0001.MP4", 1),
-        file("C:/a/C0001M01.XML", 5),
-        file("C:/b/C0001.MP4", 1),
-        file("C:/b/C0001M01.XML", 6),
-    ];
+    let an = vec![file("C:/a/C0001.MP4", 1), file("C:/a/C0001M01.XML", 5), file("C:/b/C0001.MP4", 1), file("C:/b/C0001M01.XML", 6)];
     let p = plan(&an);
     assert_eq!(excluded(&p, "C:/b/C0001.MP4"), (ExclusionReason::Duplicate, Some("C:/a/C0001.MP4".into()), None));
     // Review, finding 3: the companion does not inherit the clone class (never proposed for
     // deletion); it is left out with its own reason and points to its primary.
-    assert_eq!(
-        excluded(&p, "C:/b/C0001M01.XML"),
-        (ExclusionReason::CompanionOfExcluded, Some("C:/b/C0001.MP4".into()), None)
-    );
+    assert_eq!(excluded(&p, "C:/b/C0001M01.XML"), (ExclusionReason::CompanionOfExcluded, Some("C:/b/C0001.MP4".into()), None));
     assert!(matches!(entry(&p, "C:/a/C0001M01.XML").action, PlanAction::Companion { .. }));
     // Excluded companions do not count as media duplicates.
     assert_eq!(p.summary.duplicates, 1);
@@ -628,12 +619,8 @@ fn summary_counts_everything() {
     assert_eq!(s.images, 2);
     assert_eq!(s.videos, 1);
     assert_eq!(s.other_files, 11);
-    let bytes: u64 = p
-        .entries
-        .iter()
-        .filter(|e| matches!(e.action, PlanAction::Import { .. } | PlanAction::Companion { .. }))
-        .map(|e| e.size)
-        .sum();
+    let bytes: u64 =
+        p.entries.iter().filter(|e| matches!(e.action, PlanAction::Import { .. } | PlanAction::Companion { .. })).map(|e| e.size).sum();
     assert_eq!(s.to_import_bytes, bytes);
 }
 

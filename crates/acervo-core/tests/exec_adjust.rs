@@ -24,7 +24,12 @@ fn shift_renames_item_companion_and_sidecar_and_undo_restores() {
     let mut b = PlanBuilder::default();
     let mp4 = env.file("C0001.MP4", b"video");
     let xml = env.file("C0001M01.XML", b"<xml/>");
-    let v = b.import(analyzed(&mp4, MediaKind::Video, None), "2021/07/2021-07-01 23.30.00.mp4", Category::Dated, Some(dt(2021, 7, 1, 23, 30, 0)));
+    let v = b.import(
+        analyzed(&mp4, MediaKind::Video, None),
+        "2021/07/2021-07-01 23.30.00.mp4",
+        Category::Dated,
+        Some(dt(2021, 7, 1, 23, 30, 0)),
+    );
     b.companion(companion(&xml, CompanionKind::SonyXml), v, CompanionKind::SonyXml, "2021/07/2021-07-01 23.30.00.xml");
     run(&env, &b, ImportMode::Copy, &StdFs);
     let id = id_of(&env, "2021/07/2021-07-01 23.30.00.mp4");
@@ -144,7 +149,12 @@ fn screenshots_stay_in_capturas() {
     let env = Env::new();
     let mut b = PlanBuilder::default();
     let f = env.file("Screenshot_1.png", b"png");
-    b.import(analyzed(&f, MediaKind::Image, None), "Capturas/2020/01/2020-01-01 10.00.00.png", Category::Screenshot, Some(dt(2020, 1, 1, 10, 0, 0)));
+    b.import(
+        analyzed(&f, MediaKind::Image, None),
+        "Capturas/2020/01/2020-01-01 10.00.00.png",
+        Category::Screenshot,
+        Some(dt(2020, 1, 1, 10, 0, 0)),
+    );
     run(&env, &b, ImportMode::Copy, &StdFs);
     let id = id_of(&env, "Capturas/2020/01/2020-01-01 10.00.00.png");
     adjust_dates(&env.lib, &[id], &DateAdjustment::Shift { seconds: -86_400 * 40 }, &StdFs).unwrap();
@@ -158,7 +168,8 @@ fn a_foreign_xmp_companion_is_renamed_but_never_rewritten() {
     let raw = env.file("DSC1.ARW", b"raw");
     let lr = b"<x:xmpmeta><rdf:Description crs:Exposure2012=\"+1.0\"/></x:xmpmeta>";
     let xmp = env.file("DSC1.xmp", lr);
-    let r = b.import(analyzed(&raw, MediaKind::Raw, None), "2019/03/2019-03-12 10.00.00.arw", Category::Dated, Some(dt(2019, 3, 12, 10, 0, 0)));
+    let r =
+        b.import(analyzed(&raw, MediaKind::Raw, None), "2019/03/2019-03-12 10.00.00.arw", Category::Dated, Some(dt(2019, 3, 12, 10, 0, 0)));
     b.companion(companion(&xmp, CompanionKind::Xmp), r, CompanionKind::Xmp, "2019/03/2019-03-12 10.00.00.xmp");
     run(&env, &b, ImportMode::Copy, &StdFs);
     let id = id_of(&env, "2019/03/2019-03-12 10.00.00.arw");
@@ -340,7 +351,12 @@ fn a_journal_path_that_escapes_the_library_is_refused_on_undo_and_recovery() {
     let env = Env::new();
     let mut b = PlanBuilder::default();
     let mp4 = env.file("C0001.MP4", b"video");
-    let v = b.import(analyzed(&mp4, MediaKind::Video, None), "2021/07/2021-07-01 23.30.00.mp4", Category::Dated, Some(dt(2021, 7, 1, 23, 30, 0)));
+    let v = b.import(
+        analyzed(&mp4, MediaKind::Video, None),
+        "2021/07/2021-07-01 23.30.00.mp4",
+        Category::Dated,
+        Some(dt(2021, 7, 1, 23, 30, 0)),
+    );
     let _ = v;
     run(&env, &b, ImportMode::Copy, &StdFs);
     let id = id_of(&env, "2021/07/2021-07-01 23.30.00.mp4");
@@ -351,10 +367,7 @@ fn a_journal_path_that_escapes_the_library_is_refused_on_undo_and_recovery() {
     {
         let conn = env.lib.db().conn();
         let n = conn
-            .execute(
-                "UPDATE ops SET src = ?1 WHERE batch_id = ?2 AND kind = 'rename'",
-                rusqlite::params!["..\\escape.mp4", rep.batch_id],
-            )
+            .execute("UPDATE ops SET src = ?1 WHERE batch_id = ?2 AND kind = 'rename'", rusqlite::params!["..\\escape.mp4", rep.batch_id])
             .unwrap();
         assert!(n >= 1);
     }

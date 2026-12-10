@@ -172,9 +172,7 @@ fn run(src: &Path, dst: &Path, opts: EnhanceOptions, caps: &EnhanceCaps) -> std:
     let s = probe_source(src, PROBE_TIMEOUT).unwrap();
     let p = plan(&s, caps, &opts).unwrap();
     let (src, dst) = (src.to_path_buf(), dst.to_path_buf());
-    within(TEST_TIMEOUT, move || {
-        enhance(&src, &dst, &p, EnhanceRunOptions::default(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {}))
-    })
+    within(TEST_TIMEOUT, move || enhance(&src, &dst, &p, EnhanceRunOptions::default(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {})))
 }
 
 #[test]
@@ -290,12 +288,22 @@ fn garbage_fails_fast_without_output() {
     std::fs::write(&src, vec![0x5Au8; 50_000]).unwrap();
     assert!(probe_source(&src, PROBE_TIMEOUT).is_err());
     // Even if a plan is forced, the conversion fails fast.
-    let fake = acervo_core::enhance::EnhanceSource { width: 320, height: 240, par_num: 1, par_den: 1, fps_num: 25, fps_den: 1, ..Default::default() };
+    let fake = acervo_core::enhance::EnhanceSource {
+        width: 320,
+        height: 240,
+        par_num: 1,
+        par_den: 1,
+        fps_num: 25,
+        fps_den: 1,
+        ..Default::default()
+    };
     let p = plan(&fake, &c, &EnhanceOptions::default()).unwrap();
     let dst = dir.path().join("salida.mp4");
     let (s2, d2) = (src.clone(), dst.clone());
     let started = Instant::now();
-    let r = within(TEST_TIMEOUT, move || enhance(&s2, &d2, &p, EnhanceRunOptions::default(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {})));
+    let r = within(TEST_TIMEOUT, move || {
+        enhance(&s2, &d2, &p, EnhanceRunOptions::default(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {}))
+    });
     assert!(r.is_err());
     assert!(started.elapsed() < Duration::from_secs(30));
     assert!(!dst.exists());
@@ -499,7 +507,8 @@ fn enhanced_video_is_stored_as_a_version_and_undo_removes_it() {
         enhance(&src, &partial, &p, EnhanceRunOptions::default(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {}))
     })
     .unwrap();
-    let item = commit(&lib, &StdFs, &res, GeneratedMeta { width: r.width, height: r.height, duration_ms: r.duration_100ns / 10_000 }).unwrap();
+    let item =
+        commit(&lib, &StdFs, &res, GeneratedMeta { width: r.width, height: r.height, duration_ms: r.duration_100ns / 10_000 }).unwrap();
     finish_batch(&lib, batch).unwrap();
     assert_eq!(res.rel, "2008/05/2008-05-10 14.00.00 (mejorada).mp4");
     let out = probe(&lib.abs(&res.rel), PROBE_TIMEOUT).unwrap();

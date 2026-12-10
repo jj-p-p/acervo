@@ -10,11 +10,9 @@ use acervo_core::model::RgbImage;
 use windows::core::{w, Interface, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
-    IWICBitmapDecoder, IWICBitmapFrameDecode, IWICBitmapSource, IWICBitmapSourceTransform,
-    IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
-    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICBitmapTransformRotate0,
-    WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR, IWICBitmapDecoder, IWICBitmapFrameDecode,
+    IWICBitmapSource, IWICBitmapSourceTransform, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
+    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICBitmapTransformRotate0, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPBAG2, PROPVARIANT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
@@ -46,8 +44,7 @@ fn factory() -> io::Result<IWICImagingFactory> {
             return Ok(existing.clone());
         }
         let created: IWICImagingFactory =
-            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
-                .map_err(to_io)?;
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.map_err(to_io)?;
         *f.borrow_mut() = Some(created.clone());
         Ok(created)
     })
@@ -60,10 +57,7 @@ pub fn fit(w: u32, h: u32, max_px: u32) -> (u32, u32) {
         return (w.max(1), h.max(1));
     }
     let s = max_px as f64 / longest as f64;
-    (
-        ((w as f64 * s).round() as u32).max(1),
-        ((h as f64 * s).round() as u32).max(1),
-    )
+    (((w as f64 * s).round() as u32).max(1), ((h as f64 * s).round() as u32).max(1))
 }
 
 /// BGR with rows of `stride` bytes → packed RGB.
@@ -75,11 +69,7 @@ fn bgr_to_rgb(buf: &[u8], w: u32, h: u32, stride: usize) -> RgbImage {
             data.extend_from_slice(&[p[2], p[1], p[0]]);
         }
     }
-    RgbImage {
-        width: w,
-        height: h,
-        data,
-    }
+    RgbImage { width: w, height: h, data }
 }
 
 fn stride_for(w: u32) -> usize {
@@ -92,18 +82,11 @@ fn read_orientation(frame: &IWICBitmapFrameDecode) -> u16 {
             return 1;
         };
         let mut pv = PROPVARIANT::default();
-        if reader
-            .GetMetadataByName(w!("System.Photo.Orientation"), &mut pv)
-            .is_err()
-        {
+        if reader.GetMetadataByName(w!("System.Photo.Orientation"), &mut pv).is_err() {
             return 1;
         }
         let inner = &pv.Anonymous.Anonymous;
-        let value = if inner.vt == VT_UI2 {
-            inner.Anonymous.uiVal
-        } else {
-            1
-        };
+        let value = if inner.vt == VT_UI2 { inner.Anonymous.uiVal } else { 1 };
         let _ = PropVariantClear(&mut pv);
         if (1..=8).contains(&value) {
             value
@@ -117,21 +100,13 @@ fn read_orientation(frame: &IWICBitmapFrameDecode) -> u16 {
 fn copy_bgr(f: &IWICImagingFactory, source: &IWICBitmapSource) -> io::Result<RgbImage> {
     unsafe {
         let conv = f.CreateFormatConverter().map_err(to_io)?;
-        conv.Initialize(
-            source,
-            &GUID_WICPixelFormat24bppBGR,
-            WICBitmapDitherTypeNone,
-            None,
-            0.0,
-            WICBitmapPaletteTypeCustom,
-        )
-        .map_err(to_io)?;
+        conv.Initialize(source, &GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)
+            .map_err(to_io)?;
         let (mut w, mut h) = (0u32, 0u32);
         conv.GetSize(&mut w, &mut h).map_err(to_io)?;
         let stride = stride_for(w);
         let mut buf = vec![0u8; stride * h as usize];
-        conv.CopyPixels(std::ptr::null(), stride as u32, &mut buf)
-            .map_err(to_io)?;
+        conv.CopyPixels(std::ptr::null(), stride as u32, &mut buf).map_err(to_io)?;
         Ok(bgr_to_rgb(&buf, w, h, stride))
     }
 }
@@ -140,22 +115,14 @@ fn copy_bgr(f: &IWICImagingFactory, source: &IWICBitmapSource) -> io::Result<Rgb
 /// scale by itself (`IWICBitmapSourceTransform`, e.g. JPEG in the DCT domain) it is used
 /// to avoid decoding the full resolution, and the rest is finished with an area
 /// average. Otherwise, WIC's Fant scaler.
-fn decode_frame(
-    f: &IWICImagingFactory,
-    decoder: &IWICBitmapDecoder,
-    max_px: u32,
-    max_pixels: u64,
-) -> io::Result<Decoded> {
+fn decode_frame(f: &IWICImagingFactory, decoder: &IWICBitmapDecoder, max_px: u32, max_pixels: u64) -> io::Result<Decoded> {
     unsafe {
         let frame = decoder.GetFrame(0).map_err(to_io)?;
         let orientation = read_orientation(&frame);
         let (mut w, mut h) = (0u32, 0u32);
         frame.GetSize(&mut w, &mut h).map_err(to_io)?;
         if w == 0 || h == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "imagen sin dimensiones",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "imagen sin dimensiones"));
         }
         let (tw, th) = fit(w, h, max_px);
 
@@ -174,33 +141,16 @@ fn decode_frame(
                 {
                     let stride = stride_for(cw);
                     let mut buf = vec![0u8; stride * ch as usize];
-                    if st
-                        .CopyPixels(
-                            std::ptr::null(),
-                            cw,
-                            ch,
-                            &fmt,
-                            WICBitmapTransformRotate0,
-                            stride as u32,
-                            &mut buf,
-                        )
-                        .is_ok()
-                    {
+                    if st.CopyPixels(std::ptr::null(), cw, ch, &fmt, WICBitmapTransformRotate0, stride as u32, &mut buf).is_ok() {
                         let mid = bgr_to_rgb(&buf, cw, ch, stride);
-                        let image = if (cw, ch) == (tw, th) {
-                            mid
-                        } else {
-                            resize(&mid, tw, th)
-                        };
+                        let image = if (cw, ch) == (tw, th) { mid } else { resize(&mid, tw, th) };
                         return Ok(Decoded { image, orientation });
                     }
                 }
             }
             check_budget(w, h, max_pixels)?;
             let scaler = f.CreateBitmapScaler().map_err(to_io)?;
-            scaler
-                .Initialize(&frame, tw, th, WICBitmapInterpolationModeFant)
-                .map_err(to_io)?;
+            scaler.Initialize(&frame, tw, th, WICBitmapInterpolationModeFant).map_err(to_io)?;
             let image = copy_bgr(f, &scaler.cast::<IWICBitmapSource>().map_err(to_io)?)?;
             return Ok(Decoded { image, orientation });
         }
@@ -212,10 +162,7 @@ fn decode_frame(
 
 fn check_budget(w: u32, h: u32, max_pixels: u64) -> io::Result<()> {
     if w as u64 * h as u64 > max_pixels {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("imagen demasiado grande para decodificarla entera ({w}x{h})"),
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("imagen demasiado grande para decodificarla entera ({w}x{h})")));
     }
     Ok(())
 }
@@ -224,15 +171,8 @@ fn check_budget(w: u32, h: u32, max_pixels: u64) -> io::Result<()> {
 pub fn decode_file(path: &Path, max_px: u32) -> io::Result<Decoded> {
     let f = factory()?;
     let p = long_path(path)?;
-    let decoder = unsafe {
-        f.CreateDecoderFromFilename(
-            PCWSTR(p.as_ptr()),
-            None,
-            GENERIC_READ,
-            WICDecodeMetadataCacheOnDemand,
-        )
-    }
-    .map_err(to_io)?;
+    let decoder =
+        unsafe { f.CreateDecoderFromFilename(PCWSTR(p.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand) }.map_err(to_io)?;
     decode_frame(&f, &decoder, max_px, MAX_DECODE_PIXELS)
 }
 
@@ -248,9 +188,7 @@ pub fn decode_memory_limited(bytes: &[u8], max_px: u32, max_pixels: u64) -> io::
         let stream = f.CreateStream().map_err(to_io)?;
         // `bytes` outlives the decoder: it is released on leaving the function.
         stream.InitializeFromMemory(bytes).map_err(to_io)?;
-        let decoder = f
-            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
-            .map_err(to_io)?;
+        let decoder = f.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).map_err(to_io)?;
         decode_frame(&f, &decoder, max_px, max_pixels)
     }
 }
@@ -259,12 +197,8 @@ pub fn decode_memory_limited(bytes: &[u8], max_px: u32, max_pixels: u64) -> io::
 /// a concurrent reader never sees a half-written file. `out` is always a file of
 /// Acervo's cache, never a user original.
 pub fn encode_jpeg(img: &RgbImage, out: &Path, quality: u8) -> io::Result<()> {
-    if img.width == 0 || img.height == 0 || img.data.len() != (img.width * img.height * 3) as usize
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "imagen RGB inválida",
-        ));
+    if img.width == 0 || img.height == 0 || img.data.len() != (img.width * img.height * 3) as usize {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "imagen RGB inválida"));
     }
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;
@@ -293,30 +227,16 @@ fn write_jpeg(img: &RgbImage, path: &Path, quality: u8) -> io::Result<()> {
     }
     unsafe {
         let stream = f.CreateStream().map_err(to_io)?;
-        stream
-            .InitializeFromFilename(PCWSTR(p.as_ptr()), GENERIC_WRITE.0)
-            .map_err(to_io)?;
-        let encoder = f
-            .CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())
-            .map_err(to_io)?;
-        encoder
-            .Initialize(&stream, WICBitmapEncoderNoCache)
-            .map_err(to_io)?;
+        stream.InitializeFromFilename(PCWSTR(p.as_ptr()), GENERIC_WRITE.0).map_err(to_io)?;
+        let encoder = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null()).map_err(to_io)?;
+        encoder.Initialize(&stream, WICBitmapEncoderNoCache).map_err(to_io)?;
         let mut frame = None;
         let mut bag = None;
-        encoder
-            .CreateNewFrame(&mut frame, &mut bag)
-            .map_err(to_io)?;
+        encoder.CreateNewFrame(&mut frame, &mut bag).map_err(to_io)?;
         let frame = frame.ok_or_else(|| io::Error::other("WIC no creó el cuadro"))?;
         if let Some(bag) = bag.as_ref() {
-            let mut name: Vec<u16> = "ImageQuality"
-                .encode_utf16()
-                .chain(std::iter::once(0))
-                .collect();
-            let prop = PROPBAG2 {
-                pstrName: PWSTR(name.as_mut_ptr()),
-                ..Default::default()
-            };
+            let mut name: Vec<u16> = "ImageQuality".encode_utf16().chain(std::iter::once(0)).collect();
+            let prop = PROPBAG2 { pstrName: PWSTR(name.as_mut_ptr()), ..Default::default() };
             let mut v = VARIANT::default();
             (*v.Anonymous.Anonymous).vt = VT_R4;
             (*v.Anonymous.Anonymous).Anonymous.fltVal = (quality.min(100) as f32) / 100.0;
@@ -327,13 +247,9 @@ fn write_jpeg(img: &RgbImage, path: &Path, quality: u8) -> io::Result<()> {
         let mut fmt = GUID_WICPixelFormat24bppBGR;
         frame.SetPixelFormat(&mut fmt).map_err(to_io)?;
         if fmt != GUID_WICPixelFormat24bppBGR {
-            return Err(io::Error::other(
-                "el codificador JPEG no acepta BGR de 24 bits",
-            ));
+            return Err(io::Error::other("el codificador JPEG no acepta BGR de 24 bits"));
         }
-        frame
-            .WritePixels(img.height, img.width * 3, &bgr)
-            .map_err(to_io)?;
+        frame.WritePixels(img.height, img.width * 3, &bgr).map_err(to_io)?;
         frame.Commit().map_err(to_io)?;
         encoder.Commit().map_err(to_io)?;
     }

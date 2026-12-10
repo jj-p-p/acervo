@@ -5,10 +5,7 @@ use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{
-    blob_hash, category_from_str, companion_from_str, date_source_from_str, kind_from_str,
-    version_from_str, Error, Result,
-};
+use crate::db::{blob_hash, category_from_str, companion_from_str, date_source_from_str, kind_from_str, version_from_str, Error, Result};
 use crate::execute::Problem;
 use crate::library::Library;
 use crate::model::{Category, CompanionKind, DateSource, MediaKind, VersionKind};
@@ -193,8 +190,7 @@ const PLAYABLE: &[&str] = &["mp4", "m4v", "mov", "webm"];
 
 /// Validates `YYYY-MM-DD`.
 fn valid_day(s: &str) -> Result<()> {
-    let ok = s.len() == 10
-        && crate::db::parse_capture(&format!("{s} 00:00:00")).is_some();
+    let ok = s.len() == 10 && crate::db::parse_capture(&format!("{s} 00:00:00")).is_some();
     if ok {
         Ok(())
     } else {
@@ -380,19 +376,12 @@ pub fn query_items(lib: &Library, q: &MediaQuery) -> Result<QueryResult> {
     let order = order_by(q.sort.as_deref())?;
     let limit = q.limit.clamp(1, MAX_LIMIT);
     let conn = lib.db().conn();
-    let total: i64 = conn.query_row(
-        &format!("SELECT COUNT(*) FROM items WHERE {cond}"),
-        params_from_iter(args.iter()),
-        |r| r.get(0),
-    )?;
+    let total: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM items WHERE {cond}"), params_from_iter(args.iter()), |r| r.get(0))?;
     let n = args.len();
     args.push(Value::Integer(limit as i64));
     args.push(Value::Integer(q.offset as i64));
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {SUMMARY_COLS} FROM items WHERE {cond} ORDER BY {order} LIMIT ?{} OFFSET ?{}",
-        n + 1,
-        n + 2
-    ))?;
+    let mut stmt =
+        conn.prepare(&format!("SELECT {SUMMARY_COLS} FROM items WHERE {cond} ORDER BY {order} LIMIT ?{} OFFSET ?{}", n + 1, n + 2))?;
     let items = stmt.query_map(params_from_iter(args.iter()), summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(QueryResult { total: total as u64, items })
 }
@@ -417,9 +406,7 @@ pub fn timeline(lib: &Library, q: &MediaQuery) -> Result<Vec<MonthBucket>> {
 
 fn facet_rows(conn: &rusqlite::Connection, sql: &str) -> Result<Vec<Facet>> {
     let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map([], |r| {
-        Ok(Facet { value: r.get(0)?, label: r.get(1)?, count: r.get::<_, i64>(2)? as u64 })
-    })?;
+    let rows = stmt.query_map([], |r| Ok(Facet { value: r.get(0)?, label: r.get(1)?, count: r.get::<_, i64>(2)? as u64 }))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -519,9 +506,7 @@ pub fn item_detail(lib: &Library, id: i64) -> Result<ItemDetail> {
             "SELECT t.id, t.name FROM item_tags it JOIN tags t ON t.id = it.tag_id
              WHERE it.item_id = ?1 ORDER BY t.name COLLATE NOCASE",
         )?;
-        detail.tags = stmt
-            .query_map([id], |r| Ok(TagRef { id: r.get(0)?, name: r.get(1)? }))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        detail.tags = stmt.query_map([id], |r| Ok(TagRef { id: r.get(0)?, name: r.get(1)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
     }
     {
         let mut stmt = conn.prepare(
@@ -605,8 +590,7 @@ pub fn update_items(lib: &Library, ids: &[i64], patch: &ItemPatch) -> Result<Vec
         let mut conn = lib.db().conn();
         let tx = conn.transaction()?;
         for id in ids {
-            let exists: Option<i64> =
-                tx.query_row("SELECT id FROM items WHERE id = ?1 AND pending = 0", [id], |r| r.get(0)).optional()?;
+            let exists: Option<i64> = tx.query_row("SELECT id FROM items WHERE id = ?1 AND pending = 0", [id], |r| r.get(0)).optional()?;
             if exists.is_none() {
                 return Err(Error::Invalid(format!("no existe el ítem {id}")));
             }
@@ -621,10 +605,7 @@ pub fn update_items(lib: &Library, ids: &[i64], patch: &ItemPatch) -> Result<Vec
             }
             for t in &add {
                 tx.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [t])?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO item_tags (item_id, tag_id) SELECT ?1, id FROM tags WHERE name = ?2",
-                    params![id, t],
-                )?;
+                tx.execute("INSERT OR IGNORE INTO item_tags (item_id, tag_id) SELECT ?1, id FROM tags WHERE name = ?2", params![id, t])?;
             }
             for t in patch.remove_tag_ids.iter().flatten() {
                 tx.execute("DELETE FROM item_tags WHERE item_id = ?1 AND tag_id = ?2", params![id, t])?;
@@ -661,9 +642,8 @@ pub fn tag_rename(lib: &Library, id: i64, name: &str) -> Result<Vec<Problem>> {
     {
         let mut conn = lib.db().conn();
         let tx = conn.transaction()?;
-        let other: Option<i64> = tx
-            .query_row("SELECT id FROM tags WHERE name = ?1 AND id != ?2", params![name, id], |r| r.get(0))
-            .optional()?;
+        let other: Option<i64> =
+            tx.query_row("SELECT id FROM tags WHERE name = ?1 AND id != ?2", params![name, id], |r| r.get(0)).optional()?;
         match other {
             Some(o) => {
                 tx.execute(

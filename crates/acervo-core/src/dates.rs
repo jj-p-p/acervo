@@ -62,8 +62,7 @@ fn is_digit(b: &[u8], i: usize) -> bool {
 }
 
 fn valid_date(y: u32, m: u32, d: u32) -> bool {
-    (NAME_MIN_YEAR as u32..=NAME_MAX_YEAR as u32).contains(&y)
-        && DateTime::new(y as i32, m as u8, d as u8, 0, 0, 0).is_some()
+    (NAME_MIN_YEAR as u32..=NAME_MAX_YEAR as u32).contains(&y) && DateTime::new(y as i32, m as u8, d as u8, 0, 0, 0).is_some()
 }
 
 /// Tries to read a date starting at `i` (with `i` on a digit boundary). Returns the
@@ -105,11 +104,7 @@ fn time_at(b: &[u8], i: usize) -> Option<(u8, u8, u8)> {
         return None;
     }
     // h.mm.ss / hh-mm-ss / hh:mm:ss, with optional AM/PM (macOS: "at 6.42.07 PM")
-    let (h, j) = if let Some(h) = digits_at(b, i, 2) {
-        (h, i + 2)
-    } else {
-        (digits_at(b, i, 1)?, i + 1)
-    };
+    let (h, j) = if let Some(h) = digits_at(b, i, 2) { (h, i + 2) } else { (digits_at(b, i, 1)?, i + 1) };
     let sep = *b.get(j)?;
     if !matches!(sep, b'.' | b'-' | b':' | b'_') || b.get(j + 3) != Some(&sep) {
         return None;
@@ -225,10 +220,8 @@ pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now
     if let Some(d) = pick(DateSource::Exif, exif(TimeOrigin::ExifOriginal, |m| m.capture)) {
         return found(d);
     }
-    let digitized: Vec<DateTime> = exif(TimeOrigin::ExifDigitized, |m| m.digitized)
-        .into_iter()
-        .chain(exif(TimeOrigin::ExifDigitized, |m| m.capture))
-        .collect();
+    let digitized: Vec<DateTime> =
+        exif(TimeOrigin::ExifDigitized, |m| m.digitized).into_iter().chain(exif(TimeOrigin::ExifDigitized, |m| m.capture)).collect();
     if let Some(d) = pick(DateSource::ExifDigitized, digitized) {
         return found(d);
     }
@@ -266,11 +259,8 @@ pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now
 
     // 4. Name with date only + modification time of the same day.
     let mtimes: Vec<DateTime> = copies.iter().filter_map(|a| a.file.mtime).map(utc_to_local).collect();
-    let combined: Vec<DateTime> = names
-        .iter()
-        .filter(|n| n.time.is_none())
-        .flat_map(|n| mtimes.iter().filter(move |m| n.same_day(m)).copied())
-        .collect();
+    let combined: Vec<DateTime> =
+        names.iter().filter(|n| n.time.is_none()).flat_map(|n| mtimes.iter().filter(move |m| n.same_day(m)).copied()).collect();
     if let Some(d) = pick(DateSource::FileNameAndMtime, combined) {
         return found(d);
     }
@@ -413,10 +403,8 @@ pub(crate) mod tests {
         let mut a = analyzed("C:/x/C0001.MP4", Some(m.clone()), None);
         let r = resolve(&[&a], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 3, 12, 18, 42, 7), source: DateSource::Video }));
-        a.sidecar_time = Some(Timestamp {
-            offset_minutes: Some(-180),
-            ..ts(dt(2019, 3, 12, 18, 40, 0), TimeOrigin::SonyXml, TimeBasis::Local)
-        });
+        a.sidecar_time =
+            Some(Timestamp { offset_minutes: Some(-180), ..ts(dt(2019, 3, 12, 18, 40, 0), TimeOrigin::SonyXml, TimeBasis::Local) });
         let r = resolve(&[&a], &utc_minus3, NOW);
         assert_eq!(r.date, Some(ResolvedDate { dt: dt(2019, 3, 12, 18, 40, 0), source: DateSource::SonyXml }));
     }

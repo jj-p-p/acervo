@@ -18,13 +18,11 @@ use acervo_core::model::RgbImage;
 use acervo_core::platform::VideoFrame;
 use windows::core::{Interface, GUID, HSTRING};
 use windows::Win32::Media::MediaFoundation::{
-    IMF2DBuffer, IMFMediaType, IMFSourceReader, MFCreateAttributes, MFCreateMediaType,
-    MFCreateSourceReaderFromURL, MFMediaType_Video, MFStartup, MFVideoFormat_RGB32, MFSTARTUP_LITE,
-    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE,
-    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_VIDEO_ROTATION, MF_PD_DURATION,
-    MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
-    MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
-    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_VERSION,
+    IMF2DBuffer, IMFMediaType, IMFSourceReader, MFCreateAttributes, MFCreateMediaType, MFCreateSourceReaderFromURL, MFMediaType_Video,
+    MFStartup, MFVideoFormat_RGB32, MFSTARTUP_LITE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+    MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_VIDEO_ROTATION, MF_PD_DURATION,
+    MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_SOURCE_READER_ALL_STREAMS,
+    MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_VERSION,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
@@ -190,10 +188,7 @@ impl Reader {
         reader
             .SetStreamSelection(FIRST_VIDEO, true)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "el archivo no tiene pista de video"))?;
-        let rotation = reader
-            .GetNativeMediaType(FIRST_VIDEO, 0)
-            .and_then(|t| t.GetUINT32(&MF_MT_VIDEO_ROTATION))
-            .unwrap_or(0);
+        let rotation = reader.GetNativeMediaType(FIRST_VIDEO, 0).and_then(|t| t.GetUINT32(&MF_MT_VIDEO_ROTATION)).unwrap_or(0);
         let want = MFCreateMediaType().map_err(to_io)?;
         want.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(to_io)?;
         want.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(to_io)?;
@@ -203,10 +198,7 @@ impl Reader {
     }
 
     unsafe fn duration_ms(&self) -> Option<u64> {
-        let pv = self
-            .reader
-            .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
-            .ok()?;
+        let pv = self.reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).ok()?;
         let inner = &pv.Anonymous.Anonymous;
         (inner.vt == VT_UI8).then(|| inner.Anonymous.uhVal / 10_000).filter(|&d| d > 0)
     }
@@ -236,9 +228,7 @@ impl Reader {
             let mut flags = 0u32;
             let mut ts = 0i64;
             let mut sample = None;
-            self.reader
-                .ReadSample(FIRST_VIDEO, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample))
-                .map_err(to_io)?;
+            self.reader.ReadSample(FIRST_VIDEO, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample)).map_err(to_io)?;
             if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "error al leer el video"));
             }
@@ -313,12 +303,7 @@ enum Msg {
 
 /// Extracts the frames `pick` chooses (according to the duration) with the cap of
 /// [`VIDEO_TIMEOUT`].
-pub fn video_frames(
-    path: &Path,
-    max_px: u32,
-    tolerance_ms: u64,
-    pick: &dyn Fn(Option<u64>) -> Vec<u64>,
-) -> io::Result<Vec<VideoFrame>> {
+pub fn video_frames(path: &Path, max_px: u32, tolerance_ms: u64, pick: &dyn Fn(Option<u64>) -> Vec<u64>) -> io::Result<Vec<VideoFrame>> {
     video_frames_with_timeout(path, max_px, tolerance_ms, pick, VIDEO_TIMEOUT)
 }
 

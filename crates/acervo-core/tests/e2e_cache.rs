@@ -144,13 +144,7 @@ fn importing_from_a_cached_analysis_still_verifies_every_copy() {
     let flow = analyze_and_plan_cached(&w.lib, &w.thumbs, &roots, decisions(), &StdFs, &TestPlatform, None, Some(&cache));
     // A source changes content without changing size or date after the analysis: the
     // cache does not see it, but the verified copy does.
-    let victim = flow
-        .plan
-        .entries
-        .iter()
-        .find(|e| matches!(e.action, PlanAction::Import { .. }))
-        .map(|e| e.source.clone())
-        .unwrap();
+    let victim = flow.plan.entries.iter().find(|e| matches!(e.action, PlanAction::Import { .. })).map(|e| e.source.clone()).unwrap();
     let meta = std::fs::metadata(&victim).unwrap();
     let mut bytes = std::fs::read(&victim).unwrap();
     let last = bytes.len() - 1;

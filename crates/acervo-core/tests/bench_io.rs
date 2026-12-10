@@ -171,11 +171,13 @@ fn bench_journal_commits() {
         let t = Instant::now();
         for i in 0..n {
             if relaxed {
-                env.lib.db().relaxed_tx(|tx| {
-                    tx.execute(sql, [i.to_string()])?;
-                    Ok(())
-                })
-                .unwrap();
+                env.lib
+                    .db()
+                    .relaxed_tx(|tx| {
+                        tx.execute(sql, [i.to_string()])?;
+                        Ok(())
+                    })
+                    .unwrap();
             } else {
                 let mut conn = env.lib.db().conn();
                 let tx = conn.transaction().unwrap();

@@ -302,8 +302,8 @@ fn bmff_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
 }
 
 /// MP4/MOV with `ftyp` and `moov/mvhd` v0 whose creation is `utc_unix` (Unix seconds, UTC).
-/// `salt` changes padding bytes so two different videos are not identical.
-pub fn mp4(utc_unix: i64, brand: &[u8; 4], salt: u32) -> Vec<u8> {
+/// `variant` changes padding bytes so two different videos are not identical.
+pub fn mp4(utc_unix: i64, brand: &[u8; 4], variant: u32) -> Vec<u8> {
     let mut ftyp = brand.to_vec();
     ftyp.extend_from_slice(&0u32.to_be_bytes());
     ftyp.extend_from_slice(brand);
@@ -324,7 +324,7 @@ pub fn mp4(utc_unix: i64, brand: &[u8; 4], salt: u32) -> Vec<u8> {
     let moov = bmff_box(b"moov", &bmff_box(b"mvhd", &mvhd));
     let mut out = bmff_box(b"ftyp", &ftyp);
     out.extend(moov);
-    out.extend(bmff_box(b"free", &salt.to_be_bytes()));
+    out.extend(bmff_box(b"free", &variant.to_be_bytes()));
     out
 }
 
@@ -332,7 +332,7 @@ const UUID_MDPM: [u8; 20] =
     [0x17, 0xee, 0x8c, 0x60, 0xf8, 0x4d, 0x11, 0xd9, 0x8c, 0xd6, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66, b'M', b'D', b'P', b'M'];
 
 /// AVCHD `.MTS` (192-byte TS packets) with an MDPM SEI of the given date (local time).
-pub fn mts(d: &DateTime, salt: u8) -> Vec<u8> {
+pub fn mts(d: &DateTime, variant: u8) -> Vec<u8> {
     let bcd = |v: u8| (v / 10) << 4 | (v % 10);
     let mut payload = UUID_MDPM.to_vec();
     payload.push(2);
@@ -351,7 +351,7 @@ pub fn mts(d: &DateTime, salt: u8) -> Vec<u8> {
     nal.push(0x80);
     let mut stream = vec![0xaa; 150];
     stream.extend_from_slice(&nal);
-    stream.extend(std::iter::repeat_n(salt, 184 * 4));
+    stream.extend(std::iter::repeat_n(variant, 184 * 4));
     let mut out = Vec::new();
     for (i, chunk) in stream.chunks(184).enumerate() {
         out.extend_from_slice(&[0, 0, 0, 0]);

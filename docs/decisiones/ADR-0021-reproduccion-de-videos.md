@@ -1,165 +1,170 @@
-# ADR-0021: reproducción de videos en el visor
+# ADR-0021: video playback in the viewer
 
-Estado: aceptada. Fecha: 2026-10-29. Complementa ADR-0001, ADR-0009 y ADR-0013.
+Status: accepted. Date: 2026-10-29. Complements ADR-0001, ADR-0009 and ADR-0013.
 
-## Contexto
+## Context
 
-El visor reproduce los videos con `<video>` de WebView2, que los pide por el protocolo
-`acervo://` (`/video/<id>`, con `Range`). Muchos videos del usuario no se veían: el visor
-mostraba un recuadro negro o el aviso genérico "no se puede reproducir". La biblioteca tiene
-1916 MP4, 709 MOV, 61 MTS, 41 AVI, 26 MPG, 1 MPEG y 1 3GP.
+The viewer plays videos with WebView2's `<video>`, which requests them through the `acervo://`
+protocol (`/video/<id>`, with `Range`). Many of the user's videos did not display: the viewer
+showed a black box or the generic notice "no se puede reproducir" (cannot be played). The
+library has 1916 MP4, 709 MOV, 61 MTS, 41 AVI, 26 MPG, 1 MPEG and 1 3GP files.
 
-WebView2 (Chromium) reproduce MP4 y WebM con H.264, VP8/VP9 y AV1, con audio AAC, MP3, Opus o
-FLAC. HEVC solo con la extensión HEVC de Windows y decodificación por hardware. No abre
-MPEG-TS (MTS/M2TS de AVCHD), AVI, MPEG-PS (MPG/MPEG), WMV ni MKV, ni códecs como MPEG-2,
-MPEG-4 parte 2 (DivX/Xvid), Motion JPEG, H.263, AC-3, AMR o PCM dentro de MOV. Además, los MOV
-se servían como `video/quicktime`, que WebView2 rechaza aunque el contenido sea H.264.
+WebView2 (Chromium) plays MP4 and WebM with H.264, VP8/VP9 and AV1, with AAC, MP3, Opus or
+FLAC audio. HEVC only with the Windows HEVC extension and hardware decoding. It does not open
+MPEG-TS (AVCHD MTS/M2TS), AVI, MPEG-PS (MPG/MPEG), WMV or MKV, nor codecs such as MPEG-2,
+MPEG-4 part 2 (DivX/Xvid), Motion JPEG, H.263, AC-3, AMR or PCM inside MOV. In addition, MOV
+files were served as `video/quicktime`, which WebView2 rejects even when the content is H.264.
 
-Restricción: sin dependencias nuevas (nada de un ejecutable de FFmpeg al lado). Windows trae
-Media Foundation, que lee y decodifica la mayoría de esos formatos y codifica H.264 y AAC, y
-ya lo usamos a través del crate `windows`.
+Constraint: no new dependencies (no FFmpeg executable alongside). Windows ships Media
+Foundation, which reads and decodes most of those formats and encodes H.264 and AAC, and we
+already use it through the `windows` crate.
 
-## Decisión
+## Decision
 
-### 1. Tipo MIME
+### 1. MIME type
 
-MOV, 3GP y 3G2 son la misma familia ISO BMFF que MP4: se sirven como `video/mp4`
-(`protocol::video_mime`). Con eso los MOV H.264 de cámaras y teléfonos se reproducen tal cual.
+MOV, 3GP and 3G2 are the same ISO BMFF family as MP4: they are served as `video/mp4`
+(`protocol::video_mime`). With that, H.264 MOV files from cameras and phones play as they are.
 
-### 2. Sondeo y decisión
+### 2. Probing and decision
 
-`acervo-win::transcode::probe` abre el archivo con `IMFSourceReader` (en un hilo propio, con
-plazo de 20 s) y lee el subtipo de la primera pista de video y de audio, el tamaño codificado,
-la rotación (`MF_MT_VIDEO_ROTATION`) y la duración (`MF_PD_DURATION`).
-`acervo-core::video::decide` (lógica pura, probada) decide:
+`acervo-win::transcode::probe` opens the file with `IMFSourceReader` (on its own thread, with a
+20 s deadline) and reads the subtype of the first video and audio tracks, the encoded size, the
+rotation (`MF_MT_VIDEO_ROTATION`) and the duration (`MF_PD_DURATION`).
+`acervo-core::video::decide` (pure, tested logic) decides:
 
-| Caso | Decisión |
+| Case | Decision |
 |---|---|
 | WebM | original |
-| MP4/M4V/MOV/3GP con video H.264, HEVC, VP9 o AV1 y audio AAC, MP3, Opus, FLAC o sin audio | original |
-| MP4/MOV con otro códec (MPEG-4 parte 2, Motion JPEG, H.263, MPEG-2...) o audio PCM, AMR, AC-3, ALAC... | copia compatible |
-| MTS, M2TS, AVI, MPG, MPEG, WMV, MKV y cualquier otro contenedor | copia compatible |
-| Media Foundation no lo abre y es MP4/MOV sin caja `moov` (copia o grabación cortada) | no se puede: "el archivo está incompleto" |
-| Media Foundation no lo abre y es MP4/MOV/WebM | original (que lo intente `<video>`) |
-| Media Foundation no lo abre, otro contenedor | no se puede, con el error de Windows |
+| MP4/M4V/MOV/3GP with H.264, HEVC, VP9 or AV1 video and AAC, MP3, Opus, FLAC or no audio | original |
+| MP4/MOV with another codec (MPEG-4 part 2, Motion JPEG, H.263, MPEG-2...) or PCM, AMR, AC-3, ALAC... audio | compatible copy |
+| MTS, M2TS, AVI, MPG, MPEG, WMV, MKV and any other container | compatible copy |
+| Media Foundation does not open it and it is an MP4/MOV without a `moov` box (cut copy or recording) | cannot be played: "el archivo está incompleto" (the file is incomplete) |
+| Media Foundation does not open it and it is MP4/MOV/WebM | original (let `<video>` try) |
+| Media Foundation does not open it, another container | cannot be played, with Windows' error |
 
-HEVC se intenta directo porque en equipos con la extensión y hardware se reproduce sin
-costo; si `<video>` falla, el visor pide la copia (ver 4). Si Media Foundation tampoco tiene
-el decodificador HEVC, la copia falla y queda "Abrir con la app de Windows".
+HEVC is tried directly because on machines with the extension and hardware it plays at no
+cost; if `<video>` fails, the viewer asks for the copy (see 4). If Media Foundation does not
+have the HEVC decoder either, the copy fails and "Abrir con la app de Windows" (Open with the
+Windows app) is left.
 
-La decisión se guarda por **hash de contenido** en memoria y en
-`%LOCALAPPDATA%\Acervo\cache\videos\<hash>.decision` (una línea con versión). "No se puede"
-solo se guarda en memoria: puede depender de los códecs instalados y se reevalúa al
-reiniciar la app.
+The decision is stored by **content hash** in memory and in
+`%LOCALAPPDATA%\Acervo\cache\videos\<hash>.decision` (one line with a version). "Cannot be
+played" is stored only in memory: it can depend on the installed codecs and is re-evaluated
+when the app restarts.
 
-### 3. Copia compatible
+### 3. Compatible copy
 
-`acervo-win::transcode::transcode(src, dst, opciones, cancelar, avance)`:
+`acervo-win::transcode::transcode(src, dst, options, cancel, progress)`:
 
-- Lee con `IMFSourceReader` con `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`: el
-  procesador de video de Windows decodifica, desentrelaza (AVCHD 1080i), corrige la relación
-  de aspecto del píxel (AVCHD 1440x1080 con píxeles 4:3 sale 1920x1080), escala y entrega NV12.
-  El audio se pide como PCM de 16 bits a 44,1 o 48 kHz, mono o estéreo (lo que acepta el
-  codificador AAC de Windows).
-- Escribe con `IMFSinkWriter` en MP4 (`MF_TRANSCODE_CONTAINERTYPE`): H.264 a unos 0,08 bits
-  por píxel y cuadro (entre 0,5 y 6 Mb/s; 1080p30 queda en unos 5 Mb/s) y AAC a 128 kb/s
-  (96 kb/s en mono). Es una vista previa: prima el tamaño sobre la fidelidad.
-- **Tamaño**: el de presentación reducido para caber en 1920x1080 (1080x1920 si es vertical),
-  sin agrandar, con lados pares (`video::proxy_size`).
-- **Rotación**: el procesador de video gira el cuadro según `MF_MT_VIDEO_ROTATION`, así que se
-  le pide el tamaño ya rotado y rotación 0. La copia sale derecha y sin rotación pendiente. Se
-  comprobó que gira aunque la salida declare la misma rotación que la entrada, por eso no se
-  rota además en la CPU. La prueba `rotated_phone_videos_come_out_upright` fija el sentido con
-  archivos reales a 90, 180 y 270 grados (matriz `tkhd` como la de un teléfono).
-- **Hardware**: se pide `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` (codificador del GPU si lo
-  hay). Si falla al preparar o con el primer cuadro, se reintenta por software, y por último
-  sin audio (si el audio no se puede convertir, la copia queda muda en vez de no existir).
-- **Robustez**: todo corre en un hilo propio con `catch_unwind`. Si en 60 s no avanza, se da
-  por colgada, se cancela y se abandona el hilo (Media Foundation puede quedar bloqueado en
-  `ReadSample` con un archivo dañado; la app nunca espera por él). Archivos vacíos, basura o
-  truncados fallan en menos de un segundo con un mensaje claro; ninguno cuelga ni cierra la app.
-- Se probó `MF_MPEG4SINK_MOOV_BEFORE_MDAT` (índice al principio) y dejó copias sin cuadros
-  legibles: no se usa. `<video>` pide el final del archivo por `Range` y funciona igual.
+- It reads with `IMFSourceReader` with `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`:
+  Windows' video processor decodes, deinterlaces (AVCHD 1080i), corrects the pixel aspect
+  ratio (AVCHD 1440x1080 with 4:3 pixels comes out 1920x1080), scales and delivers NV12. Audio
+  is requested as 16-bit PCM at 44.1 or 48 kHz, mono or stereo (what Windows' AAC encoder
+  accepts).
+- It writes with `IMFSinkWriter` to MP4 (`MF_TRANSCODE_CONTAINERTYPE`): H.264 at about 0.08
+  bits per pixel per frame (between 0.5 and 6 Mb/s; 1080p30 ends up at about 5 Mb/s) and AAC at
+  128 kb/s (96 kb/s in mono). It is a preview: size takes priority over fidelity.
+- **Size**: the presentation size reduced to fit in 1920x1080 (1080x1920 if vertical), without
+  enlarging, with even sides (`video::proxy_size`).
+- **Rotation**: the video processor rotates the frame according to `MF_MT_VIDEO_ROTATION`, so
+  it is asked for the already rotated size and rotation 0. The copy comes out upright and
+  without pending rotation. It was verified that it rotates even if the output declares the
+  same rotation as the input, so it is not additionally rotated on the CPU. The test
+  `rotated_phone_videos_come_out_upright` fixes the direction with real files at 90, 180 and
+  270 degrees (`tkhd` matrix like a phone's).
+- **Hardware**: `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` is requested (the GPU encoder if
+  there is one). If it fails when preparing or with the first frame, it is retried in
+  software, and lastly without audio (if the audio cannot be converted, the copy ends up mute
+  instead of not existing).
+- **Robustness**: everything runs on its own thread with `catch_unwind`. If it does not advance
+  in 60 s, it is considered hung, cancelled and the thread is abandoned (Media Foundation can
+  remain blocked in `ReadSample` with a damaged file; the app never waits for it). Empty,
+  garbage or truncated files fail in under a second with a clear message; none hangs or closes
+  the app.
+- `MF_MPEG4SINK_MOOV_BEFORE_MDAT` (index at the beginning) was tried and left copies with no
+  readable frames: it is not used. `<video>` requests the end of the file through `Range` and
+  works the same.
 
-Los originales nunca se abren para escritura.
+Originals are never opened for writing.
 
-### 4. Visor
+### 4. Viewer
 
-`video_playback { id }` devuelve el modo (`direct`, `proxy`, `unsupported`), el motivo y el
-estado de la copia (`none`, `running`, `ready`, `failed`, con avance). El visor
-(`VideoStage`, estado puro en `src/lib/videoPlayback.ts`):
+`video_playback { id }` returns the mode (`direct`, `proxy`, `unsupported`), the reason and the
+copy state (`none`, `running`, `ready`, `failed`, with progress). The viewer (`VideoStage`,
+pure state in `src/lib/videoPlayback.ts`):
 
-- `direct`: reproduce `/video/<id>`. Si `<video>` dispara `error`, pide la copia
-  (`video_prepare`) en vez de dejar un recuadro negro.
-- `proxy`: si la copia está lista, reproduce `/proxy/<id>`; si no, la pide y muestra la
-  miniatura con "Preparando una copia compatible… N %" (consulta `video_status` cada
-  500 ms). Cerrar el visor o pasar a otro video la cancela (`video_cancel`).
-- `unsupported`, fallo de la copia o error al reproducir la copia: el motivo y el botón
-  "Abrir con la app de Windows" (`item_open_external`), que también está siempre en el panel.
+- `direct`: plays `/video/<id>`. If `<video>` fires `error`, it asks for the copy
+  (`video_prepare`) instead of leaving a black box.
+- `proxy`: if the copy is ready, it plays `/proxy/<id>`; if not, it requests it and shows the
+  thumbnail with "Preparando una copia compatible... N %" (Preparing a compatible copy... N %)
+  (it queries `video_status` every 500 ms). Closing the viewer or moving to another video
+  cancels it (`video_cancel`).
+- `unsupported`, copy failure or error playing the copy: the reason and the button "Abrir con
+  la app de Windows" (`item_open_external`), which is also always in the panel.
 
-`/proxy/<id>` se sirve por la misma ruta del protocolo, con `Range` y `video/mp4`; la CSP no
-cambia (`media-src http://acervo.localhost`).
+`/proxy/<id>` is served through the same protocol route, with `Range` and `video/mp4`; the CSP
+does not change (`media-src http://acervo.localhost`).
 
-### 5. Caché
+### 5. Cache
 
-- `%LOCALAPPDATA%\Acervo\cache\videos\<hash>-v1.mp4`, junto a miniaturas y vistas previas.
-  La clave es el contenido y la versión del formato (`PROXY_VERSION`): cambiar los parámetros
-  invalida las copias viejas sin tocar nada más.
-- Escritura atómica: la copia se escribe en `<nombre>.<pid>-<n>.tmp` y se renombra al
-  terminar. Un temporal de más de una hora (cierre a mitad) se borra al podar.
-- Tope de 10 GB, podado después de cada copia, más antiguas primero (`prune_selection`, igual
-  que las vistas previas), sin tocar la recién hecha. Reproducir una copia actualiza su fecha,
-  así que se conservan las que se usan.
-- Como mucho dos conversiones a la vez; la que pide el usuario desplaza a una de segundo
-  plano.
+- `%LOCALAPPDATA%\Acervo\cache\videos\<hash>-v1.mp4`, next to thumbnails and previews. The key
+  is the content and the format version (`PROXY_VERSION`): changing the parameters
+  invalidates the old copies without touching anything else.
+- Atomic writing: the copy is written to `<name>.<pid>-<n>.tmp` and renamed when finished. A
+  temporary file older than one hour (close halfway) is deleted when pruning.
+- Cap of 10 GB, pruned after each copy, oldest first (`prune_selection`, like the previews),
+  without touching the one just made. Playing a copy updates its date, so the ones in use are
+  kept.
+- At most two conversions at a time; the one the user requests displaces a background one.
 
-### 6. Segundo plano (opcional)
+### 6. Background (optional)
 
-Ajuste "Copias de video compatibles en segundo plano" (`videoProxiesBackground`, desactivado
-por defecto; los archivos de configuración anteriores lo leen como desactivado). Activado, el
-trabajador (`worker.rs`) recorre los videos de la biblioteca y empieza la copia del siguiente
-que la necesite, de a una, solo si no hay un trabajo largo en curso (análisis, importación,
-deshacer, liberar), no hay otra conversión y la caché está por debajo del 80 % del tope (nunca
-desaloja copias para hacer otras que nadie pidió). La conversión corre con
-`THREAD_MODE_BACKGROUND_BEGIN` (prioridad baja de CPU y de disco). Si empieza un trabajo largo
-o se desactiva el ajuste, se cancela.
+Setting "Copias de video compatibles en segundo plano" (Compatible video copies in the
+background) (`videoProxiesBackground`, disabled by default; earlier configuration files read it
+as disabled). When enabled, the worker (`worker.rs`) walks the library's videos and starts the
+copy of the next one that needs it, one at a time, only if there is no long job in progress
+(analysis, import, undo, free up), no other conversion, and the cache is below 80 % of the cap
+(it never evicts copies to make others that nobody requested). The conversion runs with
+`THREAD_MODE_BACKGROUND_BEGIN` (low CPU and disk priority). If a long job starts or the setting
+is disabled, it is cancelled.
 
-## Límites conocidos
+## Known limits
 
-- Depende de los códecs de Windows. En ediciones N sin el paquete de características
-  multimedia, o sin las extensiones de video (HEVC, MPEG-2), algunos formatos no se pueden
-  convertir: queda "Abrir con la app de Windows".
-- La copia toma la primera pista de video y de audio. Subtítulos, pistas extra y metadatos no
-  se copian (es solo para ver).
-- Un video que cambia de tamaño a mitad se rechaza con mensaje.
-- La rotación depende de que el procesador de video de Windows la aplique (comprobado en
-  Windows 11 por la prueba de integración). Si en otra versión no lo hiciera, la copia saldría
-  deformada; la prueba lo detectaría.
-- La conversión no es instantánea: un MTS de 5 minutos tarda del orden de un minuto (más sin
-  codificador por hardware). Por eso se guarda y existe el modo en segundo plano.
+- It depends on Windows codecs. On N editions without the media feature pack, or without the
+  video extensions (HEVC, MPEG-2), some formats cannot be converted: "Abrir con la app de
+  Windows" remains.
+- The copy takes the first video and audio track. Subtitles, extra tracks and metadata are not
+  copied (it is for viewing only).
+- A video that changes size halfway is rejected with a message.
+- Rotation depends on Windows' video processor applying it (verified on Windows 11 by the
+  integration test). If on another version it did not, the copy would come out distorted; the
+  test would detect it.
+- The conversion is not instantaneous: a 5-minute MTS takes on the order of a minute (more
+  without a hardware encoder). That is why it is stored and why the background mode exists.
 
-## Pruebas
+## Tests
 
-- `acervo-core::video`: decisión por contenedor y códecs, mensajes, video ilegible o
-  incompleto, tamaño de la copia (tope, vertical, anamórfico, pares), tasa de bits, rotación,
-  nombres en la caché y lectura/escritura de decisiones.
-- `acervo-win::transcode` (unitarias): subtipos de Media Foundation a códecs, ubicación y
-  compactado de planos NV12 con relleno.
-- `acervo-win/tests/transcode.rs` (integración, con límite de tiempo): genera con Media
-  Foundation un MP4 H.264 + AAC, un MOV con rotación (90, 180, 270) y un WMV; los sondea, los
-  convierte y comprueba que la copia es H.264 (+ AAC) legible, con la duración, el tamaño y la
-  orientación esperados (luma de las mitades del primer cuadro) y que el original no cambió.
-  Basura, archivo vacío y MP4 cortado fallan en menos de 30 s sin dejar salida; cancelar no
-  deja salida; el avance crece. Si el equipo no puede generar un formato, la prueba lo dice
-  ("OMITIDA") y no falla.
-- `src-tauri`: rutas `/proxy/<id>`, MIME de MOV y 3GP, poda por extensión, temporales
-  abandonados, decisiones en caché, MP4 sin `moov`, trabajo fallido y cancelado, ajuste nuevo
-  en configuraciones viejas.
-- `src/lib/videoPlayback.test.ts`: transiciones del visor (original, copia, error del
-  original, error de la copia, avance desconocido, avisos tardíos) y texto del avance.
+- `acervo-core::video`: decision by container and codecs, messages, unreadable or incomplete
+  video, copy size (cap, vertical, anamorphic, even), bit rate, rotation, cache names and
+  reading/writing of decisions.
+- `acervo-win::transcode` (unit): Media Foundation subtypes to codecs, placement and
+  compacting of padded NV12 planes.
+- `acervo-win/tests/transcode.rs` (integration, with a time limit): it generates with Media
+  Foundation an H.264 + AAC MP4, a MOV with rotation (90, 180, 270) and a WMV; probes them,
+  converts them and checks that the copy is readable H.264 (+ AAC), with the expected
+  duration, size and orientation (luma of the halves of the first frame) and that the original
+  did not change. Garbage, an empty file and a cut MP4 fail in under 30 s without leaving
+  output; cancelling leaves no output; progress grows. If the machine cannot generate a
+  format, the test says so ("OMITIDA", skipped) and does not fail.
+- `src-tauri`: `/proxy/<id>` routes, MIME of MOV and 3GP, pruning by extension, abandoned
+  temporary files, cached decisions, MP4 without `moov`, failed and cancelled job, new setting
+  in old configurations.
+- `src/lib/videoPlayback.test.ts`: viewer transitions (original, copy, original error, copy
+  error, unknown progress, late notices) and progress text.
 
-Verificación manual (requiere la app y videos reales; ver `docs/03-verificacion-manual.md`):
-abrir un MOV H.264, un MOV HEVC de iPhone vertical, un MTS de la a6000, un AVI y un MPG;
-comprobar que el MOV se reproduce directo, que los demás muestran el avance y luego se
-reproducen derechos, que cerrar el visor a mitad cancela (no queda `.tmp` en la caché) y que la
-segunda vez se reproducen al instante.
+Manual verification (requires the app and real videos; see `docs/03-verificacion-manual.md`):
+open an H.264 MOV, a vertical iPhone HEVC MOV, an a6000 MTS, an AVI and an MPG; check that the
+MOV plays directly, that the others show progress and then play upright, that closing the
+viewer halfway cancels (no `.tmp` is left in the cache) and that the second time they play
+instantly.

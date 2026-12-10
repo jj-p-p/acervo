@@ -1,24 +1,24 @@
-# ADR-0002: postura anti supply-chain
+# ADR-0002: supply-chain posture
 
-Estado: aceptada. Fecha: 2026-10-27.
+Status: accepted. Date: 2026-10-27.
 
-## Decisión
+## Decision
 
-Misma política que Rayao y MiniMnst:
+Same policy as Rayao and MiniMnst:
 
-- **pnpm** con `pnpm-workspace.yaml` (`minimumReleaseAge: 10080`, `allowBuilds: {}`) y un
-  `.npmrc` del repo igual al de usuario (`min-release-age=7`, `ignore-scripts=true`,
-  `save-exact=true`), por si alguien usa npm por inercia.
-- **Cargo**: `scripts/cargo-cooldown.py` (adaptado de Rayao) verifica que ninguna versión de
-  `Cargo.lock` tenga menos de 7 días; con `--apply` baja las que no cumplan.
-- **Vetar antes de instalar**: cada dependencia nueva tiene veredicto en `docs/seguridad/`.
-  Versiones exactas (`=x.y.z`) en los `Cargo.toml` para las dependencias directas.
-- **Mínimo de dependencias**: la decodificación de imágenes, la inferencia y las operaciones
-  de archivo usan APIs de Windows a través del crate `windows` de Microsoft (ya presente por
-  Tauri). El lector de metadatos es propio.
-- **Recursos binarios** (modelos ONNX) se descargan con `scripts/fetch-models.py`, que
-  verifica el SHA-256 fijado en el script, y no se versionan en git.
+- **pnpm** with `pnpm-workspace.yaml` (`minimumReleaseAge: 10080`, `allowBuilds: {}`) and a
+  repo `.npmrc` equal to the user-level one (`min-release-age=7`, `ignore-scripts=true`,
+  `save-exact=true`), in case someone uses npm out of habit.
+- **Cargo**: `scripts/cargo-cooldown.py` (adapted from Rayao) checks that no version in
+  `Cargo.lock` is less than 7 days old; with `--apply` it downgrades those that do not comply.
+- **Vet before installing**: each new dependency has a verdict in `docs/seguridad/`. Exact
+  versions (`=x.y.z`) in the `Cargo.toml` files for direct dependencies.
+- **Minimum of dependencies**: image decoding, inference and file operations use Windows APIs
+  through Microsoft's `windows` crate (already present because of Tauri). The metadata reader
+  is in-house.
+- **Binary resources** (ONNX models) are downloaded with `scripts/fetch-models.py`, which
+  verifies the SHA-256 pinned in the script, and are not versioned in git.
 
-## Consecuencias
+## Consequences
 
-Una versión recién publicada tarda al menos siete días en poder entrar.
+A newly published version takes at least seven days before it can come in.

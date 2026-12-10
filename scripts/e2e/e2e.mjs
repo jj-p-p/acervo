@@ -19,11 +19,15 @@ const ok = (cond, msg) => {
   if (!cond) failures++;
 };
 
+// SHA-256 of every media file under `dir`. The library's own `.acervo` folder is left out: it is
+// the app's live state (SQLite database, WAL, shared memory), and SQLite locks byte ranges of
+// those files while the app runs, so reading them races with it and is not what is compared.
 function tree(dir) {
   const out = {};
   const walk = (d) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, e.name);
+      if (e.isDirectory() && e.name === ".acervo") continue;
       if (e.isDirectory()) walk(p);
       else out[p.slice(dir.length + 1)] = createHash("sha256").update(readFileSync(p)).digest("hex");
     }

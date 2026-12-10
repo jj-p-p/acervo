@@ -14,8 +14,11 @@ const R = `${drive}\\`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = [];
 let failures = 0;
+// Text that comes from the app (console errors, exception messages) is kept on one line, so it
+// cannot forge extra lines in the report.
+const oneLine = (s) => String(s).replace(/[\r\n\u2028\u2029]+/g, " | ");
 const ok = (cond, msg) => {
-  log.push(`${cond ? "OK   " : "FALLA"} ${msg}`);
+  log.push(`${cond ? "OK   " : "FALLA"} ${oneLine(msg)}`);
   if (!cond) failures++;
 };
 
@@ -78,9 +81,9 @@ ws.addEventListener("message", (ev) => {
     pending.get(msg.id)(msg);
     pending.delete(msg.id);
   }
-  if (msg.method === "Runtime.exceptionThrown") consoleErrors.push(msg.params.exceptionDetails.exception?.description ?? "excepción");
+  if (msg.method === "Runtime.exceptionThrown") consoleErrors.push(oneLine(msg.params.exceptionDetails.exception?.description ?? "excepción"));
   if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error")
-    consoleErrors.push(msg.params.args.map((a) => a.value ?? a.description).join(" "));
+    consoleErrors.push(oneLine(msg.params.args.map((a) => a.value ?? a.description).join(" ")));
 });
 const send = (method, params = {}) => {
   const n = ++id;
@@ -92,10 +95,28 @@ const evalJs = async (expr) => {
   if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? "error");
   return r.result?.result?.value;
 };
+// Runs `fn` in the page with `args` passed as values through the DevTools protocol: no code is
+// assembled from strings, so no value can become code.
+const callJs = async (fn, ...args) => {
+  const global = await send("Runtime.evaluate", { expression: "globalThis" });
+  const objectId = global.result?.result?.objectId;
+  const r = await send("Runtime.callFunctionOn", {
+    functionDeclaration: fn.toString(),
+    objectId,
+    arguments: args.map((value) => ({ value })),
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  await send("Runtime.releaseObject", { objectId });
+  if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? "error");
+  return r.result?.result?.value;
+};
 // Calls the real backend through IPC, as the interface does.
 const invoke = (cmd, args = {}) =>
-  evalJs(
-    `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)}).then(v => ({ ok: v }), e => ({ err: String(e) }))`,
+  callJs(
+    (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args).then((v) => ({ ok: v }), (e) => ({ err: String(e) })),
+    cmd,
+    args,
   ).then((r) => {
     if (r && "err" in r) throw new Error(`${cmd}: ${r.err}`);
     return r?.ok;
@@ -106,8 +127,15 @@ const shot = async (name) => {
   writeFileSync(join(shots, `${name}.png`), Buffer.from(r.result.data, "base64"));
 };
 const click = async (text, sel = "button, a, [role=tab], summary") => {
-  const done = await evalJs(
-    `(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(e => e.textContent.trim().includes(${JSON.stringify(text)})); if (!el) return false; el.click(); return true; })()`,
+  const done = await callJs(
+    (sel, text) => {
+      const el = [...document.querySelectorAll(sel)].find((e) => e.textContent.trim().includes(text));
+      if (!el) return false;
+      el.click();
+      return true;
+    },
+    sel,
+    text,
   );
   await sleep(900);
   return done;
@@ -115,8 +143,15 @@ const click = async (text, sel = "button, a, [role=tab], summary") => {
 // The CSP does not allow fetch against acervo:// (connect-src without network): it is loaded as an <img>, like
 // the interface. "200 image/jpeg WxH" if the image decodes; "404" if it fails.
 const fetchStatus = (url) =>
-  evalJs(
-    `new Promise(r => { const i = new Image(); i.onload = () => r("200 image/jpeg " + i.naturalWidth + "x" + i.naturalHeight); i.onerror = () => r("404"); i.src = ${JSON.stringify(url)}; })`,
+  callJs(
+    (url) =>
+      new Promise((r) => {
+        const i = new Image();
+        i.onload = () => r("200 image/jpeg " + i.naturalWidth + "x" + i.naturalHeight);
+        i.onerror = () => r("404");
+        i.src = url;
+      }),
+    url,
   );
 
 await send("Runtime.enable");

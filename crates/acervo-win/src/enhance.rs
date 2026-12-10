@@ -89,7 +89,7 @@ pub struct Gpu {
 impl Gpu {
     /// Creates the device on the high-performance GPU (the dedicated one on a hybrid laptop).
     pub fn new() -> io::Result<Self> {
-        // SAFETY: adapter comes from high_performance_adapter, a COM interface owned by this block and released at its end; GetDesc1 writes into the local desc.
+        // SAFETY: high_performance_adapter is an unsafe fn that takes no pointers; the adapter it returns is an owned COM interface, and GetDesc1 writes into the local desc.
         unsafe {
             let adapter = high_performance_adapter()?;
             let desc = d3d(adapter.GetDesc1(), "descripción de la GPU")?;
@@ -133,7 +133,7 @@ impl Gpu {
             MiscFlags: 0,
         };
         let mut tex = None;
-        // SAFETY: gpu.device is the live D3D11 device of Gpu; desc is a live texture description; tex is an out Option written by the call.
+        // SAFETY: self.device is the live D3D11 device of this GPU; desc is a live texture description; tex is an out Option that the call fills in.
         d3d(unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut tex)) }, "textura de video")?;
         tex.ok_or_else(|| io::Error::other("sin textura"))
     }
@@ -148,9 +148,9 @@ impl Gpu {
 /// Creates DXGI objects only; no pointer from the caller is kept. The adapter returned is an owned
 /// COM interface that the caller releases by dropping it.
 unsafe fn high_performance_adapter() -> io::Result<IDXGIAdapter1> {
-    // SAFETY: CreateDXGIFactory1 takes no pointers; the factory it returns is owned by the local and released at the end of the scope.
+    // SAFETY: CreateDXGIFactory1 takes no pointers; the factory it returns is owned by the local factory and released at the end of the scope.
     let factory: IDXGIFactory1 = d3d(unsafe { CreateDXGIFactory1() }, "DXGI")?;
-    // SAFETY: a is a live adapter borrowed by the closure; GetDesc1 writes into a local desc and the flags are read only on success.
+    // SAFETY: a is the adapter the closure borrows for the call; GetDesc1 writes into a local desc and the flags are read only on success.
     let usable = |a: &IDXGIAdapter1| unsafe { a.GetDesc1() }.map(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0).unwrap_or(false);
     if let Ok(f6) = factory.cast::<IDXGIFactory6>() {
         for i in 0..8 {
@@ -289,7 +289,7 @@ fn enumerator(gpu: &Gpu, c: &VpConfig) -> io::Result<(ID3D11VideoProcessorEnumer
     let mut best = -1i32;
     for i in 0..caps.RateConversionCapsCount {
         let mut rc = D3D11_VIDEO_PROCESSOR_RATE_CONVERSION_CAPS::default();
-        // SAFETY: en is the live enumerator; i is a plain index within the range reported by the caps; rc is a live out-struct.
+        // SAFETY: en is the live enumerator; i is a plain index within the range the caps report; rc is a live out-struct.
         if unsafe { en.GetVideoProcessorRateConversionCaps(i, &mut rc) }.is_err() {
             continue;
         }
@@ -324,7 +324,7 @@ fn input_view(gpu: &Gpu, en: &ID3D11VideoProcessorEnumerator, tex: &ID3D11Textur
         Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 } },
     };
     let mut view = None;
-    // SAFETY: tex is the live texture, en the live enumerator and desc a live struct; view is an out Option written by the call.
+    // SAFETY: gpu.video_device is live; tex is the texture borrowed for the call, en the live enumerator and desc a live struct; view is an out Option that the call fills in.
     d3d(unsafe { gpu.video_device.CreateVideoProcessorInputView(tex, en, &desc, Some(&mut view)) }, "vista de entrada")?;
     view.ok_or_else(|| io::Error::other("sin vista de entrada"))
 }
@@ -335,7 +335,7 @@ fn output_view(gpu: &Gpu, en: &ID3D11VideoProcessorEnumerator, tex: &ID3D11Textu
         Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
     };
     let mut view = None;
-    // SAFETY: tex is the live texture, en the live enumerator and desc a live struct; view is an out Option written by the call.
+    // SAFETY: gpu.video_device is live; tex is the texture borrowed for the call, en the live enumerator and desc a live struct; view is an out Option that the call fills in.
     d3d(unsafe { gpu.video_device.CreateVideoProcessorOutputView(tex, en, &desc, Some(&mut view)) }, "vista de salida")?;
     view.ok_or_else(|| io::Error::other("sin vista de salida"))
 }
@@ -343,7 +343,7 @@ fn output_view(gpu: &Gpu, en: &ID3D11VideoProcessorEnumerator, tex: &ID3D11Textu
 /// Enables or disables the vendor's super resolution on the processor. Returns whether the
 /// driver accepted the extension.
 fn set_super_resolution(gpu: &Gpu, vp: &ID3D11VideoProcessor, vendor: GpuVendor, enable: bool) -> bool {
-    // SAFETY: vendor selects a vendor-specific extension; the NVIDIA and Intel branches pass pointers to locals of the size stated next to them (ext, version, mode) and the processor vp is live for the call.
+    // SAFETY: vendor selects a vendor-specific extension; the NVIDIA and Intel branches pass pointers to locals whose sizes they state (ext, version, mode), and the processor vp is live for the call.
     unsafe {
         match vendor {
             GpuVendor::Nvidia => {
@@ -406,7 +406,7 @@ pub struct VideoProcessorStage {
 impl VideoProcessorStage {
     pub fn new(gpu: &Gpu, config: VpConfig) -> io::Result<Self> {
         let (en, caps) = enumerator(gpu, &config)?;
-        // SAFETY: en is the live enumerator and the rate index comes from the caps; the processor returned is owned by the local.
+        // SAFETY: gpu.video_device is live and en is the enumerator above; the processor returned is owned by the local processor.
         let processor = d3d(unsafe { gpu.video_device.CreateVideoProcessor(&en, caps.rate_index) }, "procesador de video")?;
         let output = gpu.gpu_texture(config.out_width, config.out_height, config.out_format)?;
         let output_view = output_view(gpu, &en, &output)?;
@@ -444,7 +444,7 @@ impl VideoProcessorStage {
         let vc = &self.gpu.video_context;
         let src = RECT { left: 0, top: 0, right: c.in_width as i32, bottom: c.in_height as i32 };
         let dst = RECT { left: 0, top: 0, right: c.out_width as i32, bottom: c.out_height as i32 };
-        // SAFETY: vc is the live video context; vp is the processor created above; src and dst are live rectangles borrowed for the call.
+        // SAFETY: vc is the live video context and vp the processor created above; src and dst are live rectangles borrowed for the call.
         unsafe {
             vc.VideoProcessorSetStreamSourceRect(vp, 0, true, Some(&src));
             vc.VideoProcessorSetStreamDestRect(vp, 0, true, Some(&dst));
@@ -489,7 +489,7 @@ impl VideoProcessorStage {
             pInputSurface: std::mem::ManuallyDrop::new(Some(self.ring[cur].1.clone())),
             ..Default::default()
         };
-        // SAFETY: vp and view are the live processor and output view owned by this struct; stream is a live struct whose pointers (past frames, input surface) are alive until the call returns.
+        // SAFETY: vp and view are the live processor and output view owned by this struct; stream is a live struct whose pointers (past frames, input surface) stay alive until the call returns.
         let r = unsafe { self.gpu.video_context.VideoProcessorBlt(vp, view, 0, std::slice::from_ref(&stream)) };
         drop(std::mem::ManuallyDrop::into_inner(stream.pInputSurface));
         drop(past);
@@ -649,7 +649,7 @@ impl Readback {
 // ------------------------------------------------------------------ capabilities
 
 fn hevc_encoder_available() -> bool {
-    // SAFETY: info is a live struct and list an out-pointer written by MFTEnumEx; each entry is released once, then the list is freed with CoTaskMemFree.
+    // SAFETY: info is a live struct and list is an out-pointer written by MFTEnumEx; each entry is released once, then the list is freed with CoTaskMemFree.
     unsafe {
         let info = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_HEVC };
         let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
@@ -854,7 +854,7 @@ fn open_source(src: &Path, want_audio: bool) -> Result<Source, Failure> {
         let _ = reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
         setup(reader.SetStreamSelection(v_index, true), "pista de video")?;
     }
-    // SAFETY: reader is the live source reader of this function; v_index comes from the stream scan above; the media type is owned by native.
+    // SAFETY: reader is the live source reader of this function; v_index comes from the stream scan above; the media type returned is owned by native.
     let native = setup(unsafe { reader.GetNativeMediaType(v_index, 0) }, "tipo de video")?;
     // SAFETY: native is the live media type obtained above; the key is a static UINT64 attribute and unwrap_or covers failure.
     let (w, h) = hi_lo(unsafe { native.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0));
@@ -876,7 +876,7 @@ fn open_source(src: &Path, want_audio: bool) -> Result<Source, Failure> {
     let (tw, th) = (rw & !1, rh & !1);
     let out = setup(
         (|| -> windows::core::Result<IMFMediaType> {
-            // SAFETY: the media type is built in the closure below and owned by it; the result is converted to a Result, so nothing escapes the block.
+            // SAFETY: the NV12 media type is built in the block below and owned by it; each call uses a static key and a plain value, and the result is propagated with ?.
             unsafe {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -894,11 +894,11 @@ fn open_source(src: &Path, want_audio: bool) -> Result<Source, Failure> {
         })(),
         "tipo de salida de video",
     )?;
-    // SAFETY: reader is the live source reader; out is the owned media type built above and is passed by reference for the call.
+    // SAFETY: reader is the live source reader of this function; out is the owned media type built above, passed by reference for the call.
     unsafe { reader.SetCurrentMediaType(v_index, None, &out) }.map_err(|e| {
         fatal(io::Error::new(io::ErrorKind::Unsupported, format!("Windows no tiene un decodificador para este video: {}", to_io(e))))
     })?;
-    // SAFETY: cur is the live current media type obtained just above; the key is a static UINT64 attribute and unwrap_or covers failure.
+    // SAFETY: reader is the live source reader of this function; the current media type returned is owned by cur.
     let cur = setup(unsafe { reader.GetCurrentMediaType(v_index) }, "tipo de video actual")?;
     // SAFETY: cur is the live current media type obtained above; the key is a static UINT64 attribute and unwrap_or covers failure.
     let (dw, dh) = hi_lo(unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(pack(tw, th)));
@@ -908,11 +908,11 @@ fn open_source(src: &Path, want_audio: bool) -> Result<Source, Failure> {
     let mut a_index = None;
     let mut audio_in = None;
     if let (Some(ai), true) = (a, want_audio) {
-        // SAFETY: reader is the live source reader; ai is an audio stream index found above; the returned media type is owned by native.
+        // SAFETY: reader is the live source reader of this function; ai is an audio stream index found above; the media type returned is owned by native.
         let native = unsafe { reader.GetNativeMediaType(ai, 0) }.ok();
-        // SAFETY: native is the live media type obtained above; the key is a static UINT32 attribute and the value is read only on success.
+        // SAFETY: native is the live media type obtained above (if any); the key is a static UINT32 attribute and the value is read only on success.
         let rate = native.as_ref().and_then(|t| unsafe { t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.ok()).unwrap_or(48_000);
-        // SAFETY: native is the live media type obtained above; the key is a static UINT32 attribute and the value is read only on success.
+        // SAFETY: native is the live media type obtained above (if any); the key is a static UINT32 attribute and the value is read only on success.
         let ch = native.as_ref().and_then(|t| unsafe { t.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.ok()).unwrap_or(2);
         let rate = if rate == 44_100 || rate == 48_000 { rate } else { 48_000 };
         let ch = if ch == 1 { 1 } else { 2 };
@@ -921,10 +921,10 @@ fn open_source(src: &Path, want_audio: bool) -> Result<Source, Failure> {
             let _ = reader.SetStreamSelection(ai, true);
         }
         for (r, c) in [(rate, ch), (48_000, 2), (44_100, 2)] {
-            // SAFETY: the closure's media type is owned by pcm_type and dropped after the call; reader is the live source reader of this function.
+            // SAFETY: the media type t comes from pcm_type and is borrowed for the call; reader is the live source reader of this function; the result is checked with is_ok.
             let ok = pcm_type(r, c).and_then(|t| unsafe { reader.SetCurrentMediaType(ai, None, &t) });
             if ok.is_ok() {
-                // SAFETY: reader is the live source reader; the returned media type is owned by the binding and kept only if the call succeeded.
+                // SAFETY: reader is the live source reader; the media type returned is owned by t and kept only if the call succeeded.
                 if let Ok(t) = unsafe { reader.GetCurrentMediaType(ai) } {
                     a_index = Some(ai);
                     audio_in = Some(t);
@@ -943,7 +943,7 @@ fn open_source(src: &Path, want_audio: bool) -> Result<Source, Failure> {
 }
 
 fn color_attrs(t: &IMFMediaType) -> windows::core::Result<()> {
-    // SAFETY: t is the live media type built above; the keys are static GUIDs and the values are plain.
+    // SAFETY: t is the borrowed media type parameter, alive for the call; the keys are static GUIDs and the values are plain constants, and each result is propagated with ?.
     unsafe {
         t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
         t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
@@ -962,7 +962,7 @@ struct Writer {
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        // SAFETY: the file is closed once, in Drop, before the writer is released; Writer owns the byte stream.
+        // SAFETY: the byte stream is owned by Writer and closed once, in Drop, before the writer's other interfaces are released.
         unsafe {
             let _ = self.file.Close();
         }
@@ -988,11 +988,11 @@ fn make_writer(
     }
     let url = windows::core::HSTRING::from(dst.as_os_str());
     let file = setup(
-        // SAFETY: URL is a live HSTRING and MFCreateFile only reads the flags; the returned byte stream is owned by the caller.
+        // SAFETY: url is a live HSTRING of the destination path and MFCreateFile only reads the flags; the returned byte stream is owned by the caller.
         unsafe { MFCreateFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE, &url) },
         "no se pudo crear el archivo",
     )?;
-    // SAFETY: url is a live HSTRING of the destination path and attrs is the live attribute object; the returned sink writer is owned by the caller.
+    // SAFETY: url is the destination HSTRING; file and attrs are live objects borrowed for the call; the returned sink writer is owned by the caller.
     let writer = setup(unsafe { MFCreateSinkWriterFromURL(None, &file, &attrs) }, "no se pudo crear el archivo")?;
     let (subtype, profile) = match codec {
         OutputCodec::H264 => (MFVideoFormat_H264, eAVEncH264VProfile_High.0 as u32),
@@ -1004,7 +1004,7 @@ fn make_writer(
     // SAFETY: out is the live output media type built above; the key is a static UINT32 and profile is a plain value.
     setup(unsafe { out.SetUINT32(&MF_MT_MPEG2_PROFILE, profile) }, "perfil")?;
     setup(color_attrs(&out), "color")?;
-    // SAFETY: writer is the live sink writer of this function; out is passed by reference for the call and the stream index is owned by the caller.
+    // SAFETY: writer is the live sink writer of this function; out is a live media type passed by reference; the returned stream index is owned by the caller.
     let video = setup(unsafe { writer.AddStream(&out) }, "pista de video")?;
     let input = setup(video_type(&MFVideoFormat_NV12, w, h, fps), "tipo NV12")?;
     // SAFETY: input is the live NV12 media type built above; the key is a static UINT32 and w is a plain value.
@@ -1020,7 +1020,7 @@ fn make_writer(
         let ch = unsafe { ain.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.unwrap_or(2);
         let aac = setup(
             (|| -> windows::core::Result<IMFMediaType> {
-                // SAFETY: the AAC media type is built in the closure below and owned by it; the result is converted to a Result, so nothing escapes the block.
+                // SAFETY: the AAC media type is built in the block below and owned by it; each call uses a static key and a plain value, and the result is propagated with ?.
                 unsafe {
                     let t = MFCreateMediaType()?;
                     t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -1035,9 +1035,9 @@ fn make_writer(
             })(),
             "tipo AAC",
         )?;
-        // SAFETY: writer is the live sink writer; aac is the live output type built above and is passed by reference for the call.
+        // SAFETY: writer is the live sink writer; aac is the live output type built above and is passed by reference for the call; the stream index is owned by the caller.
         let a = setup(unsafe { writer.AddStream(&aac) }, "pista AAC")?;
-        // SAFETY: writer is the live sink writer; ain is the live input type borrowed for the call.
+        // SAFETY: writer is the live sink writer; ain is the live audio input type borrowed for the call.
         setup(unsafe { writer.SetInputMediaType(a, ain, None) }, "codificador AAC")?;
         audio = Some(a);
     }
@@ -1047,7 +1047,7 @@ fn make_writer(
 }
 
 fn sample_nv12(sample: &IMFSample, w: u32, h: u32, stride: u32) -> Result<Vec<u8>, Failure> {
-    // SAFETY: sample is a live IMFSample borrowed from the caller; the contiguous buffer returned is owned here and released at the end of the scope.
+    // SAFETY: sample is a live IMFSample borrowed from the caller; the contiguous buffer returned is owned by this function and released when it goes out of scope.
     let buf = streaming(unsafe { sample.ConvertToContiguousBuffer() }, "cuadro")?;
     // SAFETY: ptr and len are out-parameters of Lock on the buffer above; the slice built from them is used only before the matching Unlock.
     unsafe {
@@ -1064,9 +1064,9 @@ fn sample_nv12(sample: &IMFSample, w: u32, h: u32, stride: u32) -> Result<Vec<u8
 
 /// Field order of a frame: what the sample says or, if it does not say, the type.
 fn fields_of(sample: &IMFSample, default: Interlace) -> FieldOrder {
-    // SAFETY: sample is a live IMFSample borrowed from the caller; GetUINT32 writes into a plain value and unwrap_or covers failure.
+    // SAFETY: sample is a live IMFSample borrowed from the caller; GetUINT32 writes into a plain value and the result is turned into an Option with .ok().
     let interlaced = unsafe { sample.GetUINT32(&MFSampleExtension_Interlaced) }.ok();
-    // SAFETY: sample is a live IMFSample borrowed from the caller; GetUINT32 writes into a plain value and unwrap_or covers failure.
+    // SAFETY: sample is a live IMFSample borrowed from the caller; GetUINT32 writes into a plain value and the result is turned into an Option with .ok().
     let bottom = unsafe { sample.GetUINT32(&MFSampleExtension_BottomFieldFirst) }.ok();
     match (interlaced, default) {
         (Some(0), _) => FieldOrder::Progressive,
@@ -1210,7 +1210,7 @@ fn run(
             None
         };
         if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 && is_video {
-            // SAFETY: s.reader is the live source reader of this function; index comes from the read above; the media type is owned by cur.
+            // SAFETY: s.reader is the live source reader of this function; index comes from the read above; the media type returned is owned by cur.
             let cur = streaming(unsafe { s.reader.GetCurrentMediaType(index) }, "tipo de video")?;
             // SAFETY: cur is the live current media type obtained above; the key is a static UINT64 attribute and unwrap_or covers failure.
             if hi_lo(unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0)) != (s.width, s.height) {

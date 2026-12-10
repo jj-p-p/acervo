@@ -17,8 +17,7 @@ extern "system" {
 
 #[cfg(windows)]
 fn set_state(flags: u32) {
-    // SAFETY: Win32 function without pointers; it only changes the thread's power state.
-    // SAFETY: SetThreadExecutionState takes only a flags value and affects the calling thread; there are no pointers to keep valid.
+    // SAFETY: SetThreadExecutionState takes only a flags value and changes the calling thread's execution state; it keeps no pointers.
     unsafe {
         SetThreadExecutionState(flags);
     }

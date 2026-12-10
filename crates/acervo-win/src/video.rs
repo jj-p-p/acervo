@@ -154,6 +154,10 @@ pub(crate) fn rows_fit(
 /// the buffer that `scan0` belongs to (see [`rows_fit`]); the rows are read only if they fit in it.
 unsafe fn copy_rgb(scan0: *const u8, stride: isize, len: usize, f: &Format) -> io::Result<RgbImage> {
     let (ax, ay, aw, ah) = f.aperture;
+    // The copy is the whole aperture: a frame over the decode budget is refused before it is allocated.
+    if !crate::transcode::frame_within_budget(aw, ah) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "cuadro de video demasiado grande"));
+    }
     if !rows_fit(stride, f.height, f.width as u64 * 4, ay, ah, (ax + aw) as u64 * 4, len) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "búfer de fotograma corto"));
     }

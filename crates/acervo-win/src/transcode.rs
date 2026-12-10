@@ -9,7 +9,7 @@ use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use acervo_core::video::{normalize_rotation, proxy_bitrate, proxy_size, rotated_size, AudioCodec, VideoCodec, VideoProbe};
@@ -28,21 +28,100 @@ pub const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// before any Media Foundation object so that it is dropped after them.
 pub(crate) struct MfSession;
 
+/// Live Media Foundation sessions. Media Foundation is started by the first and shut down by the
+/// last, so a job that outlived its timeout (still holding its session) keeps it running.
+static MF_SESSIONS: SessionCount = SessionCount::new();
+
+/// Starts and stops a shared resource by reference count: `start` runs for the first holder and
+/// `stop` for the last one.
+#[derive(Default)]
+pub(crate) struct SessionCount(Mutex<usize>);
+
+impl SessionCount {
+    pub(crate) const fn new() -> Self {
+        SessionCount(Mutex::new(0))
+    }
+
+    pub(crate) fn enter(&self, start: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let mut n = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *n == 0 {
+            start()?;
+        }
+        *n += 1;
+        Ok(())
+    }
+
+    pub(crate) fn leave(&self, stop: impl FnOnce()) {
+        let mut n = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            stop();
+        }
+    }
+}
+
 impl MfSession {
     pub(crate) fn start() -> io::Result<Self> {
         ensure_com();
-        unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }.map_err(to_io)?;
+        MF_SESSIONS.enter(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }.map_err(to_io))?;
         Ok(MfSession)
     }
 }
 
 impl Drop for MfSession {
     fn drop(&mut self) {
-        unsafe {
+        MF_SESSIONS.leave(|| unsafe {
             let _ = MFShutdown();
-        }
+        });
     }
 }
+
+/// Jobs that may run at once. A job keeps its slot until its thread really ends, even after its
+/// caller gave up on it: a hostile file cannot make threads pile up.
+pub(crate) struct WorkerLimit {
+    free: Mutex<usize>,
+    freed: Condvar,
+}
+
+/// A held slot; it is returned when dropped, also if the job panics.
+pub(crate) struct Slot(&'static WorkerLimit);
+
+impl WorkerLimit {
+    pub(crate) const fn new(n: usize) -> Self {
+        WorkerLimit { free: Mutex::new(n), freed: Condvar::new() }
+    }
+
+    /// Waits up to `wait` for a free slot. `None` if none was freed in time.
+    fn acquire(&'static self, wait: Duration) -> Option<Slot> {
+        let deadline = Instant::now() + wait;
+        let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        while *free == 0 {
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            free = self.freed.wait_timeout(free, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        *free -= 1;
+        Some(Slot(self))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut free = self.0.free.lock().unwrap_or_else(|e| e.into_inner());
+        *free += 1;
+        self.0.freed.notify_one();
+    }
+}
+
+/// `true` if a frame of `w` x `h` pixels is within the decode budget (the same limit WIC applies).
+pub(crate) fn frame_within_budget(w: u32, h: u32) -> bool {
+    w as u64 * h as u64 <= crate::wic::MAX_DECODE_PIXELS
+}
+
+/// Slots for the Media Foundation and decoding jobs of the whole process.
+static JOBS: WorkerLimit = WorkerLimit::new(4);
 
 /// Runs `f` in its own thread and waits at most `timeout`. A panic inside becomes
 /// an error.
@@ -51,8 +130,23 @@ pub(crate) fn with_timeout<T: Send + 'static>(
     what: &'static str,
     f: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
+    with_timeout_in(&JOBS, timeout, what, f)
+}
+
+/// [`with_timeout`] with its own slots. The job waits for a slot (up to `timeout`) and holds it
+/// until its thread ends; when none is free the job is refused without starting a thread.
+pub(crate) fn with_timeout_in<T: Send + 'static>(
+    limit: &'static WorkerLimit,
+    timeout: Duration,
+    what: &'static str,
+    f: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let slot = limit.acquire(timeout).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::TimedOut, "hay demasiados trabajos de video en curso; espera a que terminen")
+    })?;
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new().name(format!("acervo-{what}")).spawn(move || {
+        let _slot = slot;
         let r = catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(io::Error::other("fallo interno de Media Foundation")));
         let _ = tx.send(r);
     })?;
@@ -812,5 +906,71 @@ mod tests {
         // Short.
         assert_eq!(nv12_layout(10, 4, 4, 4), None);
         assert_eq!(nv12_layout(10, 0, 4, 4), None);
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    static LIMIT: WorkerLimit = WorkerLimit::new(1);
+
+    #[test]
+    fn a_job_that_outlives_its_timeout_keeps_its_slot_and_no_new_thread_is_started() {
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        // Hangs until the test releases it: its timeout passes first.
+        let first = with_timeout_in(&LIMIT, Duration::from_millis(50), "bloqueado", move || {
+            let _ = release_rx.recv();
+            Ok(1u8)
+        });
+        assert_eq!(first.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        // The orphan still holds the only slot: a new job is refused at once and never runs.
+        let ran = Arc::new(AtomicBool::new(false));
+        let flag = ran.clone();
+        let started = Instant::now();
+        let second = with_timeout_in(&LIMIT, Duration::from_millis(50), "nuevo", move || {
+            flag.store(true, Ordering::SeqCst);
+            Ok(2u8)
+        });
+        assert_eq!(second.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(!ran.load(Ordering::SeqCst), "no se crea un hilo más mientras el anterior sigue");
+        // When the orphan ends, its slot is free again.
+        release_tx.send(()).unwrap();
+        let mut ok = Err(io::Error::other("no liberado"));
+        for _ in 0..100 {
+            ok = with_timeout_in(&LIMIT, Duration::from_millis(50), "tercero", || Ok(3u8));
+            if ok.is_ok() {
+                break;
+            }
+        }
+        assert_eq!(ok.unwrap(), 3);
+    }
+
+    #[test]
+    fn media_foundation_stays_started_while_any_session_is_alive() {
+        let count = SessionCount::default();
+        let starts = std::cell::Cell::new(0);
+        let stops = std::cell::Cell::new(0);
+        let start = || {
+            starts.set(starts.get() + 1);
+            Ok(())
+        };
+        let stop = || stops.set(stops.get() + 1);
+        count.enter(start).unwrap();
+        count.enter(start).unwrap();
+        assert_eq!(starts.get(), 1, "una sola puesta en marcha");
+        count.leave(stop);
+        assert_eq!(stops.get(), 0, "el orphan sigue usando Media Foundation");
+        count.leave(stop);
+        assert_eq!(stops.get(), 1, "la última sesión la apaga");
+    }
+
+    #[test]
+    fn frames_over_the_decode_budget_are_refused() {
+        assert!(frame_within_budget(15_000, 15_000));
+        assert!(!frame_within_budget(16_384, 16_384), "268 MP supera el presupuesto de WIC");
+        assert!(frame_within_budget(16_384, 1_000));
+        assert!(!frame_within_budget(u32::MAX, 2));
     }
 }

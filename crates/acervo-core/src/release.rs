@@ -723,7 +723,7 @@ pub fn was_deleted(lib: &Library, batch: i64, path: &str) -> Result<bool> {
 
 /// Deletion safeguard: `path` must be registered as the `stage` destination of the
 /// batch, and its canonicalized path must be inside that batch's staging folder
-/// (`...\Acervo - para liberar\<batch>`), also canonicalized.
+/// (`...\Acervo - clones por eliminar\<batch>`), also canonicalized.
 pub fn check_deletable(lib: &Library, batch: i64, path: &str) -> Result<PathBuf> {
     let staging: Option<String> = lib
         .db()
@@ -973,7 +973,7 @@ pub fn release_delete(
 }
 
 /// Deletes EMPTY folders of the staging of `batch`, from each `dir` upward up to
-/// the batch folder inclusive (and `Acervo - para liberar` if it was left empty). It never deletes
+/// the batch folder inclusive (and `Acervo - clones por eliminar` if it was left empty). It never deletes
 /// content: `remove_dir` fails if the folder has anything.
 pub fn prune_staging(_lib: &Library, batch: i64, dirs: &[PathBuf]) {
     let mut dirs = dirs.to_vec();

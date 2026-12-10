@@ -283,7 +283,7 @@ CREATE TABLE ops (
     -- relativa a la biblioteca con '/' (renombre de ajuste de fecha, `kind = 'rename'`).
     src      TEXT NOT NULL,
     -- Destino: relativo a la biblioteca con '/', salvo en `stage` y `delete` (absoluto,
-    -- dentro de "<disco>\Acervo - para liberar\<lote>").
+    -- dentro de "<disco>\Acervo - clones por eliminar\<lote>").
     dst      TEXT NOT NULL,
     size     INTEGER NOT NULL,
     hash     BLOB NOT NULL,

@@ -14,6 +14,12 @@ const CR3_UUID: [u8; 16] = [
     0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
 ];
 const MAX_EXIF_ITEM: u64 = 4 * 1024 * 1024;
+
+/// `true` if an extent of `len` bytes still fits in the Exif item after `have` bytes. Extent lengths
+/// come from the file: the sum is checked, so a huge length cannot wrap around.
+fn fits_item(have: u64, len: u64) -> bool {
+    have.checked_add(len).is_some_and(|total| total <= MAX_EXIF_ITEM)
+}
 const NO_PREVIEWS: Opts = Opts { previews: false, dims: false };
 
 #[derive(Clone, Copy, Debug)]
@@ -234,7 +240,7 @@ pub(crate) fn heif(src: &mut dyn Src, meta: &mut MediaMeta) -> Result<(), MetaEr
             };
             let Some(start) = start else { continue };
             let len = if ex.len == 0 { src.size().saturating_sub(start) } else { ex.len };
-            if data.len() as u64 + len > MAX_EXIF_ITEM {
+            if !fits_item(data.len() as u64, len) {
                 break;
             }
             if let Some(b) = read_vec(src, start, len, MAX_EXIF_ITEM) {
@@ -720,6 +726,14 @@ mod tests {
         assert_eq!((g.lat, g.lon, g.alt), (-33.4489, -70.6693, Some(570.0)));
         assert!(parse_iso6709("+91.0+000.0/").is_none());
         assert!(parse_iso6709("garbage").is_none());
+    }
+
+    #[test]
+    fn extent_lengths_from_the_file_cannot_wrap_the_item_size() {
+        assert!(fits_item(0, MAX_EXIF_ITEM));
+        assert!(!fits_item(1, MAX_EXIF_ITEM));
+        assert!(!fits_item(MAX_EXIF_ITEM, u64::MAX), "la suma se desborda: se rechaza sin pánico");
+        assert!(!fits_item(u64::MAX, 1));
     }
 
     #[test]

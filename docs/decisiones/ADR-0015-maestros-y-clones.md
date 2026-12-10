@@ -1,97 +1,95 @@
-# ADR-0015: maestros y clones
+# ADR-0015: masters and clones
 
-Estado: aceptada. Fecha: 2026-10-27. Reemplaza en parte a ADR-0007 y ADR-0014.
+Status: accepted. Date: 2026-10-27. Partially replaces ADR-0007 and ADR-0014.
 
-## Contexto
+## Context
 
-El usuario precisó el objetivo: el original de cada foto no se borra, **se mueve** a la
-biblioteca; lo que hay que encontrar y eliminar son sus **clones**: copias idénticas, el JPG
-gemelo de un RAW, exportaciones (por ejemplo desde Lightroom) y versiones reescaladas o
-recomprimidas (WhatsApp, redes sociales).
+The user clarified the goal: the original of each photo is not deleted, it is **moved** to the
+library; what has to be found and deleted are its **clones**: identical copies, the twin JPG
+of a RAW, exports (for example from Lightroom) and rescaled or recompressed versions
+(WhatsApp, social networks).
 
-## Decisión
+## Decision
 
-### Familia de una foto
+### A photo's family
 
-Cada foto forma una familia: un **maestro**, que entra a la biblioteca, y cero o más
-**clones**. Clases de clon, de más a menos segura:
+Each photo forms a family: one **master**, which enters the library, and zero or more
+**clones**. Clone classes, from most to least safe:
 
-| Clase | Regla | Propuesta por defecto |
+| Class | Rule | Default proposal |
 |---|---|---|
-| `duplicate` | idéntico byte a byte (ADR-0004) | clon, marcado |
-| `raw_twin` | JPG/HEIC gemelo del RAW (6 condiciones de ADR-0005) | clon, marcado |
-| `export` | misma fecha EXIF de captura (y subsegundo si ambos lo tienen), misma cámara, dHash ≤ 12 y además es **derivado** | clon, marcado |
-| `resized` | sin fecha de captura en común (WhatsApp borra el EXIF), dHash ≤ 6, proporción dentro del 2 % y con **menos píxeles** que el maestro | clon, marcado |
+| `duplicate` | byte-for-byte identical (ADR-0004) | clone, checked |
+| `raw_twin` | JPG/HEIC twin of the RAW (6 conditions of ADR-0005) | clone, checked |
+| `export` | same EXIF capture date (and subsecond if both have it), same camera, dHash <= 12 and it is also **derived** | clone, checked |
+| `resized` | no capture date in common (WhatsApp strips EXIF), dHash <= 6, aspect ratio within 2 % and with **fewer pixels** than the master | clone, checked |
 
-**Derivado** significa que no es un original de cámara del mismo nivel que el maestro: tiene
-menos píxeles, o su `Software` difiere del de la cámara del maestro, o le falta la cámara que
-el maestro sí declara, o su formato es distinto. **Dos originales de cámara de la misma
-resolución nunca son clones entre sí** salvo que sean idénticos byte a byte: así las
-ráfagas (fotos casi iguales del mismo segundo) jamás se proponen como clones. Las parecidas
-que no cumplen ninguna regla siguen en revisión manual como antes (ADR-0004).
+**Derived** means that it is not a camera original at the same level as the master: it has
+fewer pixels, or its `Software` differs from the master's camera, or it lacks the camera that
+the master does declare, or its format is different. **Two camera originals of the same
+resolution are never clones of each other** unless they are byte-for-byte identical: this way
+bursts (nearly identical photos from the same second) are never proposed as clones. Similar
+ones that meet no rule remain in manual review as before (ADR-0004).
 
-**Elección del maestro** dentro de la familia: RAW; si no hay, la imagen con datos de cámara y
-más píxeles; a igualdad, el archivo más grande; a igualdad, la ruta más corta.
+**Choosing the master** within the family: the RAW; if there is none, the image with camera
+data and more pixels; on a tie, the larger file; on a tie, the shorter path.
 
-### Importación
+### Import
 
-- El modo por defecto pasa a ser **mover**: el maestro se traslada a la biblioteca. En el
-  mismo disco es un renombre. Entre discos es copia, relectura y comparación byte a byte
-  contra el origen y, solo si coincide, eliminación del archivo de origen. Eso es mover, no
-  perder: el contenido queda verificado en la biblioteca antes de quitarlo de su lugar
-  anterior. Cada paso queda en el diario y se puede deshacer (al deshacer vuelve a su disco
-  con la misma verificación).
-- El modo copiar sigue disponible para quien quiera probar sin tocar nada.
-- Los clones **no entran** a la biblioteca y **no se tocan** durante la importación.
+- The default mode becomes **move**: the master is moved to the library. On the same drive it
+  is a rename. Between drives it is a copy, re-read and byte-by-byte comparison against the
+  source and, only if it matches, deletion of the source file. That is moving, not losing: the
+  content is verified in the library before it is removed from its previous place. Each step
+  is recorded in the journal and can be undone (on undo it returns to its drive with the same
+  verification).
+- Copy mode remains available for whoever wants to try without touching anything.
+- Clones **do not enter** the library and are **not touched** during the import.
 
-### Revisión y eliminación de clones
+### Review and deletion of clones
 
-1. Tras analizar, la pantalla de revisión muestra cada familia lado a lado: maestro y clones
-   con su clase, resolución, tamaño, fecha y ruta. El usuario puede desmarcar cualquier clon
-   (entonces se importa como foto propia) o cambiar el maestro.
-2. Después de importar, **Eliminar clones** (la antigua "Liberar espacio") trabaja en dos
-   pasos: preparar (renombre en su mismo disco a `Acervo - clones por eliminar\<lote>\<clase>`,
-   deshacible) y eliminar definitivamente con confirmación escrita de la cantidad. Antes de
-   eliminar cada clon se comprueba otra vez que su maestro sigue en la biblioteca con su hash,
-   y para `duplicate` además la igualdad byte a byte.
-3. Los originales que quedaron en su lugar por haber importado en modo copiar se pueden
-   liberar con la misma función (clase `in_library`, comparación byte a byte).
+1. After analysis, the review screen shows each family side by side: master and clones with
+   their class, resolution, size, date and path. The user can uncheck any clone (then it is
+   imported as its own photo) or change the master.
+2. After importing, **Eliminar clones** (Delete clones; the former "Liberar espacio") works in
+   two steps: prepare (rename on its own drive to `Acervo - clones por eliminar\<batch>\<class>`,
+   undoable) and delete permanently with written confirmation of the quantity. Before
+   deleting each clone it is checked again that its master is still in the library with its
+   hash, and for `duplicate` also the byte-by-byte equality.
+3. Originals that stayed in place because the import was done in copy mode can be freed with
+   the same function (class `in_library`, byte-by-byte comparison).
 
-## Consecuencias
+## Consequences
 
-- Cambia el contrato: `ExclusionReason` gana `Export` y `Resized`; `PlanDecisions` gana los
-  clones que el usuario desmarcó y los maestros elegidos a mano.
-- ADR-0007: mover entre discos vuelve a ser copia verificada + eliminación del origen.
-- ADR-0014: la eliminación se aplica a clones y, en modo copiar, a originales ya copiados.
+- The contract changes: `ExclusionReason` gains `Export` and `Resized`; `PlanDecisions` gains
+  the clones the user unchecked and the masters chosen by hand.
+- ADR-0007: moving between drives becomes a verified copy + deletion of the source again.
+- ADR-0014: deletion applies to clones and, in copy mode, to originals already copied.
 
-## Correcciones tras la revisión independiente (2026-10-27)
+## Corrections after the independent review (2026-10-27)
 
-- **Ráfagas y JPG de cámara.** Un JPG que declara la misma cámara que el maestro y un
-  `Software` de cámara nunca es "derivado": solo puede ser gemelo de un RAW (las 6
-  condiciones de ADR-0005, incluida la misma raíz) o una foto independiente, aunque tenga
-  otro formato o menos píxeles. Así una toma de una ráfaga cuyo RAW no está nunca queda como
-  exportación del RAW de otra toma, y un JPG de cámara renombrado se importa.
-- **Reescaladas.** Si el maestro tiene fecha de captura EXIF, la distancia de dHash debe ser
-  ≤ 3 (antes 6); si no la tiene, sigue ≤ 6. La revisión lado a lado sigue siendo obligatoria
-  antes de eliminar.
-- **Compañeros.** El compañero (`.xmp`, `.aae`, XML, `.thm`, `.srt`, video de Live Photo) de
-  un archivo que queda fuera no hereda su clase de clon: queda en su lugar con la razón
-  `companion_of_excluded` y nunca es candidato de "Eliminar clones". Tampoco lo son, en
-  ninguna clase, los compañeros copiados en modo copiar.
-- **Live Photo.** Un video solo es Live Photo de una imagen si ambos tienen fecha y difieren
-  ≤ 3 s; sin fecha es un video independiente.
-- **RAW descartados.** Con una política que conserva el JPG ("Solo el JPG"), el RAW que queda
-  fuera tiene su propia razón y clase (`raw_discarded`), desmarcada por defecto y con revisión
-  obligatoria; ya no se presenta como "JPG gemelo". Los JPG gemelos (`raw_twins`) también
-  pasan a estar desmarcados por defecto y a exigir revisión lado a lado.
-- **Biblioteca existente (importación disco por disco).** Los ítems de la biblioteca son
-  miembros anclados de su familia: el índice (`LibraryIndex`) lleva por ítem su nombre de
-  origen, captura EXIF con subsegundo, cámara, software, dimensiones, dHash, formato y familia
-  (esquema v2 de la base). En una importación posterior, el gemelo JPG, la exportación o la
-  reescalada de un maestro que ya está en la biblioteca se reconocen como clones de ese
-  maestro. Si la política conserva la versión nueva, se suma a la familia existente con la
-  primera etiqueta libre (`(export 3)` si ya hay `(export)` y `(export 2)`), y las versiones que
-  la familia ya tiene ocupan cupo de `max_extras`. Solo los maestros de la biblioteca anclan
-  familias, y lo que ya está en la biblioteca nunca pasa a ser clon automáticamente: solo lo
-  nuevo puede serlo.
-
+- **Bursts and camera JPGs.** A JPG that declares the same camera as the master and a camera
+  `Software` is never "derived": it can only be the twin of a RAW (the 6 conditions of
+  ADR-0005, including the same stem) or an independent photo, even if it has another format
+  or fewer pixels. This way a shot from a burst whose RAW is not present never ends up as an
+  export of another shot's RAW, and a renamed camera JPG is imported.
+- **Rescaled.** If the master has an EXIF capture date, the dHash distance must be <= 3
+  (previously 6); if it does not, it remains <= 6. Side-by-side review remains mandatory
+  before deleting.
+- **Companions.** The companion (`.xmp`, `.aae`, XML, `.thm`, `.srt`, Live Photo video) of a
+  file left out does not inherit its clone class: it stays in place with the reason
+  `companion_of_excluded` and is never a candidate for "Eliminar clones". Companions copied in
+  copy mode are not candidates either, in any class.
+- **Live Photo.** A video is a Live Photo of an image only if both have a date and differ by
+  <= 3 s; without a date it is an independent video.
+- **Discarded RAWs.** With a policy that keeps the JPG ("Solo el JPG", JPG only), the RAW left
+  out has its own reason and class (`raw_discarded`), unchecked by default and with mandatory
+  review; it is no longer presented as a "JPG gemelo" (twin JPG). Twin JPGs (`raw_twins`) are
+  also now unchecked by default and require side-by-side review.
+- **Existing library (drive-by-drive import).** The library's items are anchored members of
+  their family: the index (`LibraryIndex`) carries, per item, its source name, EXIF capture
+  with subsecond, camera, software, dimensions, dHash, format and family (database schema
+  v2). In a later import, the JPG twin, the export or the rescaled version of a master that is
+  already in the library are recognized as clones of that master. If the policy keeps the new
+  version, it is added to the existing family with the first free label (`(export 3)` if
+  `(export)` and `(export 2)` already exist), and the versions the family already has take up
+  quota of `max_extras`. Only the library's masters anchor families, and what is already in the
+  library never becomes a clone automatically: only what is new can be one.

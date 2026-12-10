@@ -122,15 +122,40 @@ fn display_size(w: u32, h: u32, par: (u32, u32), max_px: u32) -> (u32, u32) {
     fit(dw, h, max_px)
 }
 
-/// BGRX with rows of `stride` bytes from `scan0` → RGB of the `aperture` crop.
-unsafe fn copy_rgb(scan0: *const u8, stride: isize, len: Option<usize>, f: &Format) -> io::Result<RgbImage> {
+/// `true` if the aperture rows, read with `stride` from `scan0`, lie inside a buffer of `len` bytes
+/// that holds a frame of `frame_height` rows of `frame_row_bytes` (the last row need not be padded).
+/// The buffer starts at `scan0` for a top-down frame; for a bottom-up one (negative stride) it starts
+/// `(frame_height - 1) * |stride|` bytes before `scan0`.
+pub(crate) fn rows_fit(
+    stride: isize,
+    frame_height: u32,
+    frame_row_bytes: u64,
+    first_row: u32,
+    rows: u32,
+    row_bytes: u64,
+    len: usize,
+) -> bool {
+    if rows == 0 || frame_height == 0 {
+        return false;
+    }
+    let (s, h) = (stride as i128, frame_height as i128);
+    let span = (h - 1) * s.abs() + frame_row_bytes as i128;
+    let start = ((h - 1) * s).min(0);
+    if span > len as i128 {
+        return false;
+    }
+    let last = first_row as i128 + rows as i128 - 1;
+    let lo = (first_row as i128 * s).min(last * s);
+    let hi = (first_row as i128 * s).max(last * s) + row_bytes as i128;
+    lo >= start && hi <= start + span
+}
+
+/// BGRX with rows of `stride` bytes from `scan0` → RGB of the `aperture` crop. `len` is the size of
+/// the buffer that `scan0` belongs to (see [`rows_fit`]); the rows are read only if they fit in it.
+unsafe fn copy_rgb(scan0: *const u8, stride: isize, len: usize, f: &Format) -> io::Result<RgbImage> {
     let (ax, ay, aw, ah) = f.aperture;
-    if let Some(len) = len {
-        // With a contiguous buffer of positive stride it is checked that it is enough.
-        let need = (ay + ah - 1) as usize * stride.unsigned_abs() + ((ax + aw) * 4) as usize;
-        if stride < 0 || need > len {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "búfer de fotograma corto"));
-        }
+    if !rows_fit(stride, f.height, f.width as u64 * 4, ay, ah, (ax + aw) as u64 * 4, len) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "búfer de fotograma corto"));
     }
     let mut data = Vec::with_capacity((aw * ah * 3) as usize);
     for y in ay..ay + ah {
@@ -243,7 +268,11 @@ impl Reader {
             let r = if scan0.is_null() || pitch.unsigned_abs() < f.width * 4 {
                 Err(io::Error::new(io::ErrorKind::InvalidData, "búfer de fotograma inválido"))
             } else {
-                copy_rgb(scan0, pitch as isize, None, &f)
+                // The 2D buffer's contiguous length bounds the rows, as the 1D one does.
+                match b2.GetContiguousLength() {
+                    Ok(len) => copy_rgb(scan0, pitch as isize, len as usize, &f),
+                    Err(e) => Err(to_io(e)),
+                }
             };
             let _ = b2.Unlock2D();
             r?
@@ -254,7 +283,7 @@ impl Reader {
             let r = if ptr.is_null() || f.stride.unsigned_abs() < f.width * 4 {
                 Err(io::Error::new(io::ErrorKind::InvalidData, "búfer de fotograma inválido"))
             } else {
-                copy_rgb(ptr, f.stride.unsigned_abs() as isize, Some(len as usize), &f)
+                copy_rgb(ptr, f.stride.unsigned_abs() as isize, len as usize, &f)
             };
             let _ = buffer.Unlock();
             let mut img = r?;
@@ -430,14 +459,35 @@ mod tests {
             buf.extend_from_slice(&[255, 0, 0, 0]);
         }
         let f = Format { width: 3, height: 2, stride: 12, aperture: (1, 0, 2, 2), par: (1, 1) };
-        let img = unsafe { copy_rgb(buf.as_ptr(), 12, Some(buf.len()), &f) }.unwrap();
+        let img = unsafe { copy_rgb(buf.as_ptr(), 12, buf.len(), &f) }.unwrap();
         assert_eq!((img.width, img.height), (2, 2));
         assert_eq!(&img.data[..3], &[255, 0, 0]);
         assert_eq!(&img.data[6..9], &[0, 0, 255]);
         // Negative stride from the last row (as Lock2D delivers a bottom-up DIB).
-        let up = unsafe { copy_rgb(buf.as_ptr().add(12), -12, None, &f) }.unwrap();
+        // The bottom-up buffer is the 24 bytes that start 12 bytes before scan0.
+        let up = unsafe { copy_rgb(buf.as_ptr().add(12), -12, 24, &f) }.unwrap();
         assert_eq!(&up.data[..3], &[0, 0, 255], "la primera fila es la de scan0");
         // A buffer that is not enough is an error, not an out-of-range read.
-        assert!(unsafe { copy_rgb(buf.as_ptr(), 12, Some(buf.len() - 1), &f) }.is_err());
+        assert!(unsafe { copy_rgb(buf.as_ptr(), 12, buf.len() - 1, &f) }.is_err());
+        // A 2D buffer whose contiguous length does not cover the frame: an error, not a read past its end.
+        assert!(unsafe { copy_rgb(buf.as_ptr(), 12, 12, &f) }.is_err());
+    }
+
+    #[test]
+    fn rows_must_lie_inside_the_buffer() {
+        // Frame of 4 rows of 12 bytes, aperture rows 1..3 with 8 bytes each.
+        assert!(rows_fit(12, 4, 12, 1, 2, 8, 48));
+        assert!(!rows_fit(12, 4, 12, 1, 2, 8, 47), "un byte menos del cuadro completo");
+        assert!(!rows_fit(12, 4, 12, 1, 2, 8, 0));
+        assert!(!rows_fit(12, 4, 12, 3, 2, 8, 48), "la última fila del recorte se sale del cuadro");
+        // Padded stride: the frame is stride * (h - 1) plus one unpadded row.
+        assert!(rows_fit(64, 4, 12, 0, 4, 12, 204));
+        assert!(!rows_fit(64, 4, 12, 0, 4, 12, 203));
+        // Bottom-up (negative stride): the buffer starts (h-1) rows before scan0.
+        assert!(rows_fit(-12, 4, 12, 0, 4, 8, 48));
+        assert!(!rows_fit(-12, 4, 12, 0, 4, 8, 47));
+        // Degenerate frames are refused.
+        assert!(!rows_fit(12, 0, 12, 0, 1, 4, 48));
+        assert!(!rows_fit(12, 4, 12, 0, 0, 4, 48));
     }
 }

@@ -332,3 +332,39 @@ fn shift_and_set_still_record_manual() {
     assert_eq!(source_of(&env, id).as_deref(), Some("manual"));
     assert_eq!(rel_of(&env, id), "2020/11/2020-11-20 01.00.00.jpg");
 }
+
+#[test]
+fn a_journal_path_that_escapes_the_library_is_refused_on_undo_and_recovery() {
+    // The journal is trusted only with paths that stay inside the library: a crafted `src` must
+    // not move the media out of it, neither when undoing nor when recovering after a cut.
+    let env = Env::new();
+    let mut b = PlanBuilder::default();
+    let mp4 = env.file("C0001.MP4", b"video");
+    let v = b.import(analyzed(&mp4, MediaKind::Video, None), "2021/07/2021-07-01 23.30.00.mp4", Category::Dated, Some(dt(2021, 7, 1, 23, 30, 0)));
+    let _ = v;
+    run(&env, &b, ImportMode::Copy, &StdFs);
+    let id = id_of(&env, "2021/07/2021-07-01 23.30.00.mp4");
+    let rep = adjust_dates(&env.lib, &[id], &DateAdjustment::Shift { seconds: 3600 }, &StdFs).unwrap();
+    assert_eq!(rep.renamed, 1, "{:?}", rep.problems);
+    let new_rel = "2021/07/2021-07-02 00.30.00.mp4";
+    let outside = env.dir.path().join("escape.mp4");
+    {
+        let conn = env.lib.db().conn();
+        let n = conn
+            .execute(
+                "UPDATE ops SET src = ?1 WHERE batch_id = ?2 AND kind = 'rename'",
+                rusqlite::params!["..\\escape.mp4", rep.batch_id],
+            )
+            .unwrap();
+        assert!(n >= 1);
+    }
+    let undo = undo_batch(&env.lib, rep.batch_id, &StdFs, &no_progress).unwrap();
+    assert!(!undo.problems.is_empty(), "la ruta que sale de la biblioteca se rechaza");
+    assert!(env.lib.abs(new_rel).exists(), "el archivo sigue en la biblioteca");
+    assert!(!outside.exists(), "nada se movió fuera de la biblioteca");
+    // The same operation left pending by a cut: recovery refuses it too.
+    env.lib.db().conn().execute("UPDATE ops SET state = 'pending' WHERE batch_id = ?1 AND kind = 'rename'", [rep.batch_id]).unwrap();
+    let rec = acervo_core::execute::recover(&env.lib, &StdFs).unwrap();
+    assert!(!rec.problems.is_empty(), "la recuperación también la rechaza");
+    assert!(env.lib.abs(new_rel).exists() && !outside.exists());
+}

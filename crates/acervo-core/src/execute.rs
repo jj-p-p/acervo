@@ -1116,6 +1116,48 @@ fn describe(e: &Error) -> String {
 // ---------------------------------------------------------------- undo
 
 /// Source path of an operation: absolute (import) or relative (adjustment rename).
+/// Checks the paths of a journal operation before undoing or recovering it: the relative ones must
+/// stay inside the library, and an absolute source must lie inside a source of its import batch
+/// (for a release, the import it came from). The journal is data read back from disk, not a
+/// trusted input.
+fn check_op_paths(lib: &Library, op: &Op) -> Result<()> {
+    let outside = |p: &str| Error::Invalid(format!("la ruta del diario no es válida ni está en el lote: {p}"));
+    match op.kind.as_str() {
+        "rename" => {
+            checked_rel(&op.src).map_err(|_| outside(&op.src))?;
+            checked_rel(&op.dst).map_err(|_| outside(&op.dst))?;
+        }
+        "generate" | "copy" | "move" | "remove_source" => {
+            checked_rel(&op.dst).map_err(|_| outside(&op.dst))?;
+        }
+        _ => {}
+    }
+    if matches!(op.kind.as_str(), "copy" | "move" | "remove_source" | "stage") {
+        let src = Path::new(&op.src);
+        let clean = src.is_absolute() && !src.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir));
+        if !clean || !source_roots(lib, op.batch)?.iter().any(|r| crate::scan::is_under(src, Path::new(r))) {
+            return Err(outside(&op.src));
+        }
+    }
+    Ok(())
+}
+
+/// Source folders of the import a batch belongs to (its own for an import, its parent's for a release).
+fn source_roots(lib: &Library, batch: i64) -> Result<Vec<String>> {
+    let conn = lib.db().conn();
+    let (kind, parent): (String, Option<i64>) = conn.query_row(
+        "SELECT kind, parent_batch FROM batches WHERE id = ?1",
+        [batch],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let owner = if kind == "release" { parent.unwrap_or(-1) } else { batch };
+    let sources: Option<String> = conn
+        .query_row("SELECT sources FROM batches WHERE id = ?1", [owner], |r| r.get(0))
+        .optional()?
+        .flatten();
+    Ok(sources.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+}
+
 fn op_src(lib: &Library, op: &Op) -> PathBuf {
     if op.kind == "rename" {
         lib.abs(&op.src)
@@ -1306,6 +1348,10 @@ pub fn undo_batch(lib: &Library, batch: i64, fs: &dyn FsOps, progress: &dyn Fn(P
             });
             continue;
         }
+        if let Err(err) = check_op_paths(lib, op) {
+            report.problems.push(Problem { path: op.dst.clone(), error: describe(&err) });
+            continue;
+        }
         set_op_state(lib, op.id, "undoing", None)?;
         match revert_on_disk(lib, fs, op) {
             Ok(removed) => {
@@ -1389,6 +1435,11 @@ pub fn recover(lib: &Library, fs: &dyn FsOps) -> Result<RecoveryReport> {
                 path: missing.display().to_string(),
                 error: "disco no conectado; se revisará al volver a abrir la biblioteca con el disco conectado".into(),
             });
+            continue;
+        }
+        if let Err(err) = check_op_paths(lib, &op) {
+            set_op_state(lib, op.id, "failed", Some(&describe(&err)))?;
+            report.problems.push(Problem { path: op.dst.clone(), error: describe(&err) });
             continue;
         }
         let r = if op.state == "pending" { recover_pending(lib, fs, &op, &mut report) } else { recover_undoing(lib, fs, &op, &mut report) };

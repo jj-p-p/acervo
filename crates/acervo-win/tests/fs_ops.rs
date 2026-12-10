@@ -282,3 +282,21 @@ fn file_identity_is_shared_by_hard_links_and_differs_between_files() {
     assert_eq!(id(&a), id(&link), "un enlace duro es el mismo archivo");
     assert_ne!(id(&a), id(&other), "dos archivos iguales no son el mismo archivo");
 }
+
+#[test]
+fn change_time_moves_when_an_edit_restores_the_modification_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("a.jpg");
+    write(&p, b"original");
+    let before = WinFs.file_stamp(&p).unwrap();
+    let date = std::fs::metadata(&p).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    // Same size, same modification date: only the change time can tell.
+    write(&p, b"EDITADO!");
+    std::fs::File::options().write(true).open(&p).unwrap().set_modified(date).unwrap();
+    let after = WinFs.file_stamp(&p).unwrap();
+    assert_eq!((before.size, before.mtime), (after.size, after.mtime));
+    assert_ne!(before.change_time, after.change_time, "el cambio de estado lo delata");
+    assert_eq!(before.identity, after.identity);
+    assert!(before.change_time.is_some() && before.identity.is_some());
+}

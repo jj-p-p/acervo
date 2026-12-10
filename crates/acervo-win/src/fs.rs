@@ -16,8 +16,9 @@ use windows::Win32::Storage::FileSystem::{
 use crate::util::{long_path, to_io, wide};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FileBasicInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION,
+    FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Ioctl::{
     PropertyStandardQuery, StorageDeviceSeekPenaltyProperty, DEVICE_SEEK_PENALTY_DESCRIPTOR,
@@ -128,6 +129,47 @@ pub fn is_rotational(path: &Path) -> Option<bool> {
     }
     .ok()?;
     (returned as usize >= std::mem::size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>()).then_some(desc.IncursSeekPenalty)
+}
+
+/// Identity (volume serial and file index) and NTFS change time of the entry at `path`. It opens the
+/// entry itself, not a link target, with no access rights: only metadata is read.
+fn identity_and_change_time(path: &Path) -> io::Result<(acervo_core::platform::FileIdentity, u64)> {
+    let w = long_path(path)?;
+    let h = unsafe {
+        CreateFileW(
+            PCWSTR(w.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    }
+    .map_err(to_io)?;
+    // The handle is closed on every path below.
+    let read = || -> io::Result<(acervo_core::platform::FileIdentity, u64)> {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(h, &mut info) }.map_err(to_io)?;
+        let identity = acervo_core::platform::FileIdentity {
+            volume: info.dwVolumeSerialNumber as u64,
+            index: ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
+        };
+        let mut basic = FILE_BASIC_INFO::default();
+        unsafe {
+            GetFileInformationByHandleEx(
+                h,
+                FileBasicInfo,
+                (&mut basic as *mut FILE_BASIC_INFO).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        }
+        .map_err(to_io)?;
+        Ok((identity, basic.ChangeTime as u64))
+    };
+    let result = read();
+    let _ = unsafe { CloseHandle(h) };
+    result
 }
 
 /// Production `FsOps`.
@@ -302,28 +344,13 @@ impl FsOps for WinFs {
     }
 
     fn file_identity(&self, path: &Path) -> io::Result<acervo_core::platform::FileIdentity> {
-        // Opens the entry itself (not a link target), with no access rights: only the identity is read.
-        let w = long_path(path)?;
-        let h = unsafe {
-            CreateFileW(
-                PCWSTR(w.as_ptr()),
-                0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                None,
-                OPEN_EXISTING,
-                FILE_FLAG_OPEN_REPARSE_POINT,
-                None,
-            )
-        }
-        .map_err(to_io)?;
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        let r = unsafe { GetFileInformationByHandle(h, &mut info) };
-        let _ = unsafe { CloseHandle(h) };
-        r.map_err(to_io)?;
-        Ok(acervo_core::platform::FileIdentity {
-            volume: info.dwVolumeSerialNumber as u64,
-            index: ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
-        })
+        identity_and_change_time(path).map(|(id, _)| id)
+    }
+
+    fn file_stamp(&self, path: &Path) -> io::Result<acervo_core::platform::FileStamp> {
+        let base = acervo_core::scan::file_stamp(path)?;
+        let (identity, change) = identity_and_change_time(path)?;
+        Ok(acervo_core::platform::FileStamp { identity: Some(identity), change_time: Some(change), ..base })
     }
 
     fn device_key(&self, path: &Path) -> Option<String> {

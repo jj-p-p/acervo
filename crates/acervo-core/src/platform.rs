@@ -86,11 +86,23 @@ pub struct VideoFrame {
 pub struct FileStamp {
     pub size: u64,
     pub mtime: Option<i64>,
+    /// Identity of the file, when the platform reports it.
+    pub identity: Option<FileIdentity>,
+    /// NTFS change time (100 ns ticks since 1601), when the platform reports it. It moves with
+    /// every write or metadata change, and user code cannot set it.
+    pub change_time: Option<u64>,
+}
+
+impl FileStamp {
+    /// Same size and modification date: what a rename or a move on the same volume keeps.
+    pub fn same_size_and_date(&self, other: &FileStamp) -> bool {
+        self.size == other.size && self.mtime == other.mtime
+    }
 }
 
 /// Identity of a file on its volume: two paths with the same identity are the same file
 /// (hard links included).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileIdentity {
     pub volume: u64,
     pub index: u64,
@@ -118,7 +130,7 @@ pub trait FsOps: Send + Sync {
     /// Byte-by-byte comparison.
     fn files_equal(&self, a: &Path, b: &Path) -> io::Result<bool>;
     /// Identity of the file behind `path`. The default only recognizes the same canonical path;
-    /// production uses the volume serial and file index.
+    /// production uses the volume serial and file index. `file_stamp` also reports it.
     fn file_identity(&self, path: &Path) -> io::Result<FileIdentity> {
         use std::hash::{Hash, Hasher};
         let canonical = std::fs::canonicalize(path)?;

@@ -431,3 +431,72 @@ fn a_candidate_inside_the_library_is_refused_even_without_an_alias() {
     assert_eq!(report.staged, 0);
     assert!(lib_file.exists(), "el archivo de la biblioteca nunca sale de ella");
 }
+
+/// Filesystem whose change time is set by the test: it simulates an edit that restores the
+/// modification date (NTFS ChangeTime cannot be set from user mode). The rest delegates to `StdFs`.
+struct ChangeFs {
+    change: std::sync::atomic::AtomicU64,
+}
+
+impl acervo_core::platform::FsOps for ChangeFs {
+    fn copy_no_replace(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        StdFs.copy_no_replace(src, dst)
+    }
+    fn rename_no_replace(&self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        StdFs.rename_no_replace(src, dst)
+    }
+    fn remove_file(&self, path: &Path) -> std::io::Result<()> {
+        StdFs.remove_file(path)
+    }
+    fn create_dir_all(&self, path: &Path) -> std::io::Result<()> {
+        StdFs.create_dir_all(path)
+    }
+    fn same_volume(&self, a: &Path, b: &Path) -> std::io::Result<bool> {
+        StdFs.same_volume(a, b)
+    }
+    fn free_space(&self, path: &Path) -> std::io::Result<u64> {
+        StdFs.free_space(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        StdFs.exists(path)
+    }
+    fn hash_file(&self, path: &Path) -> std::io::Result<Hash32> {
+        StdFs.hash_file(path)
+    }
+    fn files_equal(&self, a: &Path, b: &Path) -> std::io::Result<bool> {
+        StdFs.files_equal(a, b)
+    }
+    fn file_stamp(&self, path: &Path) -> std::io::Result<acervo_core::platform::FileStamp> {
+        let mut s = StdFs.file_stamp(path)?;
+        s.change_time = Some(self.change.load(std::sync::atomic::Ordering::SeqCst));
+        Ok(s)
+    }
+}
+
+#[test]
+fn delete_refuses_a_clone_whose_file_state_changed_since_it_was_staged() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let f = fixture();
+    let fs = ChangeFs { change: AtomicU64::new(1) };
+    let r = f.stage(&[ReleaseClass::Duplicates], &fs);
+    assert_eq!(r.staged, 1, "{:?}", r.skipped);
+    // The edit restores the modification date, so only the change time shows it.
+    fs.change.store(2, Ordering::SeqCst);
+    let d = release_delete(&f.env.lib, r.release_batch_id, 1, &fs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(d.deleted, 0, "{:?}", d.skipped);
+    assert!(d.skipped[0].error.contains("cambió desde que se preparó"), "{:?}", d.skipped);
+    let staged = f.staging(r.release_batch_id).join("duplicados").join("origen").join("respaldo").join("DSC1 copia.ARW");
+    assert!(staged.exists(), "el clon sigue en la preparación");
+}
+
+#[test]
+fn delete_proceeds_when_the_file_state_did_not_change() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let f = fixture();
+    let fs = ChangeFs { change: AtomicU64::new(1) };
+    let r = f.stage(&[ReleaseClass::Duplicates], &fs);
+    assert_eq!(r.staged, 1);
+    fs.change.store(1, Ordering::SeqCst);
+    let d = release_delete(&f.env.lib, r.release_batch_id, 1, &fs, &no_progress, &not_cancelled()).unwrap();
+    assert_eq!(d.deleted, 1, "{:?}", d.skipped);
+}

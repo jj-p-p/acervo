@@ -142,7 +142,7 @@ pub fn file_stamp(path: &Path) -> std::io::Result<crate::platform::FileStamp> {
     if !meta.file_type().is_file() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no es un archivo regular"));
     }
-    Ok(crate::platform::FileStamp { size: meta.len(), mtime: mtime_unix(&meta) })
+    Ok(crate::platform::FileStamp { size: meta.len(), mtime: mtime_unix(&meta), identity: None, change_time: None })
 }
 
 /// Like [`is_under`], after resolving aliases (junctions, mapped drives, short names) on both

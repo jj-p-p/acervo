@@ -19,6 +19,10 @@ its content:
 
 - The clone is still in the batch's staging folder (path safeguard, as before), with the
   recorded size and with no modifications after the start of the preparation.
+- The clone and the master are still the same files that were recorded right after the move
+  (amendment 2026-12-11 below): the same file identity (volume serial and file index) and the
+  same NTFS change time. The change time moves with every write or metadata change, and
+  user-mode code cannot set it, so an edit that restores the modification date is still seen.
 - The master is still in the library, with the expected size (the clone's if it was identical,
   the item's in the other classes) and with no modifications after the start of the
   preparation.
@@ -30,10 +34,11 @@ works for preparations made before this change.
 ## Consequences
 
 - Deleting tens of thousands of files goes from hours to minutes.
-- Accepted risk: that a file changes content while keeping its size and with a modification
-  date earlier than the preparation. It requires writing the file and then deliberately moving
-  its date back; it does not happen in normal use. It is the same risk that ADR-0019 already
-  accepts when moving within a drive.
+- Residual risk: a change that keeps the size, the modification date and the change time. On
+  NTFS that is not possible from user mode, so it requires a driver or raw disk access.
+  Moves within a drive (ADR-0019) keep their check by size and date only, see below.
+- Journals written before this amendment hold no recorded state: their clones are checked by
+  size and modification date only, as before. Preparations made from now on record it.
 - A file with a modification date in the future (a wrongly set camera clock) is left undeleted
   and reported: it is preferable to leave too much than to delete too much.
 
@@ -50,3 +55,13 @@ is cut in the middle, recovery (ADR-0007) resolves each pending one as always: i
 still in the preparation it is left as failed and can be deleted again; if it is not there, it
 is left as deleted. Pause and cancellation are honored while the group is being checked, never
 with pending notes left half-deleted.
+
+## Amendment (2026-12-11): state recorded and compared (security review M-2)
+
+The first version compared only size and modification date. Those can be restored by a
+program that rewrites a staged file, so the state of the clone and of the master is now
+recorded right after the move (identity and NTFS change time, in the journal's `stamps`) and
+compared before deleting. If the state cannot be recorded, the file goes back to its place and
+is not journaled as staged. The move on the same volume (ADR-0019) also keeps its check by
+size and date, because the file is not reread there either; the change time is not compared
+at that point.

@@ -444,7 +444,7 @@ fn analysed_stamp(ctx: &Ctx, i: usize) -> Option<FileStamp> {
     let e = &ctx.plan.entries[i];
     let file = &ctx.analyzed.get(e.source_index)?.file;
     let mtime = file.mtime?;
-    (file.path == e.source && file.size == e.size).then_some(FileStamp { size: e.size, mtime: Some(mtime) })
+    (file.path == e.source && file.size == e.size).then_some(FileStamp { size: e.size, mtime: Some(mtime), identity: None, change_time: None })
 }
 
 /// Rename of an original on the same volume into the library (ADR-0019). The rename does not
@@ -462,13 +462,13 @@ fn verified_move(ctx: &Ctx, i: usize, dst_rel: &str, hash: Hash32) -> Result<()>
     let ok = match analysed_stamp(ctx, i) {
         Some(expected) => {
             // Metadata only: no disk turn is needed.
-            if fs.file_stamp(src)? != expected {
+            if !fs.file_stamp(src)?.same_size_and_date(&expected) {
                 return Err(Error::Invalid(CHANGED_LEFT_IN_PLACE.into()));
             }
             fs.rename_no_replace(src, &dst)?;
             // Again on the already-moved file: closes the window between the check and the
             // rename (the rename keeps the modification date).
-            fs.file_stamp(&dst).map(|s| s == expected).unwrap_or(false)
+            fs.file_stamp(&dst).map(|s| s.same_size_and_date(&expected)).unwrap_or(false)
         }
         None => {
             // Without the analysis date, a full reread: the heavy operation, on the

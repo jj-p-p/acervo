@@ -23,7 +23,7 @@ use crate::db::{blob_hash, now_iso, Error, Result};
 use crate::execute::Problem;
 use crate::library::Library;
 use crate::model::{Cancel, Hash32, Progress};
-use crate::platform::FsOps;
+use crate::platform::{FileIdentity, FileStamp, FsOps};
 
 /// Name of the staging folder at the root of each volume.
 pub const STAGING_DIR: &str = "Acervo - clones por eliminar";
@@ -514,13 +514,7 @@ pub fn release_stage(
             skip(&mut report, why);
             continue;
         }
-        let data = serde_json::json!({
-            "class": c.class.as_str(),
-            "keeper_rel": c.keeper_rel,
-            "keeper_hash": c.keeper_hash.to_hex(),
-            "staging": staging.display().to_string(),
-        })
-        .to_string();
+        let data = stage_data(c, &staging, None);
         let op = {
             let conn = lib.db().conn();
             conn.execute(
@@ -541,12 +535,28 @@ pub fn release_stage(
         })();
         let conn = lib.db().conn();
         match moved {
-            Ok(()) => {
-                conn.execute("UPDATE ops SET state = 'done' WHERE id = ?1", [op])?;
-                report.staged += 1;
-                report.bytes += c.size;
-                cancel.info(&format!("Preparado para eliminar: {}", c.original));
-            }
+            Ok(()) => match stage_state(lib, fs, &dst, &c.keeper_rel) {
+                Ok(state) => {
+                    conn.execute(
+                        "UPDATE ops SET state = 'done', data = ?1 WHERE id = ?2",
+                        params![stage_data(c, &staging, Some(state)), op],
+                    )?;
+                    report.staged += 1;
+                    report.bytes += c.size;
+                    cancel.info(&format!("Preparado para eliminar: {}", c.original));
+                }
+                Err(why) => {
+                    // Without the recorded state the file could not be checked before deleting it:
+                    // it goes back to its place and the operation is not journaled as staged.
+                    let back = fs.rename_no_replace(&dst, &original);
+                    let error = match back {
+                        Ok(()) => format!("no se pudo registrar su estado ({why}); se dejó en su lugar"),
+                        Err(e) => format!("no se pudo registrar su estado ({why}) ni devolverlo ({e}); quedó en {}", dst.display()),
+                    };
+                    conn.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![error, op])?;
+                    report.skipped.push(Problem { path: c.original.clone(), error });
+                }
+            },
             Err(e) => {
                 conn.execute("UPDATE ops SET state = 'failed', error = ?1 WHERE id = ?2", params![e.to_string(), op])?;
                 report.skipped.push(Problem { path: c.original.clone(), error: format!("no se pudo trasladar: {e}") });
@@ -583,6 +593,9 @@ struct Staged {
     keeper_rel: String,
     /// Size of the master according to the library (`None` if the item no longer exists).
     keeper_size: Option<u64>,
+    /// State of the clone and of the master right after the move (`None` for journals written
+    /// before the state was recorded: only size and date are checked then).
+    recorded: Option<(RecordedState, RecordedState)>,
 }
 
 fn staged_files(lib: &Library, batch: i64) -> Result<Vec<Staged>> {
@@ -618,6 +631,16 @@ fn staged_files(lib: &Library, batch: i64) -> Result<Vec<Staged>> {
         ) else {
             return Err(Error::Invalid(format!("diario de preparación incompleto para {path}")));
         };
+        let recorded = match v.get("stamps") {
+            Some(s) => {
+                let read = |k: &str| {
+                    serde_json::from_value::<RecordedState>(s[k].clone())
+                        .map_err(|_| Error::Invalid(format!("estado registrado ilegible en {path}")))
+                };
+                Some((read("clone")?, read("keeper")?))
+            }
+            None => None,
+        };
         out.push(Staged {
             seq,
             original,
@@ -628,6 +651,7 @@ fn staged_files(lib: &Library, batch: i64) -> Result<Vec<Staged>> {
             class,
             keeper_rel: keeper_rel.to_string(),
             keeper_size: keeper_size.map(|s| s as u64),
+            recorded,
         });
     }
     Ok(out)
@@ -752,9 +776,19 @@ fn unchanged_since_staging(lib: &Library, fs: &dyn FsOps, path: &Path, s: &Stage
     if clone.mtime.is_none_or(|m| m > since) {
         return Err("se modificó después de prepararlo".into());
     }
+    if let Some((clone_then, _)) = &s.recorded {
+        if !same_as_recorded(&clone, clone_then) {
+            return Err("cambió desde que se preparó (su estado de archivo no coincide)".into());
+        }
+    }
     let keeper = fs
         .file_stamp(&lib.abs(&s.keeper_rel))
         .map_err(|_| "lo conservado ya no está en la biblioteca".to_string())?;
+    if let Some((_, keeper_then)) = &s.recorded {
+        if !same_as_recorded(&keeper, keeper_then) {
+            return Err("lo conservado en la biblioteca cambió desde que se preparó".into());
+        }
+    }
     let expected = if s.class.identical_in_library() { Some(s.size) } else { s.keeper_size };
     if expected != Some(keeper.size) {
         return Err("lo conservado en la biblioteca cambió de tamaño".into());
@@ -763,6 +797,40 @@ fn unchanged_since_staging(lib: &Library, fs: &dyn FsOps, path: &Path, s: &Stage
         return Err("lo conservado en la biblioteca se modificó después de preparar".into());
     }
     Ok(())
+}
+
+/// File state recorded when a clone is staged (and of its master): identity and NTFS change time.
+/// A field the platform does not report is `None` and is not compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct RecordedState {
+    identity: Option<FileIdentity>,
+    change_time: Option<u64>,
+}
+
+/// `true` if the file is still in the state recorded when it was staged.
+fn same_as_recorded(now: &FileStamp, then: &RecordedState) -> bool {
+    then.identity.is_none_or(|i| now.identity == Some(i)) && then.change_time.is_none_or(|t| now.change_time == Some(t))
+}
+
+/// State of the staged clone and of its master, as the file system reports it right after the move.
+fn stage_state(lib: &Library, fs: &dyn FsOps, clone: &Path, keeper_rel: &str) -> std::result::Result<(RecordedState, RecordedState), String> {
+    let state = |s: FileStamp| RecordedState { identity: s.identity, change_time: s.change_time };
+    let clone_stamp = fs.file_stamp(clone).map_err(|e| format!("no se pudo leer el clon: {e}"))?;
+    let keeper_stamp = fs.file_stamp(&lib.abs(keeper_rel)).map_err(|e| format!("no se pudo leer lo conservado: {e}"))?;
+    Ok((state(clone_stamp), state(keeper_stamp)))
+}
+
+/// Journal data of a staged clone; `state` is added once the move is done.
+fn stage_data(c: &ReleaseCandidate, staging: &Path, state: Option<(RecordedState, RecordedState)>) -> String {
+    let stamps = state.map(|(clone, keeper)| serde_json::json!({ "clone": clone, "keeper": keeper }));
+    serde_json::json!({
+        "class": c.class.as_str(),
+        "keeper_rel": c.keeper_rel,
+        "keeper_hash": c.keeper_hash.to_hex(),
+        "staging": staging.display().to_string(),
+        "stamps": stamps,
+    })
+    .to_string()
 }
 
 /// Files per group when deleting: the journal is written once per group and not twice per
@@ -883,7 +951,7 @@ pub fn release_delete(
         }
         for ((s, _), r) in ready.iter().zip(&results) {
             if r.is_ok() {
-                cancel.info(&format!("Eliminado tras verificar: {}", s.path));
+                cancel.info(&format!("Eliminado: tamaño, fecha y estado del archivo no cambiaron desde que se preparó: {}", s.path));
             }
         }
         if report.cancelled {

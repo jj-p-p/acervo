@@ -1,15 +1,15 @@
-# Licencias de los modelos ONNX
+# ONNX model licenses
 
-Los modelos no se versionan: los descarga y verifica `scripts/fetch-models.py`. Ambos vienen de
-OpenCV Zoo (https://github.com/opencv/opencv_zoo) y se distribuyen sin modificar dentro del
-instalador de Acervo.
+The models are not versioned: `scripts/fetch-models.py` downloads and verifies them. Both come
+from OpenCV Zoo (https://github.com/opencv/opencv_zoo) and are distributed unmodified inside the
+Acervo installer.
 
-| Archivo | Modelo | Licencia | SHA-256 |
+| File | Model | License | SHA-256 |
 |---|---|---|---|
 | `face_detection_yunet_2023mar.onnx` | YuNet (Shiqi Yu) | MIT | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
-| `face_recognition_sface_2021dec.onnx` | SFace (Yaoyao Zhong; conversión ONNX de Chengrui Wang) | Apache-2.0 | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` |
+| `face_recognition_sface_2021dec.onnx` | SFace (Yaoyao Zhong; ONNX conversion by Chengrui Wang) | Apache-2.0 | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` |
 
-## YuNet: licencia MIT
+## YuNet: MIT license
 
 ```
 MIT License

@@ -342,7 +342,7 @@ mod tests {
             a("C:/e.jpg", 5, !base, (320, 240)),
         ];
         let g = near_groups(&v);
-        // a-b (6) y b-c (1): componente conexo a, b, c.
+        // a-b (6) and b-c (1): connected component a, b, c.
         assert_eq!(g, vec![NearGroup { id: 1, members: vec![0, 1, 2] }]);
         let v2 = vec![a("C:/a.jpg", 1, base, (320, 240)), a("C:/c.jpg", 3, base ^ 0b111_1111, (320, 240))];
         assert!(near_groups(&v2).is_empty());

@@ -124,7 +124,7 @@ fn resized_needs_a_closer_match_when_the_master_has_a_capture_date() {
     assert!(matches!(entry(&p, "C:/wa/IMG-WA0001.jpg").action, PlanAction::Import { .. }));
 }
 
-// ------------------------------------------------------------------ biblioteca existente (A y B)
+// ------------------------------------------------------------------ existing library (A and B)
 
 /// RAW of shot `d0` that is already in the library as master of family `family`.
 fn library_raw(item: i64, family: Option<i64>) -> LibraryFile {

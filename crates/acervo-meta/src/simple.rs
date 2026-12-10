@@ -1,4 +1,4 @@
-//! PNG (IHDR, eXIf), WebP (VP8, VP8L, VP8X, EXIF), GIF y BMP.
+//! PNG (IHDR, eXIf), WebP (VP8, VP8L, VP8X, EXIF), GIF and BMP.
 
 use crate::reader::{be32, le16, le32, read_upto, read_vec, Src, SubSrc};
 use crate::tiff::{self, Opts, Role};

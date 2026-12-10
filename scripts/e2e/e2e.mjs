@@ -62,39 +62,57 @@ setTimeout(() => {
   process.exit(3);
 }, 420_000).unref();
 
+// Opens a socket to `url` and resolves once it is open, or null if it fails or closes first
+// (the window can reload while it starts). Every outcome settles the promise.
+const openSocket = (url) =>
+  new Promise((resolve) => {
+    const s = new WebSocket(url);
+    s.addEventListener("open", () => resolve(s), { once: true });
+    s.addEventListener("error", () => resolve(null), { once: true });
+    s.addEventListener("close", () => resolve(null), { once: true });
+  });
 let ws;
 for (let i = 0; i < 120 && !ws; i++) {
   try {
     const list = await (await fetch("http://127.0.0.1:9334/json")).json();
     const page = list.find((t) => t.type === "page");
-    if (page) ws = new WebSocket(page.webSocketDebuggerUrl);
+    if (page) ws = await openSocket(page.webSocketDebuggerUrl);
   } catch {}
-  await sleep(500);
+  if (!ws) await sleep(500);
 }
 if (!ws) {
   console.error("no se pudo conectar con la ventana de Acervo");
   app.kill();
   process.exit(2);
 }
-// The event may have happened during the loop's pause: do not wait if it is already open.
-if (ws.readyState !== WebSocket.OPEN) await new Promise((r) => ws.addEventListener("open", r));
 let id = 0;
 const pending = new Map();
 const consoleErrors = [];
 ws.addEventListener("message", (ev) => {
   const msg = JSON.parse(ev.data);
   if (msg.id && pending.has(msg.id)) {
-    pending.get(msg.id)(msg);
+    pending.get(msg.id).ok(msg);
     pending.delete(msg.id);
   }
   if (msg.method === "Runtime.exceptionThrown") consoleErrors.push(oneLine(msg.params.exceptionDetails.exception?.description ?? "excepción"));
   if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error")
     consoleErrors.push(oneLine(msg.params.args.map((a) => a.value ?? a.description).join(" ")));
 });
+// If the window goes away, every pending call fails instead of waiting forever: an unsettled
+// await would end the process with code 13 and no report.
+let closed = null;
+ws.addEventListener("close", () => {
+  closed = new Error("se cerró la conexión con la ventana de Acervo");
+  for (const p of pending.values()) p.fail(closed);
+  pending.clear();
+});
 const send = (method, params = {}) => {
+  if (closed) return Promise.reject(closed);
   const n = ++id;
-  ws.send(JSON.stringify({ id: n, method, params }));
-  return new Promise((r) => pending.set(n, r));
+  return new Promise((ok, fail) => {
+    pending.set(n, { ok, fail });
+    ws.send(JSON.stringify({ id: n, method, params }));
+  });
 };
 const evalJs = async (expr) => {
   const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });

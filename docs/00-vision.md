@@ -1,77 +1,80 @@
-# Acervo: visión
+# Acervo: vision
 
-Fecha: 2026-10-27.
+Date: 2026-10-27.
 
-## Problema
+## Problem
 
-Las fotos y videos de años viven repartidos en muchas carpetas del PC: copias de tarjetas
-SD, respaldos del teléfono, descargas de WhatsApp, carpetas "fotos viejas". La misma foto
-aparece hasta cuatro veces, a veces con otro nombre. Las fotos de la cámara (Sony a6000)
-vienen en pareja RAW (`.ARW`) + JPG, y los videos de la cámara se llaman `00001.MTS`,
-`00002.MTS`, así que el nombre no dice nada y choca entre tarjetas.
+Years of photos and videos live scattered across many folders on the PC: copies of SD cards,
+phone backups, WhatsApp downloads, "old photos" folders. The same photo shows up as many as
+four times, sometimes under a different name. Photos from the camera (Sony a6000) come as
+RAW (`.ARW`) + JPG pairs, and the camera's videos are named `00001.MTS`, `00002.MTS`, so the
+name says nothing and collides between cards.
 
-El objetivo de fondo: dejar de tener ~500 GB de fotos repetidas en cada disco duro y
-consolidarlo todo, ordenado y buscable, en una sola biblioteca en un solo disco.
+The underlying goal: stop having ~500 GB of repeated photos on every hard drive and
+consolidate everything, organized and searchable, in a single library on a single drive.
 
-## Qué es Acervo
+## What Acervo is
 
-Una aplicación de escritorio para Windows, local y sin conexión, que:
+A local, offline desktop application for Windows that:
 
-1. **Ordena** todas las fotos y videos en una biblioteca única con carpetas mensuales y
-   nombres por fecha y hora de captura: `AAAA/MM/AAAA-MM-DD hh.mm.ss.ext`.
-2. **Elimina duplicados con rigor**: dos archivos son el mismo solo si son idénticos byte a
-   byte (mismo tamaño, mismo hash BLAKE3 y comparación byte a byte confirmada). Las
-   parecidas (reenviadas por WhatsApp, redimensionadas) se muestran lado a lado y decide
-   el usuario; nunca se resuelven solas.
-3. **Prioriza el RAW**: cuando hay pareja RAW + JPG de la misma toma, se conserva el RAW y el
-   JPG queda fuera de la biblioteca (en cuarentena si se movió).
-4. **Agrega metadatos** sin tocar los originales: etiquetas, calificación, descripción,
-   personas y lugar. Se guardan en una base SQLite de la biblioteca y en un archivo `.xmp`
-   pareja de cada foto, legible por Lightroom, darktable o digiKam.
-5. **Reconoce caras** en local (Windows ML, GPU si existe): agrupa caras parecidas, el
-   usuario nombra cada grupo y luego filtra por persona.
-6. **Libera espacio** en los discos de origen cuando el usuario lo pide, en dos pasos con
-   doble verificación byte a byte y confirmación explícita (ADR-0014).
-7. **Filtra y busca**: por fecha, tipo (foto, RAW, video), cámara, persona, etiqueta,
-   lugar, calificación y texto.
+1. **Organizes** all photos and videos into a single library with monthly folders and names
+   based on capture date and time: `YYYY/MM/YYYY-MM-DD hh.mm.ss.ext`.
+2. **Removes duplicates rigorously**: two files are the same only if they are identical byte
+   for byte (same size, same BLAKE3 hash and a confirmed byte-by-byte comparison). Similar
+   ones (forwarded over WhatsApp, resized) are shown side by side and the user decides; they
+   are never resolved automatically.
+3. **Prioritizes the RAW**: when there is a RAW + JPG pair of the same shot, the RAW is kept
+   and the JPG stays out of the library (in quarantine if it was moved).
+4. **Adds metadata** without touching the originals: tags, rating, description, people and
+   place. They are stored in a SQLite database of the library and in a sidecar `.xmp` file
+   for each photo, readable by Lightroom, darktable or digiKam.
+5. **Recognizes faces** locally (Windows ML, GPU if available): it groups similar faces, the
+   user names each group and can then filter by person.
+6. **Frees up space** on the source drives when the user asks, in two steps with a double
+   byte-by-byte verification and explicit confirmation (ADR-0014).
+7. **Filters and searches**: by date, type (photo, RAW, video), camera, person, tag, place,
+   rating and text.
 
-## Principios
+## Principles
 
-- **Nada se borra sin pedirlo.** Solo Liberar espacio elimina, y con doble verificación. El modo por defecto copia: los originales quedan intactos. El modo mover
-  lleva todo lo que no entra a la biblioteca a una cuarentena dentro de ella. Cada operación
-  queda en un diario que permite deshacer la importación completa.
-- **Nunca se escribe dentro de un archivo de foto o video.** Los metadatos nuevos van a la
-  base y al `.xmp` pareja. Los RAW quedan bit a bit como salieron de la cámara.
-- **Nunca se sobrescribe.** Toda copia o movimiento falla si el destino existe, y toda copia
-  se verifica releyendo el destino y comparando el hash antes de darla por buena.
-- **Plan antes que acción.** Primero se analiza y se arma un plan que el usuario revisa
-  (cuántas se importan, cuáles son duplicadas, qué parejas RAW + JPG hay, cuáles no tienen
-  fecha). Solo al confirmar se toca el disco.
-- **Local primero.** Nada sale del PC: sin telemetría, sin servicios en la nube. La
-  geolocalización inversa usa una tabla de ciudades incluida en el instalador.
-- **Liviana.** Tauri + Rust + React sin librerías de componentes. La decodificación de
-  imágenes (incluidos RAW y HEIC) y la inferencia usan componentes de Windows (WIC y
-  Windows ML), no dependencias.
+- **Nothing is deleted unless requested.** Only Free up space deletes, and with double
+  verification. The default mode copies: the originals stay intact. Move mode takes
+  everything that does not belong in the library to a quarantine inside it. Every operation
+  is recorded in a journal that makes it possible to undo the whole import.
+- **Nothing is ever written inside a photo or video file.** New metadata goes to the
+  database and to the sidecar `.xmp`. RAW files stay bit for bit as they came out of the
+  camera.
+- **Nothing is ever overwritten.** Every copy or move fails if the destination exists, and
+  every copy is verified by re-reading the destination and comparing the hash before it is
+  accepted.
+- **Plan before action.** First everything is analyzed and a plan is built for the user to
+  review (how many are imported, which are duplicates, which RAW + JPG pairs exist, which
+  have no date). The disk is touched only after confirmation.
+- **Local first.** Nothing leaves the PC: no telemetry, no cloud services. Reverse
+  geolocation uses a table of cities included in the installer.
+- **Lightweight.** Tauri + Rust + React with no component libraries. Image decoding
+  (including RAW and HEIC) and inference use Windows components (WIC and Windows ML), not
+  dependencies.
 
-## Alcance de la versión 1
+## Version 1 scope
 
-| Incluido | Fuera (por ahora) |
+| Included | Out (for now) |
 |---|---|
-| Importación en modo copiar o mover, con plan revisable | Edición de imágenes (recorte, revelado) |
-| Duplicados exactos y revisión de parecidas | Sincronización con la nube o el teléfono |
-| Parejas RAW + JPG, compañeros (XML de Sony, THM, AAE, Live Photos) | Escritura de metadatos dentro de los archivos |
-| Fechas desde EXIF, contenedor de video, XML de Sony, nombre de archivo | macOS y Linux |
-| Carpeta `Sin fecha/` y carpeta `Capturas/` | Reconocimiento de objetos o escenas |
-| Biblioteca con cuadrícula, visor, filtros y búsqueda | |
-| Etiquetas, calificación, descripción, favoritos | |
-| Personas por reconocimiento facial local | |
-| Lugar por GPS con geocodificación inversa sin conexión | |
-| Ajuste de fecha (desfase de reloj o fecha manual) que renombra | |
-| Historial de importaciones y deshacer | |
-| Instaladores NSIS y MSI | |
+| Import in copy or move mode, with a reviewable plan | Image editing (cropping, developing) |
+| Exact duplicates and review of similar ones | Sync with the cloud or the phone |
+| RAW + JPG pairs, companions (Sony XML, THM, AAE, Live Photos) | Writing metadata inside the files |
+| Dates from EXIF, video container, Sony XML, file name | macOS and Linux |
+| `Sin fecha/` (No date) folder and `Capturas/` (Screenshots) folder | Object or scene recognition |
+| Library with grid, viewer, filters and search | |
+| Tags, rating, description, favorites | |
+| People through local face recognition | |
+| Place from GPS with offline reverse geocoding | |
+| Date adjustment (clock offset or manual date) that renames | |
+| Import history and undo | |
+| NSIS and MSI installers | |
 
-## Usuario
+## User
 
-Una persona con decenas de miles de fotos y videos en un PC con Windows 11, cámara Sony
-a6000 (ARW + JPG, AVCHD `.MTS` y XAVC S `.MP4`), teléfonos y WhatsApp. Valora la seguridad
-de sus archivos por sobre la velocidad.
+A person with tens of thousands of photos and videos on a Windows 11 PC, a Sony a6000 camera
+(ARW + JPG, AVCHD `.MTS` and XAVC S `.MP4`), phones and WhatsApp. They value the safety of
+their files over speed.

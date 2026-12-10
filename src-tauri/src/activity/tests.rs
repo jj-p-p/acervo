@@ -102,7 +102,7 @@ fn a_job_log_writes_its_file_and_sends_batches() {
     let text = std::fs::read_to_string(log.path.as_ref().unwrap()).unwrap();
     assert_eq!(text.lines().count(), 501, "una línea de archivo por línea de registro");
     assert!(text.lines().nth(1).unwrap().contains("ERROR No se pudo leer f0 segunda línea"));
-    // Terminar dos veces no falla ni duplica.
+    // Finishing twice neither fails nor duplicates.
     log.finish();
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
 }

@@ -539,7 +539,7 @@ fn make_writer(dst: &Path, p: &Plan, hardware: bool) -> Result<Writer, Failure> 
     Ok(Writer { writer, file, video, audio })
 }
 
-/// Copia NV12 compacta del cuadro.
+/// Packed copy of the frame's NV12.
 fn frame_bytes(sample: &IMFSample, p: &Plan) -> Result<Vec<u8>, Failure> {
     let buf = streaming(unsafe { sample.ConvertToContiguousBuffer() }, "cuadro")?;
     let (w, h) = (p.dw as usize, p.dh as usize);
@@ -803,13 +803,13 @@ mod tests {
 
     #[test]
     fn nv12_layout_handles_padding() {
-        // Compacto.
+        // Packed.
         assert_eq!(nv12_layout(4 * 2 * 3 / 2, 4, 2, 4), Some((4, 8)));
-        // Paso con relleno.
+        // Stride with padding.
         assert_eq!(nv12_layout(8 * 2 * 3 / 2, 4, 2, 8), Some((8, 16)));
         // Alignment rows: 1088 instead of 1080.
         assert_eq!(nv12_layout(1920 * 1088 * 3 / 2, 1920, 1080, 1920), Some((1920, 1920 * 1088)));
-        // Corto.
+        // Short.
         assert_eq!(nv12_layout(10, 4, 4, 4), None);
         assert_eq!(nv12_layout(10, 0, 4, 4), None);
     }

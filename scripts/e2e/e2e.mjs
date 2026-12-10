@@ -120,7 +120,7 @@ await send("Page.enable");
 await sleep(2000);
 
 try {
-  // ------------------------------------------------------------- A: importar copiando
+  // ------------------------------------------------------------- A: import by copying
   const srcA = [`${R}run1\\origen-a`, `${R}run1\\origen-b`];
   const before = { ...tree(`${R}run1\\origen-a`), ...tree(`${R}run1\\origen-b`) };
   const lib1 = `${R}biblioteca`;
@@ -232,7 +232,7 @@ try {
   await click("Ajustes");
   await shot("05-ajustes");
 
-  // Eliminar clones: preparar, deshacer, preparar, confirmar mal, confirmar bien.
+  // Delete clones: stage, undo, stage, confirm wrong, confirm right.
   const batches = await invoke("batches_list");
   const imp = batches.find((b) => b.kind === "import");
   const ov = await invoke("release_overview", { importBatchId: imp.id });

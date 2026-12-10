@@ -86,7 +86,7 @@ fn recovery_accepts_the_removal_when_the_copy_is_intact() {
     assert_eq!(rec.completed, 1);
 }
 
-// ------------------------------------------------------------------ hallazgo 8
+// ------------------------------------------------------------------ finding 8
 
 /// A drive letter that does not exist on this machine.
 fn absent_drive() -> String {

@@ -1,4 +1,4 @@
-# Mutaciones de crates/acervo-core/src/faces.rs
+# Mutations of crates/acervo-core/src/faces.rs
 run_mutation "entrada del detector en RGB en vez de BGR" crates/acervo-core/src/faces.rs \
   't[o] = scaled.data[i + 2] as f32;' 't[o] = scaled.data[i] as f32;' "$CORE"
 run_mutation "puntaje sin raíz cuadrada" crates/acervo-core/src/faces.rs \

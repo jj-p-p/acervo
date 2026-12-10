@@ -170,7 +170,7 @@ pub(crate) fn clean_text(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// Busca `needle` en `hay`.
+/// Searches for `needle` in `hay`.
 pub(crate) fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || hay.len() < needle.len() {
         return None;

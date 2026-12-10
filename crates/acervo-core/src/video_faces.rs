@@ -33,10 +33,10 @@ pub fn frame_times(duration_ms: Option<u64>) -> Vec<u64> {
     (0..n).map(|i| start + span * (2 * i + 1) / (2 * n)).collect()
 }
 
-/// Cara detectada en un fotograma de un video.
+/// Face detected in a video frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameFace {
-    /// Instante real del fotograma (ms).
+    /// Actual instant of the frame (ms).
     pub frame_ms: u64,
     pub face: FoundFace,
 }
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn frames_are_evenly_spread_inside_the_skipped_edges() {
-        // 20 s: tramo 1-19 s (18 s) → ceil(18/4) = 5 partes de 3,6 s.
+        // 20 s: stretch 1-19 s (18 s) → ceil(18/4) = 5 parts of 3.6 s.
         assert_eq!(frame_times(Some(20_000)), vec![2_800, 6_400, 10_000, 13_600, 17_200]);
         for d in [3_000u64, 9_999, 60_000, 3_600_000] {
             let t = frame_times(Some(d));

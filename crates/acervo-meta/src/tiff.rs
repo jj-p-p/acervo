@@ -26,7 +26,7 @@ pub(crate) enum Role {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Opts {
-    /// Buscar vistas previas JPEG incrustadas (RAW).
+    /// Look for embedded JPEG previews (RAW).
     pub previews: bool,
     /// Take the dimensions from the image IFDs (TIFF and RAW). If `false`, only
     /// `PixelXDimension`/`PixelYDimension` are used as a fallback.

@@ -43,7 +43,7 @@ impl DateTime {
             + self.second as i64
     }
 
-    /// Inversa de [`DateTime::to_unix`].
+    /// Inverse of [`DateTime::to_unix`].
     pub fn from_unix(secs: i64) -> Self {
         let days = secs.div_euclid(86_400);
         let rem = secs.rem_euclid(86_400);
@@ -60,7 +60,7 @@ impl DateTime {
 }
 
 impl fmt::Display for DateTime {
-    /// `AAAA-MM-DD hh:mm:ss`
+    /// `YYYY-MM-DD hh:mm:ss`
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -138,15 +138,15 @@ pub struct Timestamp {
     /// Offset from UTC in minutes, if the file declares it (`OffsetTimeOriginal`,
     /// Sony XML zone, `creationdate` suffix, MDPM zone).
     pub offset_minutes: Option<i16>,
-    /// Milisegundos (`SubSecTimeOriginal`), si existen.
+    /// Milliseconds (`SubSecTimeOriginal`), if present.
     pub subsec_ms: Option<u16>,
     pub origin: TimeOrigin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RawKind {
-    /// Cualquier RAW basado en TIFF: ARW, SR2, SRF, CR2, NEF, NRW, DNG, PEF, SRW, 3FR, IIQ, ERF,
-    /// KDC, DCR, MOS, RWL, ORF (firma `IIRO`/`IIRS`), RW2 (firma `IIU\0`).
+    /// Any TIFF-based RAW: ARW, SR2, SRF, CR2, NEF, NRW, DNG, PEF, SRW, 3FR, IIQ, ERF,
+    /// KDC, DCR, MOS, RWL, ORF (`IIRO`/`IIRS` signature), RW2 (`IIU\0` signature).
     TiffBased,
     Cr3,
     Raf,
@@ -166,7 +166,7 @@ pub enum Format {
     Avif,
     Jxl,
     Raw(RawKind),
-    /// ISO-BMFF de video: MP4, MOV, M4V, 3GP, 3G2.
+    /// ISO-BMFF video: MP4, MOV, M4V, 3GP, 3G2.
     Mp4,
     /// MPEG-2 TS / AVCHD: MTS, M2TS (188- or 192-byte packets).
     Mts,
@@ -254,7 +254,7 @@ pub struct MediaMeta {
     pub exposure: Exposure,
     /// Embedded JPEG previews, from largest to smallest in bytes.
     pub previews: Vec<Preview>,
-    /// `UserComment` EXIF ya decodificado (iOS escribe "Screenshot").
+    /// Already-decoded EXIF `UserComment` (iOS writes "Screenshot").
     pub user_comment: Option<String>,
 }
 

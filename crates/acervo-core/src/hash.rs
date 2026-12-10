@@ -402,7 +402,7 @@ fn copy_impl(src: &Path, dst: &Path, flush: bool, hash: bool) -> io::Result<Opti
     Ok(hasher.map(|h| Hash32(*h.finalize().as_bytes())))
 }
 
-/// Resultado de [`check_copy_uncached`].
+/// Result of [`check_copy_uncached`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CopyCheck {
     /// BLAKE3 of the copy read from the physical disk, not from the cache.

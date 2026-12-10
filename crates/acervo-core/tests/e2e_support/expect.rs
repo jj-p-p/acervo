@@ -69,7 +69,7 @@ pub fn expected_families(preset_name: &str) -> Vec<(&'static str, &'static str)>
 
 pub const PRESETS: [&str; 5] = ["mejor", "raw_jpg", "mejor_mas_1", "solo_jpg", "todas"];
 
-/// Biblioteca completa esperada (destino → hash del origen).
+/// Full expected library (destination → source hash).
 pub fn expected_library(w: &World, preset_name: &str) -> BTreeMap<String, Hash32> {
     expected_common()
         .into_iter()

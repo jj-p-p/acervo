@@ -35,7 +35,7 @@ fn undo_of_a_cross_volume_move_keeps_the_copy_when_the_source_cannot_be_restored
     // The only copy of A's content is still in the library.
     assert_eq!(std::fs::read(env.lib.abs(A)).unwrap(), b"foto a");
     assert_eq!(std::fs::read(env.src.join("tarjeta").join("A.JPG")).unwrap(), b"otro archivo del usuario");
-    // B se deshizo completo.
+    // B was fully undone.
     assert_eq!(std::fs::read(env.src.join("tarjeta").join("B.JPG")).unwrap(), b"foto b");
     assert!(!env.lib.abs(B).exists());
 }
@@ -73,7 +73,7 @@ fn undo_of_a_copy_keeps_copies_whose_original_changed() {
     assert!(!env.lib.abs(B).exists());
 }
 
-// ------------------------------------------------------------------ hallazgo 7
+// ------------------------------------------------------------------ finding 7
 
 #[test]
 fn only_one_file_changing_job_runs_at_a_time() {

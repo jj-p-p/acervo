@@ -328,7 +328,7 @@ impl Db {
         Self::init(conn)
     }
 
-    /// Base en memoria, para pruebas.
+    /// In-memory database, for tests.
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -591,9 +591,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-// ------------------------------------------------------------------ conversiones
+// ------------------------------------------------------------------ conversions
 
-/// Fecha y hora actuales en UTC, ISO 8601 (`2026-10-27T12:00:00Z`).
+/// Current date and time in UTC, ISO 8601 (`2026-10-27T12:00:00Z`).
 pub fn now_iso() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let dt = DateTime::from_unix(secs);

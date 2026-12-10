@@ -95,7 +95,7 @@ fn bag(out: &mut String, tag: &str, kind: &str, values: &[String]) {
     out.push_str(&format!("    </rdf:{kind}>\n   </{tag}>\n"));
 }
 
-/// XMP completo para `data`.
+/// Full XMP for `data`.
 pub fn render(data: &SidecarData) -> String {
     let mut attrs = format!("\n    {OWNER_ATTR}\n    xmp:Rating=\"{}\"", data.rating.min(5));
     if let Some(d) = data.date {

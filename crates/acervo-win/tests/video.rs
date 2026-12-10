@@ -54,7 +54,7 @@ fn make_mp4_with(path: &Path, frames: i64, rotation: Option<u32>, paint: impl Fn
         }
         let stream = writer.AddStream(&out).unwrap();
         let input = video_type(&MFVideoFormat_RGB32);
-        // Paso positivo: filas de arriba hacia abajo.
+        // Positive stride: rows top to bottom.
         input.SetUINT32(&MF_MT_DEFAULT_STRIDE, W * 4).unwrap();
         writer.SetInputMediaType(stream, &input, None).unwrap();
         writer.BeginWriting().unwrap();
@@ -83,7 +83,7 @@ fn make_mp4_with(path: &Path, frames: i64, rotation: Option<u32>, paint: impl Fn
     }
 }
 
-/// Mitad superior naranja y mitad inferior azul (BGRX).
+/// Top half orange and bottom half blue (BGRX).
 fn halves(y: u32) -> [u8; 4] {
     if y < H / 2 {
         [20, 120, 240, 0]

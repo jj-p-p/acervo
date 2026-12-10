@@ -47,7 +47,7 @@ pub struct RgbImage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompanionKind {
-    /// `C0001M01.XML` de Sony XAVC S.
+    /// Sony XAVC S `C0001M01.XML`.
     SonyXml,
     Thm,
     Aae,
@@ -71,7 +71,7 @@ pub enum FileClass {
 /// File found when scanning the source folders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceFile {
-    /// Ruta absoluta.
+    /// Absolute path.
     pub path: PathBuf,
     pub size: u64,
     /// Last modification in Unix seconds (UTC), if it could be read.
@@ -133,7 +133,7 @@ pub enum DateSource {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedDate {
-    /// Hora de pared local.
+    /// Local wall-clock time.
     pub dt: DateTime,
     pub source: DateSource,
 }
@@ -150,9 +150,9 @@ pub struct DateResolution {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
-    /// `AAAA/MM/`
+    /// `YYYY/MM/`
     Dated,
-    /// `Capturas/AAAA/MM/`
+    /// `Capturas/YYYY/MM/`
     Screenshot,
     /// `Sin fecha/`
     Undated,
@@ -270,7 +270,7 @@ pub struct LibraryIndex {
 /// An action of the plan for a source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanAction {
-    /// Entra a la biblioteca en `dest_rel` (relativa, separador `/`).
+    /// Enters the library at `dest_rel` (relative, separator `/`).
     Import {
         dest_rel: String,
         category: Category,

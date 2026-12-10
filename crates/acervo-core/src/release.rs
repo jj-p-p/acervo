@@ -36,7 +36,7 @@ pub enum ReleaseClass {
     InLibrary,
     /// Byte-identical copies of a master (includes "already in the library").
     Duplicates,
-    /// JPG gemelos de un RAW conservado.
+    /// Twin JPGs of a kept RAW.
     RawTwins,
     /// RAW discarded because its JPG was kept ("Solo el JPG" setting, ADR-0016).
     RawDiscarded,
@@ -833,7 +833,7 @@ pub fn release_delete(
             tx.commit()?;
             ids
         };
-        // 3. Eliminar.
+        // 3. Delete.
         let results: Vec<std::io::Result<()>> = ready.iter().map(|(_, path)| fs.remove_file(path)).collect();
         // 4. Commit the group's result in a single transaction.
         {

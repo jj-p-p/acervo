@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn copy_converts_bgrx_crops_and_respects_bottom_up_rows() {
-        // 3x2 BGRX: fila 0 roja, fila 1 azul.
+        // 3x2 BGRX: row 0 red, row 1 blue.
         let mut buf = Vec::new();
         for _ in 0..3 {
             buf.extend_from_slice(&[0, 0, 255, 0]);

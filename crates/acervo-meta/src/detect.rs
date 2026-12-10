@@ -65,7 +65,7 @@ pub(crate) fn detect_format(header: &[u8], ext: &str) -> Format {
         return Format::Raw(RawKind::TiffBased);
     }
     if starts(b"II*\0") || starts(b"MM\0*") {
-        // Canon CR2: "CR" en el byte 8.
+        // Canon CR2: "CR" at byte 8.
         if h.get(8..10) == Some(b"CR") || TIFF_RAW_EXTS.contains(&ext.as_str()) {
             return Format::Raw(RawKind::TiffBased);
         }

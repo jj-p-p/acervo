@@ -26,7 +26,7 @@ use crate::platform::FsOps;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DateAdjustment {
     Shift { seconds: i64 },
-    /// "AAAA-MM-DD hh:mm:ss"
+    /// "YYYY-MM-DD hh:mm:ss"
     Set { date: String },
     /// The date carried by the original file name (`dates::from_filename`): with time if
     /// it has one, otherwise the day at 00:00:00. In a family the master's name rules.

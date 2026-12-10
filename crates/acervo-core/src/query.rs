@@ -191,7 +191,7 @@ pub const CAMERA_EXPR: &str = "(CASE
 /// Formats that WebView2's `<video>` plays.
 const PLAYABLE: &[&str] = &["mp4", "m4v", "mov", "webm"];
 
-/// Valida `AAAA-MM-DD`.
+/// Validates `YYYY-MM-DD`.
 fn valid_day(s: &str) -> Result<()> {
     let ok = s.len() == 10
         && crate::db::parse_capture(&format!("{s} 00:00:00")).is_some();

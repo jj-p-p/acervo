@@ -21,7 +21,7 @@ struct BoxHdr {
     typ: [u8; 4],
     /// Start of the content (after the header).
     body: u64,
-    /// Fin del contenido (exclusivo).
+    /// End of the content (exclusive).
     end: u64,
 }
 

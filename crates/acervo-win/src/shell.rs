@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn bgra_to_rgb_keeps_row_order_and_drops_alpha() {
-        // 2x2 de arriba hacia abajo: fila 0 = rojo, azul; fila 1 = verde, blanco.
+        // 2x2 top to bottom: row 0 = red, blue; row 1 = green, white.
         let buf = [
             0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 0, 255, 255, 255, 255, 128,
         ];

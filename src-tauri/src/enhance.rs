@@ -62,7 +62,7 @@ pub struct PreviewItem {
     pub error: Option<String>,
 }
 
-/// Vista previa de un pedido (contrato `EnhancePreview`).
+/// Preview of a request (`EnhancePreview` contract).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
@@ -71,7 +71,7 @@ pub struct Preview {
     pub estimated_bytes: u64,
 }
 
-/// Un video mejorado (contrato `EnhancedVideo`).
+/// An enhanced video (`EnhancedVideo` contract).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Enhanced {
@@ -80,13 +80,13 @@ pub struct Enhanced {
     pub rel_path: String,
     pub width: u32,
     pub height: u32,
-    /// Escalador usado, legible.
+    /// Scaler used, readable.
     pub upscaler: String,
     /// The vendor's super resolution acted (measured on one frame).
     pub super_resolution_engaged: bool,
 }
 
-/// Resultado del trabajo (contrato `EnhanceReport`).
+/// Result of the job (`EnhanceReport` contract).
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {

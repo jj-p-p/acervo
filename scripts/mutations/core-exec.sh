@@ -9,7 +9,7 @@ X=crates/acervo-core/src/xmp.rs
 A=crates/acervo-core/src/adjust.rs
 R=crates/acervo-core/src/release.rs
 
-# --- copia y movimiento verificados
+# --- verified copy and move
 run_mutation "copia sin verificar el hash" $E \
   'if got != hash {' 'if false {' "$CORE"
 run_mutation "mover sin verificar el contenido" $E \
@@ -77,7 +77,7 @@ run_mutation "familias no se unen a la biblioteca" $E \
 run_mutation "todas las versiones como maestro" $E \
   'params![fid, version_str(f.kind), f.master as i64, tx.last_insert_rowid()],' 'params![fid, version_str(f.kind), 1i64, tx.last_insert_rowid()],' "$CORE"
 
-# --- consultas, XMP y ajuste
+# --- queries, XMP and adjustment
 run_mutation "comodines del usuario sin escapar" $Q \
   "if matches!(c, '%' | '_' | '\\\\') {" 'if false {' "$CORE"
 run_mutation "calificación mínima excluyente" $Q \
@@ -95,7 +95,7 @@ run_mutation "ajuste no arrastra la familia" $A \
 run_mutation "nombres ocupados distinguen mayúsculas" $A \
   'if !taken.contains(&first.to_lowercase()) {' 'if !taken.contains(&first) {' "$CORE"
 
-# --- eliminar clones
+# --- delete clones
 run_mutation "preparar duplicado distinto byte a byte" $R \
   'Ok(false) => Err("no es idéntico byte a byte a su copia en la biblioteca".into()),' 'Ok(false) => Ok(()),' "$CORE"
 run_mutation "maestro cambiado no bloquea" $R \

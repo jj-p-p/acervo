@@ -58,7 +58,7 @@ run_mutation "copiar es el modo por defecto" src/lib/importFlow.ts \
 run_mutation "error en el análisis no vuelve a origen" src/lib/importFlow.ts \
   'const back: Step = s.step === "analyzing" ? "select"' 'const back: Step = s.step === "analyzing" ? "review"' "$TS"
 
-# --- release.ts (eliminar clones)
+# --- release.ts (delete clones)
 run_mutation "eliminar sin cantidad exacta" src/lib/release.ts \
   'return parseConfirmCount(text) === staged;' 'return parseConfirmCount(text) !== null;' "$TS"
 run_mutation "eliminar con cero preparados" src/lib/release.ts \
@@ -108,7 +108,7 @@ run_mutation "cámara repite la marca" src/lib/format.ts \
 run_mutation "instante sin pasar a hora local" src/lib/format.ts \
   'const d = new Date(utc - offsetMinutes * 60_000);' 'const d = new Date(utc);' "$TS"
 
-# --- eta.ts (porcentaje global y tiempo restante)
+# --- eta.ts (global percentage and remaining time)
 run_mutation "eta: ignora los bytes y mide por cantidad" src/lib/eta.ts \
   'if (p.bytesTotal > 0) return clamp01(p.bytesDone / p.bytesTotal);' '' "$TS"
 run_mutation "eta: no suma el peso de las etapas previas" src/lib/eta.ts \

@@ -32,7 +32,7 @@ const STALE_TMP: Duration = Duration::from_secs(3600);
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyStatus {
-    /// "none", "running", "ready" o "failed".
+    /// "none", "running", "ready" or "failed".
     pub state: &'static str,
     /// Fraction done (0..1); negative if the duration is unknown.
     pub progress: f64,
@@ -49,7 +49,7 @@ impl ProxyStatus {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackInfo {
-    /// "direct", "proxy" o "unsupported".
+    /// "direct", "proxy" or "unsupported".
     pub mode: &'static str,
     pub reason: Option<String>,
     pub proxy: ProxyStatus,
@@ -458,7 +458,7 @@ mod tests {
     fn an_mp4_without_moov_is_reported_as_incomplete() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("cortado.mp4");
-        // ftyp + mdat sin moov.
+        // ftyp + mdat without moov.
         let mut b = Vec::new();
         b.extend_from_slice(&16u32.to_be_bytes());
         b.extend_from_slice(b"ftypisom\0\0\0\0");
@@ -515,7 +515,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(cache_entries(&cache, "tmp").is_empty(), "no quedan temporales");
-        // Cancelar olvida el trabajo.
+        // Cancelling forgets the job.
         v.cancel(&h);
         assert_eq!(v.status(&cache, &h).state, "none");
     }

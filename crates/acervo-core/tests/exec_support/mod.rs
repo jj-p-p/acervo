@@ -104,7 +104,7 @@ pub fn companion(path: &Path, kind: CompanionKind) -> Analyzed {
     a
 }
 
-/// Constructor de planes a mano.
+/// Hand-made plan builder.
 #[derive(Default)]
 pub struct PlanBuilder {
     pub analyzed: Vec<Analyzed>,
@@ -416,7 +416,7 @@ pub struct ParFs {
     /// Wait inside each copy, so the operations overlap.
     pub copy_delay: std::time::Duration,
     pub gate: Gate,
-    /// Eventos en orden real: `copia+ N`, `copia- N`, `relee N`, `elimina N`.
+    /// Events in real order: `copia+ N`, `copia- N`, `relee N`, `elimina N`.
     pub events: Mutex<Vec<String>>,
     pub in_flight: AtomicUsize,
     pub max_in_flight: AtomicUsize,

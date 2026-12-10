@@ -46,14 +46,14 @@ run_mutation "un JPG de cámara puede ser exportación del RAW de otra toma" cra
         return false;
     }' '' "$CORE"
 
-# Hallazgo 5: RAW descartados.
+# Finding 5: discarded RAW.
 run_mutation "el RAW descartado se presenta como gemelo JPG" crates/acervo-core/src/plan.rs \
   'VersionKind::Raw => ExclusionReason::RawDiscarded,' 'VersionKind::Raw => ExclusionReason::RawTwin,' "$CORE"
 run_mutation "el RAW descartado no es un clon en la revisión de familias" src/lib/clones.ts \
   'export const CLONE_REASONS: CloneReason[] = ["duplicate", "raw_twin", "raw_discarded", "export", "resized"];' \
   'export const CLONE_REASONS: CloneReason[] = ["duplicate", "raw_twin", "export", "resized"];' "$TS"
 
-# Hallazgo 6: reescaladas.
+# Finding 6: rescaled.
 run_mutation "umbral de reescalada laxo con maestro fechado" crates/acervo-core/src/plan.rs \
   '{ RESIZED_MAX_DISTANCE_DATED_MASTER } else' '{ RESIZED_MAX_DISTANCE } else' "$CORE"
 
@@ -66,7 +66,7 @@ run_mutation "deshacer no vuelve a comprobar antes de cada operación" crates/ac
   'if let Some(l) = None::<i64> {
             report.problems.push(Problem {' "$CORE"
 
-# Hallazgo 8: discos desconectados.
+# Finding 8: disconnected disks.
 run_mutation "la recuperación decide con el disco desconectado" crates/acervo-core/src/execute.rs \
   '.find(|p| !volume_present(p))' '.find(|p| !volume_present(p) && false)' "$CORE"
 
@@ -82,7 +82,7 @@ run_mutation "el escaneo acepta nombres que no son Unicode" crates/acervo-core/s
 run_mutation "el escaneo recorre la preparación de clones" crates/acervo-core/src/scan.rs \
   '"acervo - clones por eliminar",' '"acervo - clones por eliminar (no)",' "$CORE"
 
-# Hallazgo 11: ajuste de fecha.
+# Finding 11: date adjustment.
 run_mutation "el ajuste no actualiza la base si no puede revertir" crates/acervo-core/src/adjust.rs \
   'if stuck.contains(&k) {' 'if false {' "$CORE"
 

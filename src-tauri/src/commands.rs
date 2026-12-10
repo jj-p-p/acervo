@@ -234,7 +234,7 @@ pub async fn settings_set(state: St<'_>, settings: Settings) -> R<()> {
     .await
 }
 
-// ------------------------------------------------------------------ biblioteca: consultas
+// ------------------------------------------------------------------ library: queries
 
 #[tauri::command]
 pub async fn media_query(state: St<'_>, query: MediaQuery) -> R<QueryResult> {
@@ -639,7 +639,7 @@ pub async fn batch_undo(state: St<'_>, id: i64) -> R<UndoReport> {
     .await
 }
 
-// ------------------------------------------------------------------ eliminar clones (ADR-0014/0015)
+// ------------------------------------------------------------------ delete clones (ADR-0014/0015)
 
 #[tauri::command]
 pub async fn release_overview(state: St<'_>, import_batch_id: i64) -> R<ReleaseOverview> {
@@ -707,7 +707,7 @@ pub async fn release_delete(state: St<'_>, release_batch_id: i64, confirm_count:
     .await
 }
 
-// ------------------------------------------------------------------ verificar biblioteca (ADR-0019)
+// ------------------------------------------------------------------ verify library (ADR-0019)
 
 /// Rereads each library file and compares it with the database. Read-only.
 #[tauri::command]
@@ -723,7 +723,7 @@ pub async fn library_verify(state: St<'_>) -> R<VerifyReport> {
     .await
 }
 
-// ------------------------------------------------------------------ personas
+// ------------------------------------------------------------------ people
 
 /// After changing people: updates the items' `.xmp` files and the suggestions.
 fn after_people_change(lib: &Library, items: &[i64]) -> R<()> {

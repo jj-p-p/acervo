@@ -470,7 +470,7 @@ pub fn build(input: &PlanInput) -> Plan {
     let kind = |i: usize| an[i].media_kind();
     let excluded_dir = |i: usize| input.decisions.excluded_dirs.iter().any(|d| is_under(&an[i].file.path, d));
 
-    // 1. Carpetas excluidas.
+    // 1. Excluded folders.
     for i in 0..n {
         if is_media(i) && excluded_dir(i) {
             fate[i] = Some(Fate::Exclude { reason: ExclusionReason::ExcludedFolder, keeper: None, library_item: None });
@@ -774,7 +774,7 @@ pub fn build(input: &PlanInput) -> Plan {
     };
     // Family per content: (anchor, kind, is master).
     let mut family_of_content: HashMap<u32, (usize, VersionKind, bool)> = HashMap::new();
-    // Versiones extra conservadas: rep → (rep del maestro, tipo).
+    // Extra versions kept: rep → (master's rep, kind).
     let mut extra_of: HashMap<usize, (usize, VersionKind)> = HashMap::new();
     // Anchor → master's rep (the anchor itself if it is in the library).
     let mut family_master: HashMap<usize, usize> = HashMap::new();

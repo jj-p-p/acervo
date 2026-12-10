@@ -19,7 +19,7 @@ use crate::power::KeepAwake;
 use crate::taskbar;
 use crate::session::ImportSession;
 
-/// Evento `job-progress` (contrato `JobProgress`).
+/// `job-progress` event (`JobProgress` contract).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobProgress {

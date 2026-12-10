@@ -111,7 +111,7 @@ pub struct BatchInfo {
     pub sources: Vec<String>,
 }
 
-/// Fila del diario.
+/// Journal row.
 #[derive(Clone, Debug)]
 struct Op {
     id: i64,
@@ -868,7 +868,7 @@ fn import_entry(ctx: &Ctx, i: usize, primary_item: Option<i64>) -> Result<EntryR
         }
     };
 
-    // b. Disco.
+    // b. Disk.
     let disk = match action {
         Action::Copy | Action::CrossMove => verified_copy(ctx, i, action, &dst_rel, e.hash),
         Action::Move => verified_move(ctx, i, &dst_rel, e.hash),
@@ -1113,7 +1113,7 @@ fn describe(e: &Error) -> String {
     }
 }
 
-// ---------------------------------------------------------------- deshacer
+// ---------------------------------------------------------------- undo
 
 /// Source path of an operation: absolute (import) or relative (adjustment rename).
 fn op_src(lib: &Library, op: &Op) -> PathBuf {
@@ -1575,7 +1575,7 @@ fn recover_undoing(lib: &Library, fs: &dyn FsOps, op: &Op, report: &mut Recovery
     Ok(())
 }
 
-// ---------------------------------------------------------------- historial
+// ---------------------------------------------------------------- history
 
 pub fn batches_list(lib: &Library) -> Result<Vec<BatchInfo>> {
     let conn = lib.db().conn();

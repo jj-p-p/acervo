@@ -99,7 +99,7 @@ fn same_person_is_similar_across_crops_and_devices() {
 #[test]
 fn image_without_faces_gives_no_detections() {
     let engine = WinFaceEngine::new(&models_dir(), true).unwrap();
-    // Degradado con ruido determinista.
+    // Gradient with deterministic noise.
     let mut seed = 0x2545F4914F6CDD1Du64;
     let mut data = Vec::new();
     for y in 0..480u32 {

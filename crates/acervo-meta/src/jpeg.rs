@@ -76,7 +76,7 @@ fn walk(src: &mut dyn Src, mut visit: impl FnMut(Seg) -> bool) -> Result<(), Met
     Ok(())
 }
 
-/// Dimensiones del primer SOF.
+/// Dimensions of the first SOF.
 pub(crate) fn sof_dims(src: &mut dyn Src) -> Option<(u32, u32)> {
     let mut out = None;
     walk(src, |s| match s {
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn sof_wins_over_exif_pixel_dimensions() {
-        // camera_ifd0 declara 6000x4000; la imagen real (redimensionada) mide 1200x800.
+        // camera_ifd0 declares 6000x4000; the real (resized) image measures 1200x800.
         let j = jpeg_with_exif(&camera_ifd0(), 1200, 800);
         let mut m = MediaMeta::empty(Format::Jpeg);
         parse(&mut SliceSrc(&j), &mut m).unwrap();

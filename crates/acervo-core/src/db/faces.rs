@@ -19,9 +19,9 @@ pub struct NewFace {
     pub w: f32,
     pub h: f32,
     pub score: f32,
-    /// 5 puntos (x, y) normalizados.
+    /// 5 normalized (x, y) points.
     pub landmarks: [f32; 10],
-    /// Vector de 128 valores normalizado.
+    /// Normalized vector of 128 values.
     pub embedding: Vec<f32>,
     /// Instant of the frame (ms) if the face came from a video (ADR-0020).
     pub frame_ms: Option<u64>,
@@ -112,7 +112,7 @@ pub enum PersonTarget {
     New(String),
 }
 
-/// Resultado de [`Db::replace_faces`].
+/// Result of [`Db::replace_faces`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replaced {
     /// Ids of the new faces, in the given order.
@@ -994,7 +994,7 @@ mod tests {
         // The assigned group no longer appears as free.
         let (total, _) = db.face_clusters(0, 10).unwrap();
         assert_eq!(total, 1);
-        // Asignar un grupo a un nombre existente reutiliza la persona.
+        // Assigning a group to an existing name reuses the person.
         let (again, _) = db.cluster_assign(2, &PersonTarget::New("ana".into())).unwrap();
         assert_eq!(again, person);
         assert_eq!(db.people_of_item(items[2]).unwrap(), vec!["Ana".to_string()]);
@@ -1054,7 +1054,7 @@ mod tests {
         db.faces_reject(&[f[0]], p).unwrap();
         assert!(db.person_suggestions(p, 10).unwrap().is_empty());
         assert_eq!(db.face_rejections().unwrap(), [(f[1], p), (f[0], p)].into_iter().collect());
-        // Asignar a mano anula el rechazo.
+        // Assigning by hand overrides the rejection.
         db.faces_assign(&[f[1]], Some(p)).unwrap();
         assert!(!db.is_rejected(f[1], p).unwrap());
         assert_eq!(db.face_rejections().unwrap(), [(f[0], p)].into_iter().collect());

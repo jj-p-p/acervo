@@ -590,7 +590,7 @@ mod tests {
         assert!(outside.exists());
         // Another batch: refused.
         assert!(remove_own_file(&lib, &StdFs, 2, "2019/03/a.jpg", OwnFile::VerifiedCopy(h)).is_err());
-        // Hash distinto: se niega.
+        // Different hash: refused.
         insert_copy_op(&lib, 1, "2019/03/b.jpg");
         assert!(remove_own_file(&lib, &StdFs, 1, "2019/03/b.jpg", OwnFile::VerifiedCopy(h)).is_err());
         assert!(lib.abs("2019/03/b.jpg").exists());

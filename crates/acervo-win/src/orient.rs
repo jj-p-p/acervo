@@ -18,13 +18,13 @@ pub fn apply_orientation(img: RgbImage, orientation: u16) -> RgbImage {
         for x in 0..w {
             // Destination position of the source pixel (x, y) according to the EXIF table.
             let (dx, dy) = match orientation {
-                2 => (w - 1 - x, y),         // espejo horizontal
-                3 => (w - 1 - x, h - 1 - y), // giro 180
-                4 => (x, h - 1 - y),         // espejo vertical
-                5 => (y, x),                 // transpuesta
-                6 => (h - 1 - y, x),         // giro 90 horario
-                7 => (h - 1 - y, w - 1 - x), // transversa
-                _ => (y, w - 1 - x),         // 8: giro 90 antihorario
+                2 => (w - 1 - x, y),         // horizontal mirror
+                3 => (w - 1 - x, h - 1 - y), // 180 rotation
+                4 => (x, h - 1 - y),         // vertical mirror
+                5 => (y, x),                 // transpose
+                6 => (h - 1 - y, x),         // 90 clockwise rotation
+                7 => (h - 1 - y, w - 1 - x), // transverse
+                _ => (y, w - 1 - x),         // 8: 90 counterclockwise rotation
             };
             let s = (y * w + x) * 3;
             let d = (dy * ow + dx) * 3;

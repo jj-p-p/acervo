@@ -217,7 +217,7 @@ fn ifd0_bytes_fixed(entries: &[(u16, Val)], at: usize, next: u32) -> Vec<u8> {
     ifd_bytes(entries, at, next)
 }
 
-// ------------------------------------------------------------------ formatos
+// ------------------------------------------------------------------ formats
 
 /// Minimal JPEG: SOI, APP1 Exif (if the shot has EXIF), SOF0 with dimensions, EOI and the mark.
 pub fn jpeg(s: &Shot) -> Vec<u8> {
@@ -255,7 +255,7 @@ pub fn with_exif(real_jpeg: &[u8], s: &Shot) -> Vec<u8> {
     out
 }
 
-/// RAW basado en TIFF cuya vista previa incrustada es un JPEG real (`preview`).
+/// TIFF-based RAW whose embedded preview is a real JPEG (`preview`).
 pub fn arw_with_preview(s: &Shot, preview: &[u8]) -> Vec<u8> {
     let mut out = tiff(s, true, Some(preview));
     out.extend(s.marker());
@@ -384,7 +384,7 @@ pub fn sony_xml(value: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-// ------------------------------------------------------------------ Platform de prueba
+// ------------------------------------------------------------------ test Platform
 
 /// Fixed time zone for the tests: UTC−3 without daylight saving time.
 pub const TZ_OFFSET_SECS: i64 = -3 * 3600;
@@ -533,7 +533,7 @@ impl Platform for TestPlatform {
     }
 }
 
-// ------------------------------------------------------------------ mundo y flujo
+// ------------------------------------------------------------------ world and flow
 
 pub struct World {
     pub tmp: tempfile::TempDir,
@@ -630,7 +630,7 @@ pub fn analyze_and_plan_cached(
     assert!(scanned.errors.is_empty(), "errores de escaneo: {:?}", scanned.errors);
     let mut files = scanned.files;
     if let Some(seed) = permute {
-        // Fisher-Yates con xorshift.
+        // Fisher-Yates with xorshift.
         let mut x = seed | 1;
         for i in (1..files.len()).rev() {
             x ^= x << 13;
@@ -772,9 +772,9 @@ pub fn preset(name: &str) -> RetentionPolicy {
     }
 }
 
-// ------------------------------------------------------------------ escenario realista
+// ------------------------------------------------------------------ realistic scenario
 
-/// Fechas del escenario.
+/// Scenario dates.
 pub fn d_a() -> DateTime {
     dt(2019, 3, 12, 18, 42, 7)
 }
@@ -836,7 +836,7 @@ pub fn build_world(w: &World) -> Vec<PathBuf> {
     w.put("D2/tarjetas/C3/_DSC0003.ARW", &arw(&Shot::camera(dt(2018, 3, 3, 9, 0, 0), 403)));
     w.put("D2/tarjetas/C4/_DSC0003.ARW", &arw(&Shot::camera(dt(2018, 4, 4, 9, 0, 0), 404)));
 
-    // Dos 00001.MTS de tarjetas distintas.
+    // Two 00001.MTS from different cards.
     w.put("D1/PRIVATE/AVCHD/BDMV/STREAM/00001.MTS", &mts(&dt(2016, 7, 2, 10, 11, 12), 1));
     w.put("D2/tarjeta2/PRIVATE/AVCHD/BDMV/STREAM/00001.MTS", &mts(&dt(2017, 8, 3, 11, 12, 13), 2));
 

@@ -97,7 +97,7 @@ fn sony_xml_for(path: &Path) -> Option<PathBuf> {
     xml.is_file().then_some(xml)
 }
 
-/// Hilos de CPU efectivos.
+/// Effective CPU threads.
 pub fn cpu_threads(requested: usize) -> usize {
     if requested > 0 {
         return requested;
@@ -107,7 +107,7 @@ pub fn cpu_threads(requested: usize) -> usize {
 
 /// What the reader hands to the CPU threads.
 enum Payload {
-    /// Contenido completo en memoria.
+    /// Full content in memory.
     Bytes(Vec<u8>),
     /// Large file: the reader already computed the hash in streaming; the rest goes by path.
     Streamed(Hash32),
@@ -305,7 +305,7 @@ struct Tally {
     bytes: u64,
 }
 
-/// Analiza en paralelo, confirma duplicados byte a byte y agrupa parecidas.
+/// Analyzes in parallel, confirms duplicates byte by byte and groups look-alikes.
 pub fn analyze(
     files: Vec<SourceFile>,
     ctx: &AnalyzeContext,
@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(a.others.len(), 1);
         assert_eq!(a.analyzed.len(), 41);
         assert!(a.errors.is_empty(), "{:?}", a.errors);
-        // Orden de entrada preservado.
+        // Input order preserved.
         let expected: Vec<&PathBuf> = files.iter().filter(|f| f.ext != "txt").map(|f| &f.path).collect();
         let got: Vec<&PathBuf> = a.analyzed.iter().map(|x| &x.file.path).collect();
         assert_eq!(got, expected);

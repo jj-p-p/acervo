@@ -34,7 +34,7 @@ pub(crate) fn parse_exif(s: &str) -> Option<DateTime> {
     )
 }
 
-/// Subsegundos EXIF (`"5"` = 500 ms, `"123456"` = 123 ms).
+/// EXIF subseconds (`"5"` = 500 ms, `"123456"` = 123 ms).
 pub(crate) fn parse_subsec(s: &str) -> Option<u16> {
     let t = s.trim_matches(|c: char| c == '\0' || c.is_whitespace());
     if t.is_empty() || !t.bytes().all(|c| c.is_ascii_digit()) {
@@ -47,7 +47,7 @@ pub(crate) fn parse_subsec(s: &str) -> Option<u16> {
     num(&digits).map(|v| v as u16)
 }
 
-/// Desfase `+hh:mm`, `-hhmm`, `+hh` o `Z` → minutos.
+/// Offset `+hh:mm`, `-hhmm`, `+hh` or `Z` → minutes.
 pub(crate) fn parse_offset(s: &str) -> Option<i16> {
     let t = s.trim_matches(|c: char| c == '\0' || c.is_whitespace()).as_bytes();
     if t == b"Z" {

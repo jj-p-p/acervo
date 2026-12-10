@@ -56,7 +56,7 @@ run_mutation "política inválida aceptada" $S \
 run_mutation "maestro fuera de la familia aceptado" $S \
   'if index < 0 || !fam.members.iter().any(|m| m.index as i64 == index) {' 'if index < 0 {' "$APP"
 
-# --- trabajador: caras
+# --- worker: faces
 run_mutation "caras descartadas se vuelven a agrupar" $W \
   '.filter(|r| r.person_id.is_none() && r.cluster_id.is_none() && !r.dismissed)' '.filter(|r| r.person_id.is_none() && r.cluster_id.is_none())' "$APP"
 run_mutation "grupo nuevo reutiliza un id existente" $W \

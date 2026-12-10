@@ -1,4 +1,4 @@
-# Mutaciones de crates/acervo-meta (pista A).
+# Mutations of crates/acervo-meta (track A).
 T=crates/acervo-meta/src
 run_mutation "TIFF: orden de bytes II leído como big-endian" $T/tiff.rs \
   'b"II" => Endian::Little,' 'b"II" => Endian::Big,' "$META"

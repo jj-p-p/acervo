@@ -108,7 +108,7 @@ fn excluded(p: &Plan, src: &str) -> (ExclusionReason, Option<String>, Option<i64
     }
 }
 
-// ------------------------------------------------------------------ nombres y fechas
+// ------------------------------------------------------------------ names and dates
 
 #[test]
 fn dated_photo_goes_to_month_folder_with_normalized_extension() {
@@ -196,7 +196,7 @@ fn two_cards_with_00001_mts_never_collide() {
     assert_eq!(p.summary.videos, 2);
 }
 
-// ------------------------------------------------------------------ duplicados
+// ------------------------------------------------------------------ duplicates
 
 #[test]
 fn four_copies_import_once_with_date_from_any_name() {
@@ -225,7 +225,7 @@ fn content_already_in_library_is_excluded() {
     assert_eq!(p.summary.already_in_library, 2);
 }
 
-// ------------------------------------------------------------------ gemelos RAW + JPG
+// ------------------------------------------------------------------ RAW + JPG twins
 
 const H: u64 = 0x0F0F_F0F0_1234_5678;
 
@@ -502,7 +502,7 @@ fn xmp_thm_aae_srt_rules() {
     assert_eq!(dest(&p, "C:/a/DSC1.JPG.xmp"), "2020/01/2020-01-01 00.00.00.xmp");
     assert_eq!(dest(&p, "C:/v/00001.THM"), "2016/01/2016-01-01 01.01.01.thm");
     assert_eq!(dest(&p, "C:/i/IMG_7.AAE"), "2022/02/2022-02-02 02.02.02.aae");
-    // mvhd es UTC: 03:03:03 UTC = 00:03:03 local (-3).
+    // mvhd is UTC: 03:03:03 UTC = 00:03:03 local (-3).
     assert_eq!(dest(&p, "C:/d/DJI_1.SRT"), "2023/03/2023-03-03 00.03.03.srt");
 }
 
@@ -560,7 +560,7 @@ fn excluded_folder_copy_does_not_steal_the_keeper() {
     assert_eq!(p.summary.excluded_folder, 2);
 }
 
-// ------------------------------------------------------------------ parecidas
+// ------------------------------------------------------------------ look-alikes
 
 #[test]
 fn near_discard_points_to_kept_member_and_never_drops_all() {
@@ -580,14 +580,14 @@ fn near_discard_points_to_kept_member_and_never_drops_all() {
     let p = c2.build(&an);
     assert_eq!(excluded(&p, "C:/b.jpg").0, ExclusionReason::NearDuplicateDiscarded);
     assert_eq!(excluded(&p, "C:/b2.jpg").0, ExclusionReason::NearDuplicateDiscarded);
-    // Todos descartados: nadie queda fuera.
+    // All dismissed: nobody is left out.
     c.decisions.discard_near.insert(1);
     let p = c.build(&an);
     assert!(matches!(entry(&p, "C:/a.jpg").action, PlanAction::Import { .. }));
     assert!(matches!(entry(&p, "C:/b.jpg").action, PlanAction::Import { .. }));
 }
 
-// ------------------------------------------------------------------ resumen y determinismo
+// ------------------------------------------------------------------ summary and determinism
 
 fn mixed() -> Vec<Analyzed> {
     vec![

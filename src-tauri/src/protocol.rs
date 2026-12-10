@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-/// Recurso pedido.
+/// Requested resource.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Thumb(String),
@@ -16,7 +16,7 @@ pub enum Route {
     /// Full-resolution image (viewer zoom).
     Full(i64),
     Video(i64),
-    /// Copia compatible de un video (ADR-0021).
+    /// Compatible copy of a video (ADR-0021).
     Proxy(i64),
     Face(i64),
 }
@@ -60,7 +60,7 @@ pub fn native_image_mime(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// Rango de bytes a servir (inclusivo).
+/// Byte range to serve (inclusive).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ByteRange {
     pub start: u64,

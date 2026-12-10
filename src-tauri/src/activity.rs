@@ -30,13 +30,13 @@ pub const KEEP_FILES: usize = 20;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogLine {
-    /// Milisegundos Unix (UTC).
+    /// Unix milliseconds (UTC).
     pub t: i64,
     pub level: LogLevel,
     pub text: String,
 }
 
-/// Evento `job-log`.
+/// `job-log` event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogBatch {

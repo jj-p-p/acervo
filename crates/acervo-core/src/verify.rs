@@ -29,7 +29,7 @@ pub enum VerifyIssue {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifyProblem {
-    /// Ruta relativa a la biblioteca (separador `/`).
+    /// Path relative to the library (separator `/`).
     pub rel_path: String,
     pub issue: VerifyIssue,
     /// It is a companion (XML, camera XMP...) and not a media file.

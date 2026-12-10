@@ -31,7 +31,7 @@ fn a_video_without_date_is_never_a_live_photo() {
     let live = video_time(file("C:/i/IMG_1.MOV", 2), dt(2019, 3, 12, 18, 42, 9), TimeOrigin::AppleCreationDate);
     let p = plan(&[photo.clone(), live]);
     assert!(matches!(entry(&p, "C:/i/IMG_1.MOV").action, PlanAction::Companion { kind: CompanionKind::LiveVideo, .. }));
-    // Sin fecha: video independiente.
+    // Without a date: independent video.
     let p = plan(&[photo.clone(), file("C:/i/IMG_1.MOV", 2)]);
     assert!(matches!(entry(&p, "C:/i/IMG_1.MOV").action, PlanAction::Import { .. }));
     // The photo without a date and the video with a date: neither.

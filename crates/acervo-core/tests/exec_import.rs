@@ -345,7 +345,7 @@ fn a_source_changed_after_the_analysis_is_not_imported() {
     assert_eq!(report.failed.len(), 1);
     assert!(!env.lib.abs(RAW).exists());
 
-    // En modo mover vuelve a su lugar.
+    // In move mode it goes back to its place.
     let env = Env::new();
     let b = typical(&env);
     std::fs::write(&b.analyzed[0].file.path, b"otro contenido").unwrap();

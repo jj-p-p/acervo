@@ -183,7 +183,7 @@ fn set_custom_reparse_point(path: &Path, set: bool) {
     const TAG: u32 = 0x0000_7A11; // without the Microsoft bit: requires GUID
     const GUID: [u8; 16] = *b"AcervoPruebaRP01";
     let payload: &[u8] = if set { b"datos de prueba" } else { b"" };
-    // REPARSE_GUID_DATA_BUFFER: etiqueta, largo de datos, reservado, GUID, datos.
+    // REPARSE_GUID_DATA_BUFFER: tag, data length, reserved, GUID, data.
     let mut buf = Vec::new();
     buf.extend_from_slice(&TAG.to_le_bytes());
     buf.extend_from_slice(&(payload.len() as u16).to_le_bytes());

@@ -165,7 +165,7 @@ unsafe fn high_performance_adapter() -> io::Result<IDXGIAdapter1> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "no hay una GPU con controlador de video"))
 }
 
-// ------------------------------------------------------------------ cuadros y etapas
+// ------------------------------------------------------------------ frames and stages
 
 /// How the fields of a frame come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -517,7 +517,7 @@ impl EnhanceStage for VideoProcessorStage {
     }
 }
 
-// ------------------------------------------------------------------ subir y bajar cuadros
+// ------------------------------------------------------------------ uploading and downloading frames
 
 /// Uploads packed NV12 frames to a GPU texture.
 struct Uploader {
@@ -608,7 +608,7 @@ impl Readback {
     }
 }
 
-// ------------------------------------------------------------------ capacidades
+// ------------------------------------------------------------------ capabilities
 
 fn hevc_encoder_available() -> bool {
     unsafe {
@@ -668,7 +668,7 @@ pub fn capabilities() -> io::Result<EnhanceCaps> {
     with_timeout(Duration::from_secs(20), "capacidades-video", caps_now)
 }
 
-// ------------------------------------------------------------------ sondeo del original
+// ------------------------------------------------------------------ probing the original
 
 fn interlace_of(mode: u32) -> Interlace {
     let m = MFVideoInterlaceMode(mode as i32);
@@ -739,7 +739,7 @@ impl Default for EnhanceRunOptions {
     }
 }
 
-/// Resultado de mejorar un video.
+/// Result of enhancing a video.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnhanceReport {
     pub width: u32,

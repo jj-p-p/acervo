@@ -54,7 +54,7 @@ pub struct Reservation {
     pub batch: i64,
     pub op_id: i64,
     pub source_item: i64,
-    /// Destino relativo a la biblioteca.
+    /// Destination relative to the library.
     pub rel: String,
     /// Where the file must be written: `<destination>.acervo-parcial`.
     pub partial: PathBuf,

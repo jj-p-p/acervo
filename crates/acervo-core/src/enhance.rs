@@ -25,7 +25,7 @@ pub enum OutputSize {
     Double,
     /// Fill 1920x1080 (1080x1920 if vertical) keeping the aspect ratio.
     Hd1080,
-    /// Llenar 3840x2160 (2160x3840 si es vertical).
+    /// Fill 3840x2160 (2160x3840 if vertical).
     Uhd2160,
 }
 
@@ -145,7 +145,7 @@ pub struct EnhanceCaps {
 pub enum Interlace {
     #[default]
     Progressive,
-    /// Campos entrelazados, el superior primero.
+    /// Interlaced fields, top field first.
     TopFirst,
     BottomFirst,
     /// It may carry both interlaced and progressive frames (AVCHD, MPEG-2): each frame decides.
@@ -154,7 +154,7 @@ pub enum Interlace {
 }
 
 impl Interlace {
-    /// `true` si conviene desentrelazar.
+    /// `true` if deinterlacing is advisable.
     pub fn may_be_interlaced(self) -> bool {
         !matches!(self, Interlace::Progressive)
     }
@@ -525,7 +525,7 @@ mod tests {
         // Vertical.
         assert_eq!(target_size(480, 640, OutputSize::Hd1080), (1080, 1440));
         assert_eq!(target_size(1080, 1920, OutputSize::Uhd2160), (2160, 3840));
-        // El doble.
+        // Double.
         assert_eq!(target_size(640, 480, OutputSize::Double), (1280, 960));
         assert_eq!(target_size(176, 144, OutputSize::Double), (352, 288));
         // Double, capped at 4K.
@@ -604,7 +604,7 @@ mod tests {
         for needle in ["desentrelazado", "ruido", "superresolución", "HEVC"] {
             assert!(text.contains(needle), "{needle}: {text}");
         }
-        // Solo bob.
+        // Bob only.
         let bob = EnhanceCaps { deinterlace_adaptive: false, ..caps() };
         let p = plan(&s, &bob, &EnhanceOptions::default()).unwrap();
         assert!(p.deinterlace && p.notes.iter().any(|n| n.contains("bob")));
@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(enhance_bitrate(320, 240, 30.0, OutputCodec::H264), 2_000_000);
         assert_eq!(enhance_bitrate(3840, 2160, 60.0, OutputCodec::H264), 40_000_000);
         assert_eq!(enhance_bitrate(1280, 720, f64::NAN, OutputCodec::H264), enhance_bitrate(1280, 720, 30.0, OutputCodec::H264));
-        // 10 s a 8 Mb/s sin audio: 10 MB + 1 %.
+        // 10 s at 8 Mb/s without audio: 10 MB + 1 %.
         assert_eq!(estimate_bytes(8_000_000, 100_000_000, false), 10_100_000);
         assert!(estimate_bytes(8_000_000, 100_000_000, true) > 10_100_000);
         assert_eq!(estimate_bytes(8_000_000, 0, true), 0);
@@ -669,7 +669,7 @@ mod tests {
         }
         // At double, 320x240 → 640x480: the intermediate (480x360) fits.
         assert!(matches!(vsr_input_size((320, 240), (640, 480)), PreScale::Needed(..)));
-        // 176x144 al doble (352x288): no hay intermedio posible.
+        // 176x144 at double (352x288): no intermediate is possible.
         assert_eq!(vsr_input_size((176, 144), (352, 288)), PreScale::Impossible);
         assert_eq!(vsr_input_size((0, 0), (352, 288)), PreScale::Impossible);
     }

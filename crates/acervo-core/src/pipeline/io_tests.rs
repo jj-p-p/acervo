@@ -347,7 +347,7 @@ fn budget_lets_one_oversized_file_through_and_blocks_otherwise() {
         b.release(500);
     });
     assert_eq!(b.used(), 10);
-    // Cancelar destraba una espera.
+    // Cancelling unblocks a wait.
     let b = Budget::new(10);
     assert!(b.acquire(10, &cancel));
     let cancel2 = Cancel::new(false);

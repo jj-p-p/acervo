@@ -22,7 +22,7 @@ pub struct Place {
     /// `None` if the nearest city is farther than [`CITY_RADIUS_KM`].
     pub city: Option<String>,
     pub region: Option<String>,
-    /// ISO 3166-1 alfa-2.
+    /// ISO 3166-1 alpha-2.
     pub country_code: String,
     /// Name of the country in Spanish (or the code if there is no translation).
     pub country: String,
@@ -324,7 +324,7 @@ Longyearbyen\t\tNO\t78.2232\t15.6267
 
     #[test]
     fn haversine_known_distance() {
-        // Santiago-Madrid ≈ 10 700 km.
+        // Santiago-Madrid ≈ 10,700 km.
         let d = haversine_km(-33.4569, -70.6483, 40.4165, -3.7026);
         assert!((d - 10_700.0).abs() < 100.0, "{d}");
         assert_eq!(haversine_km(10.0, 10.0, 10.0, 10.0), 0.0);

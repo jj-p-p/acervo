@@ -105,7 +105,7 @@ fn staging_moves_clones_aside_and_undo_puts_them_back_bit_for_bit() {
     assert!(staged.contains_key("gemelos JPG/origen/tarjeta/DSC1.JPG"), "{staged:?}");
     assert!(staged.contains_key("duplicados/origen/respaldo/DSC1 copia.ARW"));
     assert_eq!(snapshot(f.env.lib.root()), lib_before, "la biblioteca no cambia");
-    // Lo ya preparado no vuelve a ser candidato.
+    // What was already staged is no longer a candidate.
     assert!(release_candidates(&f.env.lib, f.import, &ALL_CLASSES).unwrap().is_empty());
 
     let undo = undo_batch(&f.env.lib, r.release_batch_id, &fs, &no_progress).unwrap();

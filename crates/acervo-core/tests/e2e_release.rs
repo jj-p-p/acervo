@@ -82,7 +82,7 @@ fn stage_undo_restage_and_delete_only_verified_clones() {
     assert!(undo.problems.is_empty(), "{:?}", undo.problems);
     assert_eq!(sources_snapshot(&w), before, "deshacer la preparación debía devolver todo");
 
-    // 2. Preparar otra vez.
+    // 2. Stage again.
     let cands = release_candidates(&w.lib, batch, &CLONE_CLASSES).unwrap();
     assert_eq!(cands.len(), 8);
     let staged = release_stage(&w.lib, batch, &cands, &vol, &StdFs, &no_progress, &cancel).unwrap();

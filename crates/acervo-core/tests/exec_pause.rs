@@ -17,7 +17,7 @@ use exec_support::*;
 
 const QUIET: Duration = Duration::from_millis(400);
 
-/// Diez importaciones independientes.
+/// Ten independent imports.
 fn ten(env: &Env) -> PlanBuilder {
     let mut b = PlanBuilder::default();
     for i in 0..10u8 {

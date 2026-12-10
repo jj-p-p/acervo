@@ -12,12 +12,12 @@ use acervo_core::xmp;
 use acervo_meta::Format as MFormat;
 use exec_support::*;
 
-/// Biblioteca de prueba:
-/// 1. RAW Sony 2019-03-12 con GPS en Chile.
-/// 2. JPG Canon 2020-06-01.
-/// 3. Video MTS 2020-06-02.
-/// 4. PNG sin fecha.
-/// 5. Captura 2021-01-01.
+/// Test library:
+/// 1. Sony RAW 2019-03-12 with GPS in Chile.
+/// 2. Canon JPG 2020-06-01.
+/// 3. MTS video 2020-06-02.
+/// 4. PNG without a date.
+/// 5. Screenshot 2021-01-01.
 fn library() -> (Env, Vec<i64>) {
     let env = Env::new();
     let mut b = PlanBuilder::default();
@@ -169,7 +169,7 @@ fn edits_write_the_sidecar_and_validate_input() {
     assert!(update_items(&env.lib, &[2], &ItemPatch { rating: Some(6), ..Default::default() }).is_err());
     assert!(update_items(&env.lib, &[2], &ItemPatch { add_tags: Some(vec!["  ".into()]), ..Default::default() }).is_err());
     assert!(update_items(&env.lib, &[999], &ItemPatch { rating: Some(1), ..Default::default() }).is_err());
-    // Un error no deja cambios a medias.
+    // An error leaves no half-done changes.
     assert!(update_items(&env.lib, &[2, 999], &ItemPatch { rating: Some(5), ..Default::default() }).is_err());
     assert_eq!(item_detail(&env.lib, 2).unwrap().summary.rating, 3);
 }

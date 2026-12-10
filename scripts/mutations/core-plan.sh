@@ -19,7 +19,7 @@ run_mutation "scan no excluye la biblioteca" $S \
 run_mutation "is_under ignora límites de componente" $S \
   'p == d || (p.starts_with(&d) && (d.ends_with' 'p == d || p.starts_with(&d) || (p.starts_with(&d) && (d.ends_with' "$CORE"
 
-# --- fechas
+# --- dates
 run_mutation "fecha: EXIF original pierde contra digitalizada" $D \
   'if let Some(d) = pick(DateSource::Exif, exif(TimeOrigin::ExifOriginal, |m| m.capture)) {
         return found(d);
@@ -42,7 +42,7 @@ run_mutation "nombre: AM/PM ignorado" $D \
 run_mutation "nombre: 8 dígitos dentro de un número largo" $D \
   'if (run == 8 || run >= 14) && valid_date(y, m, d) {' 'if valid_date(y, m, d) {' "$CORE"
 
-# --- nombres
+# --- names
 run_mutation "nombre: sin segundos" $N \
   'dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second' 'dt.year, dt.month, dt.day, dt.hour, dt.minute, 0' "$CORE"
 run_mutation "nombre: colisión distingue mayúsculas" $N \
@@ -54,7 +54,7 @@ run_mutation "nombre: jpeg no se normaliza" $N \
 run_mutation "nombre: reservados permitidos" $N \
   'if RESERVED.contains(&head.as_str()) {' 'if false {' "$CORE"
 
-# --- duplicados
+# --- duplicates
 run_mutation "dedupe: confía en el hash sin comparar bytes" $DD \
   'match fs.files_equal(rep, &path) {' 'match Ok::<bool, std::io::Error>(true) {' "$CORE"
 run_mutation "dedupe: error de lectura une la clase" $DD \
@@ -64,7 +64,7 @@ run_mutation "dedupe: ignora la biblioteca" $DD \
 run_mutation "dedupe: preferencia por ruta más larga" $DD \
   '.cmp(&sb.chars().count())' '.cmp(&sb.chars().count()).reverse()' "$CORE"
 
-# --- parecidas
+# --- look-alikes
 run_mutation "phash: umbral 7" $PH 'pub const NEAR_MAX_DISTANCE: u32 = 6;' 'pub const NEAR_MAX_DISTANCE: u32 = 7;' "$CORE"
 run_mutation "phash: sin control de proporción" $PH \
   '&& aspect_close(a.thumb_dims.unwrap(), o.thumb_dims.unwrap())' '' "$CORE"
@@ -174,7 +174,7 @@ run_mutation "familia: parecidas conservan clones" $P \
 run_mutation "familia: copia del maestro marcada como maestro" $P \
   'master: is_master && matches!(action, PlanAction::Import { .. }),' 'master: is_master,' "$CORE"
 
-# --- plan: resto
+# --- plan: the rest
 run_mutation "plan: guardián no es la ruta preferida" $P \
   'let k = open[0];' 'let k = *open.last().unwrap();' "$CORE"
 run_mutation "plan: ya en biblioteca se importa" $P \

@@ -8,7 +8,7 @@ use acervo_core::platform::Platform;
 use acervo_meta::Preview;
 use acervo_win::{wic, WinPlatform};
 
-/// Mitad izquierda roja y mitad derecha azul.
+/// Left half red and right half blue.
 fn halves(w: u32, h: u32) -> RgbImage {
     let mut data = Vec::new();
     for _ in 0..h {
@@ -79,7 +79,7 @@ fn jpeg_round_trip_keeps_size_and_colors() {
     let img = halves(64, 48);
     wic::encode_jpeg(&img, &out, 90).unwrap();
     assert!(out.is_file());
-    // No quedan temporales al lado.
+    // No temporaries are left next to it.
     assert_eq!(std::fs::read_dir(out.parent().unwrap()).unwrap().count(), 1);
     let d = wic::decode_file(&out, 4096).unwrap();
     assert_eq!((d.image.width, d.image.height), (64, 48));

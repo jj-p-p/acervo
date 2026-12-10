@@ -169,7 +169,7 @@ fn a_batch_left_running_is_closed() {
         env.lib.db().conn().query_row("SELECT state, finished_at FROM batches", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!(state, "done");
     assert!(fin.is_some());
-    // Sin operaciones hechas, queda fallido.
+    // With no operations done, it is left failed.
     sql(&env, "UPDATE ops SET state = 'failed'; UPDATE batches SET state = 'running';");
     env.reopen(&StdFs);
     let state: String = env.lib.db().conn().query_row("SELECT state FROM batches", [], |r| r.get(0)).unwrap();

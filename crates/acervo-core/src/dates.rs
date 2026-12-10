@@ -69,7 +69,7 @@ fn valid_date(y: u32, m: u32, d: u32) -> bool {
 /// Tries to read a date starting at `i` (with `i` on a digit boundary). Returns the
 /// date and the next position.
 fn date_at(b: &[u8], i: usize) -> Option<((u32, u32, u32), usize)> {
-    // AAAAMMDD
+    // YYYYMMDD
     if let (Some(y), Some(m), Some(d)) = (digits_at(b, i, 4), digits_at(b, i + 4, 2), digits_at(b, i + 6, 2)) {
         // It must end the 8-digit block or continue with the time attached (14 or more digits).
         let run_end = (i..b.len()).find(|&k| !b[k].is_ascii_digit()).unwrap_or(b.len());
@@ -78,7 +78,7 @@ fn date_at(b: &[u8], i: usize) -> Option<((u32, u32, u32), usize)> {
             return Some(((y, m, d), i + 8));
         }
     }
-    // AAAA-MM-DD (separador - _ .)
+    // YYYY-MM-DD (separator - _ .)
     let y = digits_at(b, i, 4)?;
     if is_digit(b, i + 4) {
         return None;
@@ -104,7 +104,7 @@ fn time_at(b: &[u8], i: usize) -> Option<(u8, u8, u8)> {
         }
         return None;
     }
-    // h.mm.ss / hh-mm-ss / hh:mm:ss, con AM/PM opcional (macOS: "at 6.42.07 PM")
+    // h.mm.ss / hh-mm-ss / hh:mm:ss, with optional AM/PM (macOS: "at 6.42.07 PM")
     let (h, j) = if let Some(h) = digits_at(b, i, 2) {
         (h, i + 2)
     } else {
@@ -173,7 +173,7 @@ pub fn from_filename(name: &str) -> Option<NameDate> {
 /// ` at `, ` a las `).
 fn time_after(b: &[u8], end: usize) -> Option<(u8, u8, u8)> {
     if is_digit(b, end) {
-        // Hora pegada a la fecha: AAAAMMDDhhmmss.
+        // Time attached to the date: YYYYMMDDhhmmss.
         return time_at(b, end);
     }
     let lower: Vec<u8> = b[end..].iter().map(|c| c.to_ascii_lowercase()).collect();
@@ -221,7 +221,7 @@ pub fn resolve(copies: &[&Analyzed], utc_to_local: &dyn Fn(i64) -> DateTime, now
             .collect()
     };
 
-    // 1. EXIF DateTimeOriginal, luego CreateDate.
+    // 1. EXIF DateTimeOriginal, then CreateDate.
     if let Some(d) = pick(DateSource::Exif, exif(TimeOrigin::ExifOriginal, |m| m.capture)) {
         return found(d);
     }

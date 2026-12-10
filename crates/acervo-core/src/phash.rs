@@ -134,7 +134,7 @@ pub fn near_groups_par(
     progress: &(dyn Fn(u64, u64) + Sync),
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<(Vec<NearGroup>, NearStats)> {
-    // Representante por contenido.
+    // Representative per content.
     let mut reps: HashMap<u32, usize> = HashMap::new();
     for (i, a) in analyzed.iter().enumerate() {
         if a.dhash.is_none() || a.thumb_dims.is_none() {

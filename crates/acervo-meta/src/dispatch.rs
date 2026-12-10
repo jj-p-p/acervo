@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn content_wins_over_extension() {
-        // Un PNG renombrado a .jpg sigue siendo PNG.
+        // A PNG renamed to .jpg is still a PNG.
         let m = meta(crate::simple::build::png(3, 4, None), "jpg");
         assert_eq!(m.format, Format::Png);
     }

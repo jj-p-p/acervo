@@ -100,9 +100,9 @@ impl Detection {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FoundFace {
     pub detection: Detection,
-    /// Caja normalizada (x, y, w, h) en 0-1.
+    /// Normalized box (x, y, w, h) in 0-1.
     pub bbox: [f32; 4],
-    /// Puntos normalizados en 0-1.
+    /// Normalized points in 0-1.
     pub landmarks: [[f32; 2]; 5],
     pub embedding: Vec<f32>,
 }
@@ -349,7 +349,7 @@ pub fn align_face(img: &RgbImage, landmarks: &[[f32; 2]; 5]) -> Option<RgbImage>
     let mut data = vec![0u8; (side * side * 3) as usize];
     for v in 0..side {
         for u in 0..side {
-            // Inversa: src = M⁻¹ (dst − t), con M⁻¹ = [a b; −b a] / (a² + b²).
+            // Inverse: src = M⁻¹ (dst − t), with M⁻¹ = [a b; −b a] / (a² + b²).
             let (dx, dy) = (u as f32 - tx, v as f32 - ty);
             let sx = (a * dx + b * dy) / det;
             let sy = (-b * dx + a * dy) / det;
@@ -379,7 +379,7 @@ pub fn prepare_embed_input(aligned: &RgbImage) -> io::Result<Vec<f32>> {
     Ok(t)
 }
 
-/// Normaliza a norma 1. Un vector nulo o no finito devuelve `None`.
+/// Normalizes to norm 1. A null or non-finite vector returns `None`.
 pub fn normalize(v: &[f32]) -> Option<Vec<f32>> {
     let n: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if n <= 1e-12 || !n.is_finite() {
@@ -528,7 +528,7 @@ pub fn embedding_from_bytes(b: &[u8]) -> Option<Vec<f32>> {
     Some(b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
 }
 
-/// Centroide normalizado de varios vectores.
+/// Normalized centroid of several vectors.
 pub fn centroid(embs: &[&[f32]]) -> Option<Vec<f32>> {
     let first = embs.first()?;
     let mut sum = vec![0f32; first.len()];
@@ -668,9 +668,9 @@ mod tests {
         assert_eq!(t.len(), 3 * 640 * 640);
         assert_eq!(lb.scale, 320.0);
         let plane = 640 * 640;
-        // Esquina superior izquierda es roja: B=0, G=0, R=255.
+        // Top-left corner is red: B=0, G=0, R=255.
         assert_eq!((t[0], t[plane], t[2 * plane]), (0.0, 0.0, 255.0));
-        // Esquina superior derecha es azul: B=255.
+        // Top-right corner is blue: B=255.
         assert_eq!((t[639], t[plane + 639], t[2 * plane + 639]), (255.0, 0.0, 0.0));
         // Below row 320 everything is black padding.
         assert_eq!(t[400 * 640 + 5], 0.0);
@@ -695,24 +695,24 @@ mod tests {
     #[test]
     fn decode_matches_opencv_formula_and_maps_back() {
         let mut out = empty_outputs();
-        // Stride 8, fila 10, columna 20.
+        // Stride 8, row 10, column 20.
         let idx = 10 * 80 + 20;
         let kps = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
         set_anchor(&mut out, 0, idx, 1.5, 0.81, [0.5, 0.25, 4f32.ln(), 2f32.ln()], kps);
-        // Imagen original de 1280x960 → escala 0,5.
+        // Original image of 1280x960 → scale 0.5.
         let lb = Letterbox { scale: 0.5, src_w: 1280, src_h: 960 };
         let p = FaceParams { min_size: 1.0, ..Default::default() };
         let d = decode_yunet(&out, &lb, &p).unwrap();
         assert_eq!(d.len(), 1);
         let d = d[0];
-        // cls se recorta a 1: score = sqrt(1 * 0,81) = 0,9.
+        // cls is clipped to 1: score = sqrt(1 * 0.81) = 0.9.
         assert!((d.score - 0.9).abs() < 1e-6);
         // cx = (20 + 0,5) * 8 = 164; w = 4 * 8 = 32 → x1 = 148 → /0,5 = 296.
         assert!((d.x - 296.0).abs() < 1e-3, "{}", d.x);
         // cy = (10 + 0,25) * 8 = 82; h = 2 * 8 = 16 → y1 = 74 → 148.
         assert!((d.y - 148.0).abs() < 1e-3, "{}", d.y);
         assert!((d.w - 64.0).abs() < 1e-3 && (d.h - 32.0).abs() < 1e-3);
-        // Punto 0: (0,1 + 20) * 8 / 0,5 = 321,6; (0,2 + 10) * 8 / 0,5 = 163,2.
+        // Point 0: (0.1 + 20) * 8 / 0.5 = 321.6; (0.2 + 10) * 8 / 0.5 = 163.2.
         assert!((d.landmarks[0][0] - 321.6).abs() < 1e-3);
         assert!((d.landmarks[0][1] - 163.2).abs() < 1e-3);
         assert!((d.landmarks[4][1] - (1.0 + 10.0) * 16.0).abs() < 1e-3);
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn decode_uses_each_head_stride() {
         let mut out = empty_outputs();
-        // Stride 32 (cabeza 2), fila 3, columna 4, sin desplazamiento, w=h=32.
+        // Stride 32 (head 2), row 3, column 4, no offset, w=h=32.
         set_anchor(&mut out, 2, 3 * 20 + 4, 0.9, 0.9, [0.0, 0.0, 0.0, 0.0], [0.0; 10]);
         let lb = Letterbox { scale: 1.0, src_w: 640, src_h: 640 };
         let d = decode_yunet(&out, &lb, &FaceParams::default()).unwrap();
@@ -734,11 +734,11 @@ mod tests {
     #[test]
     fn decode_filters_threshold_padding_and_min_size() {
         let mut out = empty_outputs();
-        // Debajo del umbral: sqrt(0,7 * 0,7) = 0,7.
+        // Below the threshold: sqrt(0.7 * 0.7) = 0.7.
         set_anchor(&mut out, 0, 5 * 80 + 5, 0.7, 0.7, [0.0, 0.0, 2.0, 2.0], [0.0; 10]);
         // In the padding: row 70 (y = 560) with an image only 400 high.
         set_anchor(&mut out, 0, 70 * 80 + 5, 0.95, 0.95, [0.0, 0.0, 2.0, 2.0], [0.0; 10]);
-        // Demasiado chica: w = h = 8 px.
+        // Too small: w = h = 8 px.
         set_anchor(&mut out, 0, 10 * 80 + 40, 0.95, 0.95, [0.0, 0.0, 0.0, 0.0], [0.0; 10]);
         // Valid: stride 16, row 10, column 10, w = h = 16·e.
         set_anchor(&mut out, 1, 10 * 40 + 10, 0.95, 0.95, [0.0, 0.0, 1.0, 1.0], [0.0; 10]);
@@ -778,7 +778,7 @@ mod tests {
 
     #[test]
     fn similarity_recovers_known_transform() {
-        // dst = s·R(θ)·src + t con s = 0,5, θ = 30°, t = (10, -4).
+        // dst = s·R(θ)·src + t with s = 0.5, θ = 30°, t = (10, -4).
         let (s, th) = (0.5f32, 30f32.to_radians());
         let (a, b) = (s * th.cos(), s * th.sin());
         let src: Vec<[f32; 2]> = vec![[100.0, 200.0], [180.0, 190.0], [140.0, 240.0], [110.0, 280.0], [175.0, 285.0]];

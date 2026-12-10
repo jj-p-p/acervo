@@ -7,7 +7,7 @@ PIPE="cargo test -q -p acervo-core --lib pipeline"
 PROG="cargo test -q -p acervo-core --test e2e_progress"
 READ_ONCE="cargo test -q -p acervo-win --test read_once"
 
-# --- Lectores por disco
+# --- Readers per disk
 run_mutation "perf: un disco mecánico recibe varios lectores" crates/acervo-core/src/pipeline.rs \
   'pub const HDD_READERS: usize = 1;' 'pub const HDD_READERS: usize = 4;' "$PIPE"
 run_mutation "perf: un disco desconocido se trata como SSD" crates/acervo-core/src/pipeline.rs \
@@ -22,7 +22,7 @@ run_mutation "perf: la identidad del disco se consulta por archivo" crates/acerv
 run_mutation "perf: todos los archivos en un solo grupo" crates/acervo-core/src/pipeline.rs \
   'let key = fs.device_key(d).unwrap_or_else(|| drive_of(d));' 'let key = String::from("uno");' "$PIPE"
 
-# --- Presupuesto de memoria
+# --- Memory budget
 run_mutation "perf: el presupuesto no limita nada" crates/acervo-core/src/pipeline.rs \
   'if *used == 0 || *used + n <= self.cap {' 'if true {' "$PIPE"
 run_mutation "perf: cancelar no destraba una espera del presupuesto" crates/acervo-core/src/pipeline.rs \
@@ -49,7 +49,7 @@ run_mutation "perf: los lectores ignoran la cancelación" crates/acervo-core/src
                         break;
                     }' '                s.spawn(move || loop {' "$PIPE"
 
-# --- Avance por bytes
+# --- Progress by bytes
 run_mutation "perf: el avance del análisis puede retroceder" crates/acervo-core/src/pipeline.rs \
   't.done += 1;' 't.done = item.index as u64 + 1;' "$PIPE"
 run_mutation "perf: bytes del análisis sin acumular" crates/acervo-core/src/pipeline.rs \
@@ -68,7 +68,7 @@ run_mutation "perf: eliminar no acumula bytes" crates/acervo-core/src/release.rs
 run_mutation "perf: el tamaño de las operaciones del diario se pierde" crates/acervo-core/src/execute.rs \
   'size: r.get::<_, Option<i64>>(11)?.unwrap_or(0).max(0) as u64,' 'size: 0,' "$PROG"
 
-# --- Windows: miniatura desde memoria
+# --- Windows: thumbnail from memory
 run_mutation "perf: el RAW no prueba su vista previa primero" crates/acervo-win/src/platform.rs \
   '    if kind == MediaKind::Raw {
         for p in previews {' '    if kind == MediaKind::Video {

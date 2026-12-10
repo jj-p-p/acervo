@@ -7,7 +7,7 @@ use std::path::Path;
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
 use windows::Win32::System::Com::{CoIncrementMTAUsage, CoInitializeEx, COINIT_MULTITHREADED};
 
-/// Cadena UTF-16 terminada en cero.
+/// Zero-terminated UTF-16 string.
 pub(crate) fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }

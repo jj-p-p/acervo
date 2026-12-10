@@ -20,11 +20,11 @@ pub enum VideoCodec {
     Hevc,
     Mpeg1,
     Mpeg2,
-    /// MPEG-4 parte 2 (DivX, Xvid, MP4V).
+    /// MPEG-4 part 2 (DivX, Xvid, MP4V).
     Mpeg4Part2,
     H263,
     Mjpeg,
-    /// Windows Media Video y VC-1.
+    /// Windows Media Video and VC-1.
     Wmv,
     Vp8,
     Vp9,
@@ -342,9 +342,9 @@ mod tests {
         assert_eq!(proxy_size(2160, 3840, 1, 1), (1080, 1920));
         // Anamorphic AVCHD: 1440x1080 with 4:3 pixels looks like 1920x1080.
         assert_eq!(proxy_size(1440, 1080, 4, 3), (1920, 1080));
-        // DV PAL 720x576 con 16:15 -> 768x576.
+        // PAL DV 720x576 with 16:15 -> 768x576.
         assert_eq!(proxy_size(720, 576, 16, 15), (768, 576));
-        // Lados impares se redondean a pares.
+        // Odd sides are rounded to even.
         let (w, h) = proxy_size(321, 241, 1, 1);
         assert_eq!((w % 2, h % 2), (0, 0));
         // Absurd or zero ratio: it is ignored.

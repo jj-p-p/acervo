@@ -337,8 +337,8 @@ fn photo_threads() -> usize {
     std::thread::available_parallelism().map_or(2, |n| (n.get() / 4).clamp(2, 4))
 }
 
-/// Procesa `items` con hasta `threads` hilos, cada ítem una sola vez, mientras `go()` lo
-/// permita. Si `work` devuelve `false` (la base no responde) todos se detienen.
+/// Processes `items` with up to `threads` threads, each item only once, while `go()`
+/// allows it. If `work` returns `false` (the database does not respond) all stop.
 pub fn run_parallel<T: Sync>(
     items: &[T],
     threads: usize,

@@ -1,42 +1,41 @@
-# ADR-0025: buscar caras en fotos con varios hilos
+# ADR-0025: searching for faces in photos with several threads
 
-Estado: aceptada. Fecha: 2026-10-30. Complementa ADR-0010, ADR-0020 y ADR-0024.
+Status: accepted. Date: 2026-10-30. Complements ADR-0010, ADR-0020 and ADR-0024.
 
-## Contexto
+## Context
 
-Con el detector versión 2 (ADR-0020) la biblioteca entera vuelve a la cola de caras. En la
-biblioteca real (60.621 ítems, 30.719 ARW) el trabajador avanzaba a ~1 ítem/s, unas 17 horas,
-con la GPU al ~6 %. Medido sobre copias de fotos de esa biblioteca:
+With detector version 2 (ADR-0020) the whole library returns to the face queue. In the real
+library (60,621 items, 30,719 ARW) the worker advanced at ~1 item/s, about 17 hours, with the
+GPU at ~6 %. Measured on copies of photos from that library:
 
-| Paso | ARW | JPG | DNG |
+| Step | ARW | JPG | DNG |
 |---|---|---|---|
-| Decodificar a 2048 px (CPU, WIC) | ~560 ms | 5-90 ms | 70-85 ms |
-| Detectar con mosaicos (GPU, DirectML) | ~60 ms | ~60 ms | ~60 ms |
-| Reagrupar 22.600 caras (por lote) | ~100 ms | | |
+| Decode to 2048 px (CPU, WIC) | ~560 ms | 5-90 ms | 70-85 ms |
+| Detect with tiles (GPU, DirectML) | ~60 ms | ~60 ms | ~60 ms |
+| Re-cluster 22,600 faces (per batch) | ~100 ms | | |
 
-El trabajador hacía todo en fila: la GPU esperaba la decodificación de cada RAW.
+The worker did everything in sequence: the GPU waited for the decoding of each RAW.
 
-Se evaluó detectar sobre la vista previa JPEG incrustada del ARW (1616 px, ~7 ms). En una
-de las fotos de prueba no encontró las 2 caras que sí encuentra la decodificación completa;
-en esa medición no se corrigió la orientación de la vista previa, así que la causa no quedó
-establecida. Se descarta por ahora: la calidad de la detección no se cambia por velocidad
-sin medirla.
+Detecting on the ARW's embedded JPEG preview (1616 px, ~7 ms) was evaluated. On one of the test
+photos it did not find the 2 faces that the full decoding does find; in that measurement the
+preview's orientation was not corrected, so the cause was not established. It is discarded for
+now: detection quality is not changed for speed without measuring it.
 
-## Decisión
+## Decision
 
-- Las fotos de cada lote se procesan con varios hilos (`available_parallelism / 4`, entre 2 y
-  4). Cada hilo decodifica, detecta y guarda su ítem; el motor de caras ya atiende una
-  evaluación a la vez (mutex), así que los hilos solo superponen la decodificación en CPU.
-- Los videos siguen de a uno, después de las fotos (ADR-0020).
-- El lote sube de 8 a 32 ítems: reagrupar entre lotes cuesta ~0,1 s.
-- Pausa, cambio de biblioteca y trabajos sobre archivos se respetan entre ítems, igual que
-  antes; un fallo de la base detiene todos los hilos. El estado "en proceso" por ítem
-  (ADR-0024) no cambia.
+- The photos of each batch are processed with several threads (`available_parallelism / 4`,
+  between 2 and 4). Each thread decodes, detects and stores its item; the face engine already
+  serves one evaluation at a time (mutex), so the threads only overlap the CPU decoding.
+- Videos remain one at a time, after the photos (ADR-0020).
+- The batch goes from 8 to 32 items: re-clustering between batches costs ~0.1 s.
+- Pause, library switching and jobs on files are honored between items, as before; a database
+  failure stops all threads. The per-item "in process" state (ADR-0024) does not change.
 
-## Consecuencias
+## Consequences
 
-- Sobre las mismas copias: 2,7 fotos/s con un hilo, 9,3 con cuatro (×3,4). En la biblioteca
-  real se espera una mejora parecida, a confirmar en uso.
-- Más uso de CPU mientras se buscan caras; se sigue pudiendo pausar.
-- La primera pasada tras actualizar puede escribir miles de `.xmp` (personas asignadas solas,
-  ADR-0020): son unos minutos de una sola vez en que el tiempo restante se dispara.
+- On the same copies: 2.7 photos/s with one thread, 9.3 with four (x3.4). A similar improvement
+  is expected in the real library, to be confirmed in use.
+- More CPU use while faces are searched; it can still be paused.
+- The first pass after updating can write thousands of `.xmp` files (people assigned
+  automatically, ADR-0020): it is a few minutes, one time only, during which the remaining time
+  shoots up.

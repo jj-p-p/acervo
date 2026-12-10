@@ -23,6 +23,26 @@ use crate::util::{ensure_com, to_io};
 pub const DETECTOR_FILE: &str = "face_detection_yunet_2023mar.onnx";
 /// File name of the recognizer (OpenCV Zoo, Apache-2.0).
 pub const EMBEDDER_FILE: &str = "face_recognition_sface_2021dec.onnx";
+/// SHA-256 of the detector as published by OpenCV Zoo (the same pin as `scripts/fetch-models.py`).
+pub const DETECTOR_SHA256: &str = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4";
+/// SHA-256 of the recognizer as published by OpenCV Zoo.
+pub const EMBEDDER_SHA256: &str = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79";
+
+/// Checks the two model files in `dir` against their pinned SHA-256. A file that differs is refused
+/// (`InvalidData`) before Windows ML reads it: a replaced model is not loaded.
+pub fn verify_models(dir: &Path) -> io::Result<()> {
+    for (file, expected) in [(DETECTOR_FILE, DETECTOR_SHA256), (EMBEDDER_FILE, EMBEDDER_SHA256)] {
+        let got = acervo_core::hash::to_hex(&acervo_core::hash::sha256_file(&dir.join(file))?);
+        if got != expected {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("el modelo {file} no es el verificado (SHA-256 {got}); no se carga"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Order of YuNet outputs required by the `FaceEngine::detect` contract.
 pub const YUNET_OUTPUTS: [&str; 12] = [
     "cls_8", "cls_16", "cls_32", "obj_8", "obj_16", "obj_32", "bbox_8", "bbox_16", "bbox_32",
@@ -180,6 +200,7 @@ impl WinFaceEngine {
                 ));
             }
         }
+        verify_models(models_dir)?;
         if prefer_gpu {
             if let Ok(engines) =
                 load_on(LearningModelDeviceKind::DirectXHighPerformance, &det, &emb)

@@ -1,10 +1,10 @@
-//! XML compañero de Sony XAVC S (`C0001M01.XML`): `<CreationDate value="…"/>`.
+//! Sony XAVC S companion XML (`C0001M01.XML`): `<CreationDate value="…"/>`.
 
 use crate::dates::parse_iso8601;
 use crate::reader::find;
 use crate::{TimeBasis, TimeOrigin, Timestamp};
 
-/// Texto del XML: UTF-8 (con o sin BOM) o UTF-16 con BOM.
+/// XML text: UTF-8 (with or without BOM) or UTF-16 with BOM.
 fn text(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
         let u: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
@@ -73,7 +73,7 @@ mod tests {
         assert!(parse(b"<Duration value=\"5\"/>").is_none());
         assert!(parse(b"<CreationDate value=\"yesterday\"/>").is_none());
         assert!(parse(b"<CreationDate value=\"2016-07-02T10:11:12").is_none());
-        // `lastUpdate` no debe confundirse con CreationDate.
+        // `lastUpdate` must not be confused with CreationDate.
         assert!(parse(b"<X lastUpdate=\"2016-07-02T10:11:40+01:00\"/>").is_none());
     }
 }

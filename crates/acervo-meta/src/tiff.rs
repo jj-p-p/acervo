@@ -1,6 +1,6 @@
-//! TIFF/EXIF: IFD0, ExifIFD, GPS, SubIFDs, IFD1 y vistas previas JPEG. Es la base de los RAW
-//! basados en TIFF, del APP1 de JPEG, del `eXIf` de PNG, del `EXIF` de WebP, del ítem Exif
-//! de HEIF y de los bloques CMT de CR3.
+//! TIFF/EXIF: IFD0, ExifIFD, GPS, SubIFDs, IFD1 and JPEG previews. It is the basis of TIFF-based
+//! RAW, of the JPEG APP1, of PNG's `eXIf`, of WebP's `EXIF`, of the HEIF Exif item
+//! and of the CR3 CMT blocks.
 
 use std::collections::HashSet;
 
@@ -13,14 +13,14 @@ const MAX_IFDS: usize = 64;
 const MAX_CHAIN: usize = 8;
 const MAX_VALUE: u64 = 64 * 1024;
 
-/// Cómo interpretar el primer IFD del TIFF.
+/// How to interpret the first IFD of the TIFF.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
-    /// TIFF completo: IFD0 con punteros a Exif, GPS y SubIFDs.
+    /// Full TIFF: IFD0 with pointers to Exif, GPS and SubIFDs.
     Main,
-    /// El primer IFD es un ExifIFD (CMT2 de CR3).
+    /// The first IFD is an ExifIFD (CR3 CMT2).
     ExifOnly,
-    /// El primer IFD es un IFD de GPS (CMT4 de CR3).
+    /// The first IFD is a GPS IFD (CR3 CMT4).
     GpsOnly,
 }
 
@@ -28,8 +28,8 @@ pub(crate) enum Role {
 pub(crate) struct Opts {
     /// Buscar vistas previas JPEG incrustadas (RAW).
     pub previews: bool,
-    /// Tomar las dimensiones de los IFD de imagen (TIFF y RAW). Si es `false`, solo se usan
-    /// `PixelXDimension`/`PixelYDimension` como respaldo.
+    /// Take the dimensions from the image IFDs (TIFF and RAW). If `false`, only
+    /// `PixelXDimension`/`PixelYDimension` are used as a fallback.
     pub dims: bool,
 }
 
@@ -38,7 +38,7 @@ struct Entry {
     tag: u16,
     typ: u16,
     count: u32,
-    /// Posición absoluta (en la fuente) del campo de valor de 4 bytes de la entrada.
+    /// Absolute position (in the source) of the entry's 4-byte value field.
     field_pos: u64,
     raw_value: u32,
 }
@@ -53,8 +53,8 @@ fn type_size(typ: u16) -> Option<u64> {
     })
 }
 
-/// Valores crudos de fecha que se combinan al final (la fecha de IFD0 usa subsegundo y
-/// desfase del ExifIFD).
+/// Raw date values that are combined at the end (the IFD0 date uses the ExifIFD's subsecond and
+/// offset).
 #[derive(Default)]
 struct Collected {
     original: Option<String>,
@@ -82,8 +82,8 @@ struct Tiff<'a> {
 }
 
 impl Tiff<'_> {
-    /// Lee un IFD en `rel` (relativo a `base`). Devuelve sus entradas y el puntero al
-    /// siguiente. Rechaza IFD ya visitados (ciclos) y pasado el presupuesto.
+    /// Reads an IFD at `rel` (relative to `base`). Returns its entries and the pointer to the
+    /// next one. Rejects already-visited IFDs (cycles) and past the budget.
     fn read_ifd(&mut self, rel: u32) -> Option<(Vec<Entry>, u32)> {
         if rel == 0 || self.visited.len() >= MAX_IFDS {
             return None;
@@ -116,7 +116,7 @@ impl Tiff<'_> {
         Some((entries, next))
     }
 
-    /// Bytes del valor de una entrada, con tope.
+    /// Bytes of an entry's value, with a cap.
     fn bytes(&mut self, en: &Entry, cap: u64) -> Option<Vec<u8>> {
         let size = type_size(en.typ)?.checked_mul(en.count as u64)?;
         if size > cap {
@@ -126,7 +126,7 @@ impl Tiff<'_> {
         read_vec(self.src, pos, size, cap)
     }
 
-    /// Enteros sin signo (BYTE, SHORT, LONG, IFD), hasta `max` valores.
+    /// Unsigned integers (BYTE, SHORT, LONG, IFD), up to `max` values.
     fn uints(&mut self, en: &Entry, max: u32) -> Vec<u32> {
         let n = en.count.min(max);
         let probe = Entry { count: n, ..*en };
@@ -145,7 +145,7 @@ impl Tiff<'_> {
         self.uints(en, 1).first().copied()
     }
 
-    /// Racional sin signo número `idx`.
+    /// Unsigned rational number `idx`.
     fn rational(&mut self, en: &Entry, idx: u32) -> Option<(u32, u32)> {
         if en.typ != 5 && en.typ != 10 {
             return None;
@@ -181,8 +181,8 @@ fn find(entries: &[Entry], tag: u16) -> Option<&Entry> {
     entries.iter().find(|e| e.tag == tag)
 }
 
-/// Lee el encabezado TIFF en `base`. Acepta la firma estándar (42) y las variantes de
-/// Olympus (`IIRO`, `IIRS`, `MMOR`) y Panasonic (`IIU\0`).
+/// Reads the TIFF header at `base`. Accepts the standard signature (42) and the variants of
+/// Olympus (`IIRO`, `IIRS`, `MMOR`) and Panasonic (`IIU\0`).
 fn header(src: &mut dyn Src, base: u64) -> Option<(Endian, u32)> {
     let h = read_vec(src, base, 8, 8)?;
     let e = match &h[0..2] {
@@ -197,13 +197,13 @@ fn header(src: &mut dyn Src, base: u64) -> Option<(Endian, u32)> {
     Some((e, u32_at(&h, 4, e)?))
 }
 
-/// `true` si hay un encabezado TIFF válido en `base`.
+/// `true` if there is a valid TIFF header at `base`.
 pub(crate) fn is_tiff(src: &mut dyn Src, base: u64) -> bool {
     header(src, base).is_some()
 }
 
-/// Analiza un TIFF que empieza en `base` y vuelca lo que encuentra en `meta` sin pisar
-/// campos que ya tengan valor (varias fuentes pueden aportar al mismo archivo).
+/// Parses a TIFF starting at `base` and dumps what it finds into `meta` without overwriting
+/// fields that already have a value (several sources may contribute to the same file).
 pub(crate) fn parse(src: &mut dyn Src, base: u64, role: Role, opts: Opts, meta: &mut MediaMeta) -> Result<(), MetaError> {
     let (e, ifd0) = header(src, base).ok_or_else(|| MetaError::Corrupt("encabezado TIFF inválido".into()))?;
     let mut t = Tiff { src, base, e, visited: HashSet::new() };
@@ -357,7 +357,7 @@ fn reduce((n, d): (u32, u32)) -> (u32, u32) {
     (n / g, d / g)
 }
 
-/// `UserComment`: 8 bytes de juego de caracteres y luego el texto.
+/// `UserComment`: 8 bytes of character set and then the text.
 pub(crate) fn decode_user_comment(b: &[u8], e: Endian) -> Option<String> {
     if b.len() < 8 {
         return None;
@@ -455,7 +455,7 @@ fn subfile(t: &mut Tiff, entries: &[Entry]) -> u32 {
     find(entries, 0x00fe).copied().and_then(|en| t.uint(&en)).unwrap_or(0)
 }
 
-/// Dimensiones del IFD de imagen completa (NewSubfileType 0) de mayor área.
+/// Dimensions of the full-image IFD (NewSubfileType 0) with the largest area.
 fn main_dims(t: &mut Tiff, images: &[ImageIfd], meta: &mut MediaMeta) {
     let mut best: Option<(u64, u32, u32)> = None;
     for img in images {
@@ -529,7 +529,7 @@ fn previews(t: &mut Tiff, images: &[ImageIfd]) -> Vec<Preview> {
 
 #[cfg(test)]
 pub(crate) mod build {
-    //! Constructor de TIFF/EXIF byte a byte para las pruebas.
+    //! Byte-by-byte TIFF/EXIF builder for tests.
 
     use crate::reader::Endian;
 
@@ -540,14 +540,14 @@ pub(crate) mod build {
         Long(Vec<u32>),
         Rational(Vec<(u32, u32)>),
         Undef(Vec<u8>),
-        /// Puntero a otro IFD (se resuelve al serializar), tipo LONG.
+        /// Pointer to another IFD (resolved when serializing), type LONG.
         Ifd(Box<Ifd>),
         /// Varios punteros a IFD (SubIFDs).
         Ifds(Vec<Ifd>),
-        /// Bloque de bytes almacenado fuera de línea cuyo offset se escribe como LONG
+        /// Block of bytes stored out of line whose offset is written as a LONG
         /// (JPEGInterchangeFormat, StripOffsets).
         Blob(Vec<u8>),
-        /// Largo del blob con la etiqueta indicada en el mismo IFD (LONG).
+        /// Length of the blob with the tag indicated in the same IFD (LONG).
         BlobLen(u16),
     }
 
@@ -607,7 +607,7 @@ pub(crate) mod build {
             }
         }
 
-        /// Escribe un IFD al final y devuelve su offset.
+        /// Writes an IFD at the end and returns its offset.
         fn ifd(&mut self, ifd: &Ifd) -> u32 {
             self.align();
             let start = self.out.len();
@@ -634,7 +634,7 @@ pub(crate) mod build {
             }
             let next_pos = self.out.len();
             self.u32(0);
-            // Valores fuera de línea.
+            // Out-of-line values.
             let mut blob_lens: Vec<(u16, u32)> = Vec::new();
             for (i, (_, v)) in entries.iter().enumerate() {
                 let pos = fields[i];
@@ -708,7 +708,7 @@ pub(crate) mod build {
         }
     }
 
-    /// Serializa un TIFF con `ifd0` y firma `magic` (42 en el estándar).
+    /// Serializes a TIFF with `ifd0` and signature `magic` (42 in the standard).
     pub fn tiff_magic(e: Endian, magic: u16, ifd0: &Ifd) -> Vec<u8> {
         let mut w = W { out: Vec::new(), e };
         w.out.extend_from_slice(if e == Endian::Little { b"II" } else { b"MM" });
@@ -723,7 +723,7 @@ pub(crate) mod build {
         tiff_magic(e, 42, ifd0)
     }
 
-    /// JPEG mínimo válido en estructura (SOI, SOF0 con dimensiones, SOS, EOI) con relleno.
+    /// Minimal JPEG valid in structure (SOI, SOF0 with dimensions, SOS, EOI) with padding.
     pub fn tiny_jpeg(w: u16, h: u16, pad: usize) -> Vec<u8> {
         let mut j = vec![0xff, 0xd8];
         j.extend_from_slice(&[0xff, 0xc0, 0x00, 0x11, 0x08]);
@@ -736,7 +736,7 @@ pub(crate) mod build {
         j
     }
 
-    /// EXIF típico de cámara para las pruebas.
+    /// Typical camera EXIF for the tests.
     pub fn camera_ifd0() -> Ifd {
         let exif = Ifd::new()
             .ascii(0x9003, "2019:03:12 18:42:07")
@@ -880,7 +880,7 @@ pub(crate) mod tests {
         assert!(m.user_comment.is_none());
     }
 
-    /// RAW tipo NEF/ARW: IFD0 miniatura, SubIFD con vista previa JPEG y SubIFD con el RAW.
+    /// NEF/ARW-type RAW: IFD0 thumbnail, SubIFD with JPEG preview and SubIFD with the RAW.
     pub(crate) fn raw_sample(e: Endian) -> Vec<u8> {
         let big = tiny_jpeg(1616, 1080, 3000);
         let small = tiny_jpeg(160, 120, 200);
@@ -935,7 +935,7 @@ pub(crate) mod tests {
     fn previews_only_when_asked() {
         let m = run(&raw_sample(Endian::Little), Opts { previews: false, dims: false });
         assert!(m.previews.is_empty());
-        // Sin `dims`, se usa PixelXDimension como respaldo.
+        // Without `dims`, PixelXDimension is used as a fallback.
         assert_eq!((m.width, m.height), (Some(6000), Some(4000)));
     }
 
@@ -951,7 +951,7 @@ pub(crate) mod tests {
 
     #[test]
     fn ifd_cycle_terminates() {
-        // IFD0 cuyo "siguiente" apunta a sí mismo.
+        // IFD0 whose "next" points to itself.
         let mut b = tiff(Endian::Little, &Ifd::new().ascii(0x010f, "X"));
         let ifd0 = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
         let count = u16::from_le_bytes([b[ifd0], b[ifd0 + 1]]) as usize;
@@ -965,7 +965,7 @@ pub(crate) mod tests {
     fn exif_pointer_to_itself_terminates() {
         let mut b = tiff(Endian::Little, &Ifd::new().long(0x8769, 0));
         let ifd0 = u32::from_le_bytes(b[4..8].try_into().unwrap());
-        // La única entrada es 0x8769: su valor está en ifd0 + 2 + 8.
+        // The only entry is 0x8769: its value is at ifd0 + 2 + 8.
         let pos = ifd0 as usize + 10;
         b[pos..pos + 4].copy_from_slice(&ifd0.to_le_bytes());
         let m = run(&b, ALL);

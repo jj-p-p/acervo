@@ -1,5 +1,5 @@
-//! "Fuzz" determinista: miles de mutaciones de muestras válidas de cada formato. Ningún
-//! parser puede entrar en pánico, colgarse ni reservar memoria desmedida.
+//! Deterministic "fuzz": thousands of mutations of valid samples of each format. No
+//! parser may panic, hang or reserve excessive memory.
 
 use crate::bmff::build as bm;
 use crate::dispatch::read_src;
@@ -57,7 +57,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
 fn mutated_samples_never_panic() {
     let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
     for (ext, sample) in samples() {
-        // Primero confirma que la muestra original se lee.
+        // First confirms that the original sample is read.
         assert!(read_src(&mut SliceSrc(&sample), ext).is_ok(), "{ext}");
         for _ in 0..1500 {
             let mut b = sample.clone();
@@ -68,7 +68,7 @@ fn mutated_samples_never_panic() {
                     1 => b[i] = 0xff,
                     2 => b[i] = 0x00,
                     3 => {
-                        // Valor de 32 bits arbitrario (offsets y tamaños enormes).
+                        // Arbitrary 32-bit value (huge offsets and sizes).
                         let v = (rng.next() as u32).to_be_bytes();
                         for (k, x) in v.iter().enumerate() {
                             if let Some(slot) = b.get_mut(i + k) {

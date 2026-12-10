@@ -8,7 +8,7 @@ const MAX_CHUNKS: usize = 100_000;
 const NO_PREVIEWS: Opts = Opts { previews: false, dims: false };
 
 fn exif_block(src: &mut dyn Src, off: u64, len: u64, meta: &mut MediaMeta) {
-    // Algunos programas anteponen "Exif\0\0" aunque el estándar no lo pide.
+    // Some programs prepend "Exif\0\0" even though the standard does not call for it.
     let head = read_vec(src, off, 6, 6).unwrap_or_default();
     let skip = if head == b"Exif\0\0" { 6 } else { 0 };
     if len <= skip {

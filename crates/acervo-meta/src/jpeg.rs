@@ -1,4 +1,4 @@
-//! JPEG: segmento APP1 Exif y dimensiones del SOF.
+//! JPEG: APP1 Exif segment and SOF dimensions.
 
 use crate::reader::{be16, read_vec, Src, SubSrc};
 use crate::tiff::{self, Opts, Role};
@@ -7,12 +7,12 @@ use crate::{MediaMeta, MetaError};
 const MAX_SEGMENTS: usize = 1000;
 
 enum Seg {
-    /// APP1 con firma Exif: posición absoluta del encabezado TIFF y largo disponible.
+    /// APP1 with Exif signature: absolute position of the TIFF header and available length.
     Exif(u64, u64),
     Sof(u32, u32),
 }
 
-/// Recorre los marcadores hasta SOS o EOI y entrega los segmentos de interés.
+/// Walks the markers up to SOS or EOI and hands over the segments of interest.
 fn walk(src: &mut dyn Src, mut visit: impl FnMut(Seg) -> bool) -> Result<(), MetaError> {
     let soi = read_vec(src, 0, 2, 2).ok_or_else(|| MetaError::Corrupt("JPEG truncado".into()))?;
     if soi != [0xff, 0xd8] {
@@ -21,7 +21,7 @@ fn walk(src: &mut dyn Src, mut visit: impl FnMut(Seg) -> bool) -> Result<(), Met
     let size = src.size();
     let mut pos: u64 = 2;
     for _ in 0..MAX_SEGMENTS {
-        // Salta bytes de relleno 0xFF hasta el código del marcador.
+        // Skips 0xFF padding bytes up to the marker code.
         let Some(b) = read_vec(src, pos, 2, 2) else { return Ok(()) };
         if b[0] != 0xff {
             return Ok(());
@@ -90,7 +90,7 @@ pub(crate) fn sof_dims(src: &mut dyn Src) -> Option<(u32, u32)> {
     out
 }
 
-/// Metadatos de un JPEG que empieza en el byte 0 de `src`.
+/// Metadata of a JPEG that starts at byte 0 of `src`.
 pub(crate) fn parse(src: &mut dyn Src, meta: &mut MediaMeta) -> Result<(), MetaError> {
     let mut exif: Option<(u64, u64)> = None;
     let mut sof: Option<(u32, u32)> = None;
@@ -107,7 +107,7 @@ pub(crate) fn parse(src: &mut dyn Src, meta: &mut MediaMeta) -> Result<(), MetaE
     })?;
     if let Some((off, len)) = exif {
         let mut sub = SubSrc { inner: src, base: off, len };
-        // Un EXIF roto no invalida la imagen: se conservan las dimensiones.
+        // A broken EXIF does not invalidate the image: the dimensions are kept.
         let _ = tiff::parse(&mut sub, 0, Role::Main, Opts { previews: false, dims: false }, meta);
     }
     if let Some((w, h)) = sof {
@@ -122,7 +122,7 @@ pub(crate) mod build {
     use crate::reader::Endian;
     use crate::tiff::build::{tiff, Ifd};
 
-    /// JPEG con APP0, APP1 Exif y SOF.
+    /// JPEG with APP0, APP1 Exif and SOF.
     pub fn jpeg_with_exif(ifd0: &Ifd, w: u16, h: u16) -> Vec<u8> {
         let t = tiff(Endian::Big, ifd0);
         let mut j = vec![0xff, 0xd8];
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn fill_bytes_and_dht_are_skipped() {
         let mut j = vec![0xff, 0xd8, 0xff, 0xff, 0xff];
-        // DHT con cuerpo suficiente para que, si se confundiera con un SOF, diera otras medidas.
+        // DHT with a body large enough that, if it were mistaken for a SOF, it would give other measurements.
         j.extend_from_slice(&[0xc4, 0x00, 0x08, 0x00, 0x10, 0x20, 0x30, 0x40, 0x50]);
         j.extend_from_slice(&tiny_jpeg(33, 44, 0)[2..]);
         assert_eq!(sof_dims(&mut SliceSrc(&j)), Some((33, 44)));

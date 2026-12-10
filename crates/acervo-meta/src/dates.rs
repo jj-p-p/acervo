@@ -1,4 +1,4 @@
-//! Interpretación de fechas en los formatos que usan los archivos (EXIF, ISO 8601, AVI).
+//! Interpretation of dates in the formats files use (EXIF, ISO 8601, AVI).
 
 use crate::DateTime;
 
@@ -9,8 +9,8 @@ fn num(s: &[u8]) -> Option<u32> {
     std::str::from_utf8(s).ok()?.parse().ok()
 }
 
-/// `AAAA:MM:DD hh:mm:ss` (EXIF). También acepta `-` o `/` en la fecha y `T` como separador.
-/// Fechas en cero, vacías o con campos fuera de rango devuelven `None`.
+/// `YYYY:MM:DD hh:mm:ss` (EXIF). It also accepts `-` or `/` in the date and `T` as separator.
+/// Zero, empty or out-of-range dates return `None`.
 pub(crate) fn parse_exif(s: &str) -> Option<DateTime> {
     let b = s.trim_matches(|c: char| c == '\0' || c.is_whitespace()).as_bytes();
     if b.len() < 19 {
@@ -74,8 +74,8 @@ pub(crate) fn parse_offset(s: &str) -> Option<i16> {
     Some(sign * (h as i16 * 60 + m as i16))
 }
 
-/// ISO 8601: `AAAA-MM-DDThh:mm:ss[.fff][Z|±hh:mm|±hhmm|±hh]`. Devuelve la hora de pared, los
-/// milisegundos y el desfase.
+/// ISO 8601: `YYYY-MM-DDThh:mm:ss[.fff][Z|±hh:mm|±hhmm|±hh]`. Returns the wall-clock time, the
+/// milliseconds and the offset.
 pub(crate) fn parse_iso8601(s: &str) -> Option<(DateTime, Option<u16>, Option<i16>)> {
     let t = s.trim();
     if t.len() < 19 || !t.is_char_boundary(19) {
@@ -93,7 +93,7 @@ pub(crate) fn parse_iso8601(s: &str) -> Option<(DateTime, Option<u16>, Option<i1
     Some((dt, ms, offset))
 }
 
-/// `IDIT` de AVI: `"Mon Mar 12 18:42:07 2019"` o `"2019:03:12 18:42:07"`.
+/// AVI `IDIT`: `"Mon Mar 12 18:42:07 2019"` or `"2019:03:12 18:42:07"`.
 pub(crate) fn parse_avi(s: &str) -> Option<DateTime> {
     let t = s.trim_matches(|c: char| c == '\0' || c.is_whitespace());
     if let Some(dt) = parse_exif(t) {

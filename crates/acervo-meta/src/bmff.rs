@@ -1,5 +1,5 @@
-//! ISO-BMFF: HEIF/HEIC/AVIF (ítem Exif, `ispe`), CR3 (bloques CMT) y MP4/MOV/3GP (`mvhd`,
-//! `tkhd`, `©xyz`, `keys`/`ilst` de Apple).
+//! ISO-BMFF: HEIF/HEIC/AVIF (Exif item, `ispe`), CR3 (CMT blocks) and MP4/MOV/3GP (`mvhd`,
+//! `tkhd`, `©xyz`, Apple's `keys`/`ilst`).
 
 use crate::dates::parse_iso8601;
 use crate::reader::{be16, be32, be64, clean_text, read_upto, read_vec, SliceSrc, Src};
@@ -8,7 +8,7 @@ use crate::{DateTime, Gps, MediaMeta, MetaError, TimeBasis, TimeOrigin, Timestam
 
 const MAX_DEPTH: u32 = 16;
 const MAX_BOXES: usize = 10_000;
-/// Segundos entre 1904-01-01 y 1970-01-01.
+/// Seconds between 1904-01-01 and 1970-01-01.
 pub(crate) const EPOCH_1904: i64 = 2_082_844_800;
 const CR3_UUID: [u8; 16] = [
     0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
@@ -19,13 +19,13 @@ const NO_PREVIEWS: Opts = Opts { previews: false, dims: false };
 #[derive(Clone, Copy, Debug)]
 struct BoxHdr {
     typ: [u8; 4],
-    /// Inicio del contenido (tras el encabezado).
+    /// Start of the content (after the header).
     body: u64,
     /// Fin del contenido (exclusivo).
     end: u64,
 }
 
-/// Lista las cajas hijas de `[start, end)`.
+/// Lists the child boxes of `[start, end)`.
 fn children(src: &mut dyn Src, start: u64, end: u64) -> Vec<BoxHdr> {
     let mut out = Vec::new();
     let end = end.min(src.size());
@@ -134,7 +134,7 @@ fn parse_iloc(d: &[u8]) -> Vec<ItemLoc> {
     out
 }
 
-/// Ítems de tipo `Exif` según `iinf`.
+/// Items of type `Exif` according to `iinf`.
 fn exif_item_ids(src: &mut dyn Src, iinf: &BoxHdr) -> Vec<u32> {
     let head = read_upto(src, iinf.body, 8);
     let skip = if head.first() == Some(&0) { 6 } else { 8 };
@@ -212,7 +212,7 @@ fn primary_dims(src: &mut dyn Src, meta_box: &BoxHdr) -> Option<(u32, u32)> {
 
 pub(crate) fn heif(src: &mut dyn Src, meta: &mut MediaMeta) -> Result<(), MetaError> {
     let meta_box = top(src, b"meta").ok_or_else(|| MetaError::Corrupt("HEIF sin caja meta".into()))?;
-    // `meta` es FullBox: 4 bytes de versión y banderas.
+    // `meta` is a FullBox: 4 bytes of version and flags.
     if let Some((w, h)) = primary_dims(src, &meta_box) {
         meta.width = Some(w);
         meta.height = Some(h);
@@ -244,19 +244,19 @@ pub(crate) fn heif(src: &mut dyn Src, meta: &mut MediaMeta) -> Result<(), MetaEr
         exif_payload(&data, meta);
         break;
     }
-    // La rotación de HEIF va en las propiedades `irot`/`imir`, que el decodificador aplica;
-    // la orientación EXIF que algunos teléfonos escriben ahí no debe aplicarse de nuevo.
+    // HEIF rotation goes in the `irot`/`imir` properties, which the decoder applies;
+    // the EXIF orientation some phones write there must not be applied again.
     meta.orientation = None;
     Ok(())
 }
 
-/// Ítem Exif de HEIF: u32 con el offset del encabezado TIFF y luego los datos.
+/// HEIF Exif item: u32 with the offset of the TIFF header and then the data.
 fn exif_payload(data: &[u8], meta: &mut MediaMeta) {
     let Some(off) = be32(data, 0) else { return };
     let mut start = 4usize.saturating_add(off as usize);
     let mut s = SliceSrc(data);
     if !tiff::is_tiff(&mut s, start as u64) {
-        // Algunos escritores dejan "Exif\0\0" y un offset que no lo salta.
+        // Some writers leave "Exif\0\0" and an offset that does not skip it.
         match crate::reader::find(data, b"Exif\0\0") {
             Some(p) => start = p + 6,
             None => return,
@@ -360,7 +360,7 @@ fn tkhd(src: &mut dyn Src, b: &BoxHdr, meta: &mut MediaMeta) {
     }
 }
 
-/// Texto de una caja `©xxx` de QuickTime: u16 largo, u16 idioma, texto.
+/// Text of a QuickTime `©xxx` box: u16 length, u16 language, text.
 fn qt_text(src: &mut dyn Src, b: &BoxHdr) -> Option<String> {
     let d = read_upto(src, b.body, 1028);
     let len = be16(&d, 0)? as usize;
@@ -391,8 +391,8 @@ fn udta(src: &mut dyn Src, b: &BoxHdr, meta: &mut MediaMeta) {
     }
 }
 
-/// `meta` con `keys` + `ilst` (QuickTime de Apple). En QuickTime `meta` no es FullBox; en
-/// MP4 sí: se distingue mirando si tras 4 bytes empieza una caja `hdlr`.
+/// `meta` with `keys` + `ilst` (Apple QuickTime). In QuickTime `meta` is not a FullBox; in
+/// MP4 it is: they are told apart by looking at whether a `hdlr` box starts after 4 bytes.
 fn qt_meta(src: &mut dyn Src, b: &BoxHdr, meta: &mut MediaMeta) {
     let probe = read_upto(src, b.body, 8);
     let skip = if probe.get(4..8) == Some(b"hdlr") { 0 } else { 4 };
@@ -420,7 +420,7 @@ fn qt_meta(src: &mut dyn Src, b: &BoxHdr, meta: &mut MediaMeta) {
         match key.as_str() {
             "com.apple.quicktime.creationdate" => {
                 if let Some((dt, ms, off)) = parse_iso8601(&text) {
-                    // Tiene prioridad sobre `mvhd`: trae la hora de pared y la zona.
+                    // It takes priority over `mvhd`: it carries wall-clock time and the zone.
                     meta.capture = Some(Timestamp {
                         dt,
                         basis: TimeBasis::Local,
@@ -461,9 +461,9 @@ fn walk_moov(src: &mut dyn Src, b: &BoxHdr, meta: &mut MediaMeta, depth: u32) {
 
 pub(crate) fn mp4(src: &mut dyn Src, meta: &mut MediaMeta) -> Result<(), MetaError> {
     let moov = top(src, b"moov").ok_or_else(|| MetaError::Corrupt("video sin caja moov".into()))?;
-    // Primero `meta`/`udta` (fecha de Apple con zona) y después `mvhd`, que solo completa si
-    // falta: `walk_moov` respeta ese orden porque `mvhd` no pisa una fecha existente y
-    // `creationdate` sí pisa la de `mvhd`.
+    // First `meta`/`udta` (Apple date with zone) and then `mvhd`, which only fills in if
+    // missing: `walk_moov` respects that order because `mvhd` does not overwrite an existing date and
+    // `creationdate` does overwrite `mvhd`'s.
     walk_moov(src, &moov, meta, 0);
     Ok(())
 }
@@ -525,7 +525,7 @@ pub(crate) mod build {
         bx(typ, &b)
     }
 
-    /// `meta` de QuickTime (no FullBox) con `hdlr`, `keys` e `ilst`.
+    /// QuickTime `meta` (not a FullBox) with `hdlr`, `keys` and `ilst`.
     pub fn apple_meta(pairs: &[(&str, &str)]) -> Vec<u8> {
         let mut keys = vec![0, 0, 0, 0];
         keys.extend_from_slice(&(pairs.len() as u32).to_be_bytes());
@@ -547,8 +547,8 @@ pub(crate) mod build {
         bx(b"meta", &body)
     }
 
-    /// HEIC mínimo: ftyp, meta con pitm, iinf (ítem 1 hvc1, ítem 2 Exif), iloc, iprp con
-    /// ispe asociado al ítem 1, y mdat con el Exif.
+    /// Minimal HEIC: ftyp, meta with pitm, iinf (item 1 hvc1, item 2 Exif), iloc, iprp with
+    /// ispe associated to item 1, and mdat with the Exif.
     pub fn heic(exif_tiff: &[u8], w: u32, h: u32, exif_prefix: bool) -> Vec<u8> {
         let mut payload = Vec::new();
         if exif_prefix {
@@ -635,7 +635,7 @@ mod tests {
             assert_eq!(m.capture.unwrap().dt, dt(2019, 3, 12, 18, 42, 7), "prefix={prefix}");
             assert_eq!(m.model.as_deref(), Some("ILCE-6000"));
             assert_eq!((m.width, m.height), (Some(4032), Some(3024)));
-            // La orientación EXIF de HEIF no se expone (la aplica irot en el decodificador).
+            // The EXIF orientation of HEIF is not exposed (irot applies it in the decoder).
             assert_eq!(m.orientation, None);
         }
     }
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn iloc_versions_and_sizes() {
-        // v2, offset 8 bytes, length 4, base 4, index 0, un ítem id 32 bits.
+        // v2, offset 8 bytes, length 4, base 4, index 0, one 32-bit item id.
         let mut d = vec![2, 0, 0, 0, 0x84, 0x40];
         d.extend_from_slice(&1u32.to_be_bytes());
         d.extend_from_slice(&7u32.to_be_bytes());
@@ -726,14 +726,14 @@ mod tests {
     fn large_size_box_and_size_zero_box() {
         let unix = dt(2020, 5, 6, 7, 8, 9).to_unix();
         let mv = mvhd_v0((unix + EPOCH_1904) as u32, 1, 1);
-        // moov con tamaño de 64 bits.
+        // moov with a 64-bit size.
         let mut moov = 1u32.to_be_bytes().to_vec();
         moov.extend_from_slice(b"moov");
         moov.extend_from_slice(&((mv.len() + 16) as u64).to_be_bytes());
         moov.extend_from_slice(&mv);
         let m = run(mp4, &moov);
         assert_eq!(m.capture.unwrap().dt, dt(2020, 5, 6, 7, 8, 9));
-        // moov con tamaño 0 (hasta el final).
+        // moov with size 0 (to the end).
         let mut moov0 = 0u32.to_be_bytes().to_vec();
         moov0.extend_from_slice(b"moov");
         moov0.extend_from_slice(&mv);

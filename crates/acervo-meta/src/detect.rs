@@ -1,13 +1,13 @@
-//! Detección de formato por firma.
+//! Format detection by signature.
 
 use crate::{Format, RawKind};
 
-/// Extensiones de RAW basados en TIFF (desempatan frente a un TIFF común).
+/// Extensions of TIFF-based RAW (they break ties against a plain TIFF).
 const TIFF_RAW_EXTS: &[&str] = &[
     "arw", "srf", "sr2", "cr2", "nef", "nrw", "dng", "pef", "srw", "3fr", "iiq", "erf", "kdc", "dcr", "mos", "rwl",
     "mef", "raw", "orf", "rw2",
 ];
-/// RAW sin parser de metadatos, reconocidos por extensión.
+/// RAW without a metadata parser, recognized by extension.
 const OTHER_RAW_EXTS: &[&str] = &["crw", "x3f", "mrw"];
 const TS_EXTS: &[&str] = &["mts", "m2ts", "m2t", "ts"];
 
@@ -101,7 +101,7 @@ pub(crate) fn detect_format(header: &[u8], ext: &str) -> Format {
     if crate::mts::packet_layout(h).is_some() {
         return Format::Mts;
     }
-    // Con una cabecera corta no se ven tres paquetes: la extensión confirma una sola sincronía.
+    // With a short header three packets are not visible: the extension confirms a single sync.
     if TS_EXTS.contains(&ext.as_str()) && (h.first() == Some(&0x47) || h.get(4) == Some(&0x47)) {
         return Format::Mts;
     }
@@ -197,7 +197,7 @@ mod tests {
         m2ts[196] = 0x47;
         m2ts[388] = 0x47;
         assert_eq!(detect_format(&m2ts, "xyz"), Format::Mts);
-        // Cabecera corta: solo con extensión de TS.
+        // Short header: only with a TS extension.
         let mut short = vec![0u8; 64];
         short[4] = 0x47;
         assert_eq!(detect_format(&short, "MTS"), Format::Mts);
@@ -210,7 +210,7 @@ mod tests {
             let h = &ftyp(b"mif1", &[b"avif"])[..n];
             let _ = detect_format(h, "");
         }
-        // ftyp que declara menos de 16 bytes.
+        // ftyp that declares fewer than 16 bytes.
         let mut h = ftyp(b"mif1", &[b"avif"]);
         h[3] = 8;
         assert_eq!(detect_format(&h, ""), Format::Heif);

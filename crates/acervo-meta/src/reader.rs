@@ -1,21 +1,21 @@
-//! Lectura acotada. Todo acceso al archivo pasa por aquí: ninguna lectura sale del archivo y
-//! ninguna reserva de memoria supera un tope fijo, aunque el archivo declare tamaños enormes.
+//! Bounded reading. All access to the file goes through here: no read leaves the file and
+//! no memory reservation exceeds a fixed cap, even if the file declares huge sizes.
 
 use std::io::{Read, Seek, SeekFrom};
 
-/// Mayor bloque que un parser puede pedir de una vez (un JPEG incrustado de un RAW, un ítem
-/// Exif de HEIF, la ventana de búsqueda del MDPM).
+/// Largest block a parser can request at once (a JPEG embedded in a RAW, a HEIF Exif
+/// item, the MDPM search window).
 pub(crate) const MAX_READ: u64 = 16 * 1024 * 1024;
 
-/// Fuente de bytes con acceso aleatorio.
+/// Byte source with random access.
 pub(crate) trait Src {
     fn size(&self) -> u64;
-    /// Llena `buf` desde `off`. Devuelve `false` si el rango no está completo en el archivo o
-    /// si la lectura falla.
+    /// Fills `buf` from `off`. Returns `false` if the range is not entirely within the file or
+    /// if the read fails.
     fn read_at(&mut self, off: u64, buf: &mut [u8]) -> bool;
 }
 
-/// Lee `len` bytes desde `off`, solo si caben en el archivo y no superan `cap`.
+/// Reads `len` bytes from `off`, only if they fit in the file and do not exceed `cap`.
 pub(crate) fn read_vec(src: &mut dyn Src, off: u64, len: u64, cap: u64) -> Option<Vec<u8>> {
     if len > cap.min(MAX_READ) {
         return None;
@@ -32,7 +32,7 @@ pub(crate) fn read_vec(src: &mut dyn Src, off: u64, len: u64, cap: u64) -> Optio
     }
 }
 
-/// Lee hasta `len` bytes desde `off`, truncando al final del archivo.
+/// Reads up to `len` bytes from `off`, truncating at the end of the file.
 pub(crate) fn read_upto(src: &mut dyn Src, off: u64, len: u64) -> Vec<u8> {
     let size = src.size();
     if off >= size {
@@ -86,7 +86,7 @@ impl<R: Read + Seek> Src for StreamSrc<R> {
     }
 }
 
-/// Fuente que ve una ventana `[base, base+len)` de otra fuente como si fuera un archivo.
+/// Source that sees a window `[base, base+len)` of another source as if it were a file.
 pub(crate) struct SubSrc<'a> {
     pub inner: &'a mut dyn Src,
     pub base: u64,
@@ -157,7 +157,7 @@ pub(crate) fn le32(b: &[u8], off: usize) -> Option<u32> {
     u32_at(b, off, Endian::Little)
 }
 
-/// Texto de un campo binario: hasta el primer NUL, sin espacios al borde, máximo 1 KB.
+/// Text of a binary field: up to the first NUL, without spaces at the edges, maximum 1 KB.
 pub(crate) fn clean_text(bytes: &[u8]) -> Option<String> {
     let bytes = &bytes[..bytes.len().min(1024)];
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());

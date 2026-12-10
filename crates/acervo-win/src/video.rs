@@ -49,6 +49,7 @@ fn ensure_mf() -> io::Result<()> {
     // Media Foundation stays started while the process lives (`MFStartup` counts
     // references; `MFShutdown` is not called so as not to cut off another user of the process).
     STARTED
+        // SAFETY: MFStartup runs once per process (OnceLock); MFStartup with MFSTARTUP_LITE needs no shutdown for the process lifetime, and the result is cached.
         .get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }.map_err(|e| to_io(e).to_string()))
         .clone()
         .map_err(io::Error::other)
@@ -92,6 +93,8 @@ fn parse_area(b: &[u8; 16], w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
     (ox.checked_add(cx)? <= w && oy.checked_add(cy)? <= h).then_some((ox, oy, cx, cy))
 }
 
+/// # Safety
+/// `t` must be a live media type of the source reader; it is only read during the call.
 unsafe fn read_format(t: &IMFMediaType) -> io::Result<Format> {
     let size = t.GetUINT64(&MF_MT_FRAME_SIZE).map_err(to_io)?;
     let (width, height) = ((size >> 32) as u32, size as u32);
@@ -150,6 +153,9 @@ pub(crate) fn rows_fit(
 
 /// BGRX with rows of `stride` bytes from `scan0` → RGB of the `aperture` crop. `len` is the size of
 /// the buffer that `scan0` belongs to (see [`rows_fit`]); the rows are read only if they fit in it.
+/// # Safety
+/// `scan0` must point to a buffer of `len` bytes that stays valid for the call, laid out with `f`'s rows.
+/// `rows_fit` checks that every aperture row lies inside those `len` bytes before any read.
 unsafe fn copy_rgb(scan0: *const u8, stride: isize, len: usize, f: &Format) -> io::Result<RgbImage> {
     let (ax, ay, aw, ah) = f.aperture;
     // The copy is the whole aperture: a frame over the decode budget is refused before it is allocated.
@@ -177,6 +183,8 @@ struct Reader {
 }
 
 impl Reader {
+    /// # Safety
+    /// Must be called on a thread where Media Foundation is started (MfSession); the reader is then used only on this thread.
     unsafe fn open(path: &Path) -> io::Result<Self> {
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 1).map_err(to_io)?;
@@ -197,6 +205,8 @@ impl Reader {
         Ok(Self { reader, format, orientation: rotation_to_orientation(rotation) })
     }
 
+    /// # Safety
+    /// `self.reader` must be a live source reader created on the current thread.
     unsafe fn duration_ms(&self) -> Option<u64> {
         let pv = self.reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).ok()?;
         let inner = &pv.Anonymous.Anonymous;
@@ -205,6 +215,8 @@ impl Reader {
 
     /// Frame near `ms`: seeks, decodes forward until close and converts it.
     /// `None` if the video ends first. Skips instants already delivered.
+    /// # Safety
+    /// `self.reader` must be a live source reader created on the current thread; `taken` and `cancel` are borrowed for the call only.
     unsafe fn frame_at(
         &mut self,
         ms: u64,
@@ -326,10 +338,13 @@ pub fn video_frames_with_timeout(
     let worker_cancel = cancel.clone();
     std::thread::Builder::new().name("acervo-video".into()).spawn(move || {
         // Background priority (CPU and disk) so as not to compete with the interface.
+        // SAFETY: GetCurrentThread returns a pseudo-handle that is always valid for this thread; the priority change is advisory and its result is ignored.
         let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
         let result = (|| -> io::Result<()> {
             ensure_mf()?;
+            // SAFETY: the reader is opened and used only on this thread, after MF was started by the caller's MfSession; the Reader is not sent elsewhere.
             let mut reader = unsafe { Reader::open(&path)? };
+            // SAFETY: reader was opened above on this same thread and is still live; duration_ms has no other preconditions.
             if to_main.send(Msg::Duration(unsafe { reader.duration_ms() })).is_err() {
                 return Ok(());
             }
@@ -339,6 +354,7 @@ pub fn video_frames_with_timeout(
                 if worker_cancel.load(Ordering::Relaxed) {
                     break;
                 }
+                // SAFETY: reader was opened above on this same thread and is still live; taken and the cancel flag are borrowed for the call only.
                 if let Some(frame) = unsafe { reader.frame_at(t, max_px, tolerance_ms, &taken, &worker_cancel)? } {
                     taken.push(frame.ms);
                     if to_main.send(Msg::Frame(frame)).is_err() {
@@ -448,17 +464,21 @@ mod tests {
             buf.extend_from_slice(&[255, 0, 0, 0]);
         }
         let f = Format { width: 3, height: 2, stride: 12, aperture: (1, 0, 2, 2), par: (1, 1) };
+        // SAFETY: buf is a live Vec of 3x2 BGRX pixels (24 bytes) and buf.len() is its exact length, so every row read stays inside it.
         let img = unsafe { copy_rgb(buf.as_ptr(), 12, buf.len(), &f) }.unwrap();
         assert_eq!((img.width, img.height), (2, 2));
         assert_eq!(&img.data[..3], &[255, 0, 0]);
         assert_eq!(&img.data[6..9], &[0, 0, 255]);
         // Negative stride from the last row (as Lock2D delivers a bottom-up DIB).
         // The bottom-up buffer is the 24 bytes that start 12 bytes before scan0.
+        // SAFETY: the bottom-up buffer is the 24 bytes starting 12 bytes before buf.add(12), i.e. the whole vector; the length passed is 24.
         let up = unsafe { copy_rgb(buf.as_ptr().add(12), -12, 24, &f) }.unwrap();
         assert_eq!(&up.data[..3], &[0, 0, 255], "la primera fila es la de scan0");
         // A buffer that is not enough is an error, not an out-of-range read.
+        // SAFETY: buf.len()-1 is passed as the buffer length: the call must refuse the frame instead of reading past the vector.
         assert!(unsafe { copy_rgb(buf.as_ptr(), 12, buf.len() - 1, &f) }.is_err());
         // A 2D buffer whose contiguous length does not cover the frame: an error, not a read past its end.
+        // SAFETY: 12 bytes are passed for a frame of 2 rows: the length check must refuse it before any row is read.
         assert!(unsafe { copy_rgb(buf.as_ptr(), 12, 12, &f) }.is_err());
     }
 

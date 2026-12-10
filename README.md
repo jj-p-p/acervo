@@ -1,67 +1,89 @@
 # Acervo
 
-Organizador de fotos y videos para Windows, local y sin conexión. Reúne fotos y videos
-repartidos en muchas carpetas y discos en una sola biblioteca ordenada por fecha
-(`AAAA/MM/AAAA-MM-DD hh.mm.ss.ext`), descarta duplicados exactos con comparación byte a byte,
-conserva el RAW cuando hay pareja RAW + JPG, y permite etiquetar, calificar, reconocer caras y
-filtrar por persona, lugar, cámara o fecha. Nunca escribe dentro de un archivo de foto o video:
-los metadatos nuevos van a una base SQLite y a un `.xmp` pareja.
+A local, offline photo and video organizer for Windows. It gathers photos and videos scattered
+across many folders and drives into a single library organized by date
+(`YYYY/MM/YYYY-MM-DD hh.mm.ss.ext`), discards exact duplicates using a byte-by-byte comparison,
+keeps the RAW file when a RAW + JPG pair exists, and lets you tag, rate, recognize faces and
+filter by person, place, camera or date. It never writes inside a photo or video file: new
+metadata goes to a SQLite database and to a sidecar `.xmp` file.
 
-Visión completa en [`docs/00-vision.md`](docs/00-vision.md).
+Acervo is a desktop application built with Tauri v2, Rust and React/TypeScript. The user
+interface is in Spanish by design; the code, the documentation and this README are in English.
 
-## Garantías
+Full vision in [`docs/00-vision.md`](docs/00-vision.md).
 
-- **Plan antes que acción**: se analiza todo, el usuario revisa el plan y recién al confirmar
-  se toca el disco.
-- **Nunca se sobrescribe** un archivo y toda copia se verifica releyendo el destino.
-- **Diario y deshacer** para cada importación y cada ajuste de fecha.
-- **Nada se elimina** salvo en *Liberar espacio*, en dos pasos, con doble verificación byte a
-  byte y confirmación explícita ([ADR-0014](docs/decisiones/ADR-0014-liberar-espacio.md)).
-- **Nada sale del PC**: sin telemetría ni servicios en la nube.
+## Guarantees
 
-## Requisitos
+- **Plan before action**: everything is analyzed first, the user reviews the plan, and the disk
+  is touched only after confirmation.
+- **Files are never overwritten**, and every copy is verified by re-reading the destination.
+- **Journal and undo** for every import and every date adjustment.
+- **Nothing is deleted** except in *Liberar espacio* (Free up space), in two steps, with a
+  double byte-by-byte verification and explicit confirmation
+  ([ADR-0014](docs/decisiones/ADR-0014-liberar-espacio.md)).
+- **Nothing leaves the PC**: no telemetry and no cloud services.
 
-- Windows 11 x64 (WebView2 incluido). Las miniaturas de RAW, HEIC y WebP usan las extensiones
-  de códec de Microsoft (Raw Image Extension, HEIF Image Extension, WebP Image Extension).
-- Para compilar: Rust estable (MSVC), Node 24, pnpm 11, Python 3 (solo biblioteca estándar,
-  para los scripts).
+## Requirements
 
-## Compilar y probar
+- Windows 11 x64 (WebView2 included). Thumbnails for RAW, HEIC and WebP use Microsoft's codec
+  extensions (Raw Image Extension, HEIF Image Extension, WebP Image Extension).
+- To build: stable Rust (MSVC), Node 24, pnpm 11, Python 3 (standard library only, for the
+  scripts).
+
+## Build, run and test
 
 ```powershell
-pnpm install                              # política anti supply-chain: pnpm-workspace.yaml
-python -I scripts/fetch-models.py         # modelos ONNX de caras, verificados por SHA-256
-cargo test --workspace                    # pruebas de Rust (unitarias, de punta a punta, Windows)
-pnpm test                                 # lógica de la interfaz con node --test
-bash scripts/mutation-check.sh            # prueba de mutación: cada mutación debe detectarse
-pnpm tauri dev                            # app en modo desarrollo
-pnpm tauri build                          # instaladores NSIS (.exe) y MSI
+pnpm install                              # supply-chain policy: pnpm-workspace.yaml
+python -I scripts/fetch-models.py         # ONNX face models, verified by SHA-256
+cargo test --workspace                    # Rust tests (unit, end-to-end, Windows)
+pnpm test                                 # UI logic with node --test
+bash scripts/mutation-check.sh            # mutation check: every mutation must be detected
+pnpm tauri dev                            # app in development mode
+pnpm tauri build                          # NSIS (.exe) and MSI installers
 ```
 
-Antes de cada release: `python -I scripts/cargo-cooldown.py` (ninguna versión de
-`Cargo.lock` con menos de 7 días; `--apply` corrige el lock).
+Run `bash` commands from Git Bash at the repository root. `pnpm test` runs
+`node --test "src/**/*.test.ts"` (see the `scripts` section of `package.json`).
 
-## Estructura
+`scripts/mutation-check.sh` breaks the code on purpose, requires a test to fail, and reverts
+each change; it refuses to start if the working tree has uncommitted changes. The mutations
+live in `scripts/mutations/*.sh`. `MUTATION_FILTER=<regex>` runs only the mutations whose label
+matches, and `MUTATION_FILES=<glob>` runs only those files.
 
-| Ruta | Contenido |
+The end-to-end walkthrough of the real app (`powershell -File scripts\e2e\run.ps1 -Exe
+target\release\Acervo.exe`) and the rest of the manual checks are described in
+[`docs/03-verificacion-manual.md`](docs/03-verificacion-manual.md).
+
+Before each release: `python -I scripts/cargo-cooldown.py` (no `Cargo.lock` version younger than
+7 days; `--apply` fixes the lock). `python -I scripts/build-geo.py` regenerates the offline
+geocoding data in `resources/geo/` ([ADR-0011](docs/decisiones/ADR-0011-geocodificacion-sin-conexion.md)).
+
+## Project layout
+
+| Path | Contents |
 |---|---|
-| `crates/acervo-meta` | Lector de metadatos propio, sin dependencias (EXIF, RAW, HEIF, MP4/MOV, AVCHD, AVI…). |
-| `crates/acervo-core` | Lógica portable: escaneo, duplicados, fechas, nombres, plan, ejecución con diario, base, búsqueda, XMP, caras, lugares. |
-| `crates/acervo-win` | Integración con Windows: WIC, miniaturas del Shell, Windows ML, copias y renombres sin reemplazo. |
-| `src-tauri` | Shell de Tauri: comandos, trabajos en segundo plano, protocolo `acervo://`. |
-| `src` | Interfaz React + TypeScript, sin librerías de componentes. |
-| `resources` | Datos geográficos (GeoNames, CLDR) y modelos ONNX (descargados). |
-| `branding` | Ícono y arte de los instaladores. |
-| `scripts` | Descarga de modelos, datos geográficos, cooldown de Cargo y prueba de mutación. |
-| `docs` | Visión, arquitectura, plan, verificación manual, decisiones (ADR) y vetado de dependencias. |
+| `crates/acervo-meta` | In-house metadata reader, dependency-free (EXIF, RAW, HEIF, MP4/MOV, AVCHD, AVI...). |
+| `crates/acervo-core` | Portable logic: scanning, duplicates, dates, names, plan, journaled execution, database, search, XMP, faces, places. |
+| `crates/acervo-win` | Windows integration: WIC, Shell thumbnails, Windows ML, no-replace copies and renames. |
+| `src-tauri` | Tauri shell: commands, background jobs, `acervo://` protocol. |
+| `src` | React + TypeScript interface, with no component libraries. |
+| `resources` | Geographic data (GeoNames, CLDR) and ONNX models (downloaded). |
+| `branding` | Icon and installer artwork. |
+| `scripts` | Model download, geographic data, Cargo cooldown, mutation check and end-to-end walkthrough. |
+| `docs` | Vision, architecture, plan, manual verification, decisions (ADRs) and dependency vetting. |
 
-## Documentación
+## Documentation
 
-- [Arquitectura](docs/01-arquitectura.md) y [plan](docs/02-plan.md)
-- [Decisiones](docs/decisiones/)
-- [Vetado de dependencias](docs/seguridad/)
+- [Vision](docs/00-vision.md)
+- [Architecture](docs/01-arquitectura.md) and [plan](docs/02-plan.md)
+- [Manual verification](docs/03-verificacion-manual.md)
+- [Decisions (ADRs)](docs/decisiones/)
+- [Dependency vetting](docs/seguridad/)
 
-## Licencia
+Note: file and folder names under `docs/` are in Spanish and have been kept as they are so
+that existing links keep working; the content is in English.
 
-MIT, ver [`LICENSE`](LICENSE). Datos y modelos de terceros en
+## License
+
+MIT, see [`LICENSE`](LICENSE). Third-party data and models in
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).

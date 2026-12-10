@@ -111,6 +111,13 @@ fn the_temp_folder_has_a_physical_disk_identity() {
     assert!(key.starts_with("disk:") || key.starts_with("vol:"), "{key}");
     // The same key for two folders of the same volume.
     assert_eq!(WinFs.device_key(&tmp.join("..")), Some(key));
-    // C: may be SSD or mechanical, but on Windows 8+ the query responds.
-    assert!(WinFs.is_rotational(&tmp).is_some());
+}
+
+/// A physical disk reports whether it has a seek penalty. Virtual disks (cloud VMs, some
+/// storage drivers) do not answer the query; Acervo then treats the disk as mechanical, the
+/// cautious choice, so `None` is correct there and only real hardware can prove the query works.
+#[test]
+#[ignore = "hardware: needs the temp folder on a physical SSD or hard disk; run with --include-ignored"]
+fn a_physical_disk_reports_whether_it_is_rotational() {
+    assert!(WinFs.is_rotational(&std::env::temp_dir()).is_some(), "the disk did not answer the seek penalty query");
 }

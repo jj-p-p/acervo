@@ -1,5 +1,5 @@
-// Máquina de estados del asistente de importación. Pura: la vista despacha acciones y
-// llama al backend según el paso.
+// State machine of the import wizard. Pure: the view dispatches actions and
+// calls the backend according to the step.
 
 import type {
   NearGroupView,
@@ -22,18 +22,18 @@ export interface ImportState {
   progress: JobProgress | null;
   report: ImportReport | null;
   error: string | null;
-  /** El usuario confirmó que entiende el modo mover. */
+  /** The user confirmed they understand move mode. */
   moveConfirmed: boolean;
-  /** Se retomó un trabajo que empezó antes de recargar la pantalla (ADR-0024). */
+  /** A job that started before the screen reloaded was resumed (ADR-0024). */
   resumed: boolean;
-  /** Aviso informativo (no es un error). */
+  /** Informational notice (not an error). */
   info: string | null;
 }
 
 export const INITIAL_IMPORT: ImportState = {
   step: "select",
   sources: [],
-  // Mover es el modo por defecto (ADR-0015): el maestro se traslada a la biblioteca.
+  // Move is the default mode (ADR-0015): the master is moved into the library.
   mode: "move",
   plan: null,
   progress: null,
@@ -49,7 +49,7 @@ export type ImportAction =
   | { type: "removeSource"; path: string }
   | { type: "setMode"; mode: ImportMode }
   | { type: "start" }
-  /** Retoma un análisis sin terminar: reemplaza origen y modo y empieza a analizar. */
+  /** Resumes an unfinished analysis: replaces source and mode and starts analyzing. */
   | { type: "resume"; sources: string[]; mode: ImportMode }
   | { type: "progress"; progress: JobProgress }
   | { type: "analyzed"; plan: PlanView }
@@ -60,14 +60,14 @@ export type ImportAction =
   | { type: "execute" }
   | { type: "executed"; report: ImportReport }
   | { type: "reset" }
-  // Rehidratación tras recargar la pantalla: el backend sigue con un trabajo o un plan.
+  // Rehydration after reloading the screen: the backend still has a job or a plan.
   | { type: "resumeJob"; progress: JobProgress }
   | { type: "restorePlan"; plan: PlanView }
   | { type: "resumedEnded" }
-  // El backend ya no tiene el plan (la importación se interrumpió a mitad de camino).
+  // The backend no longer has the plan (the import was interrupted midway).
   | { type: "sessionLost" };
 
-/** Margen de espacio libre exigido además de lo que se escribe (ADR-0007). */
+/** Margin of free space required in addition to what is written (ADR-0007). */
 export const SPACE_MARGIN = 1024 ** 3;
 
 const norm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
@@ -108,7 +108,7 @@ export function importReducer(s: ImportState, a: ImportAction): ImportState {
       if (s.step !== "review") return s;
       return { ...s, plan: a.plan };
     case "failed": {
-      // Un error en el análisis vuelve a la selección; en la ejecución queda en revisión.
+      // An error in the analysis goes back to the selection; in execution it stays in review.
       const back: Step = s.step === "analyzing" ? "select" : s.step === "executing" ? "review" : s.step;
       return { ...s, step: back, error: a.error, progress: null };
     }
@@ -148,7 +148,7 @@ export function importReducer(s: ImportState, a: ImportAction): ImportState {
   }
 }
 
-/** Hay espacio para escribir lo planeado con el margen. */
+/** There is room to write what is planned with the margin. */
 export function spaceOk(plan: PlanView): boolean {
   return plan.bytesNeeded === 0 || plan.bytesNeeded + SPACE_MARGIN <= plan.bytesFree;
 }
@@ -161,7 +161,7 @@ export function canExecute(s: ImportState): boolean {
   return true;
 }
 
-/** Clones detectados (no entran a la biblioteca ni se tocan al importar, ADR-0015). */
+/** Detected clones (they do not enter the library nor are touched on import, ADR-0015). */
 export function cloneCount(sum: PlanSummary): number {
   return sum.duplicates + sum.rawTwins + sum.exports + sum.resized;
 }
@@ -172,7 +172,7 @@ export interface SectionInfo {
   count: number;
 }
 
-/** Secciones de la revisión con su cantidad. `errors` viene de la vista del plan. */
+/** Review sections with their count. `errors` comes from the plan view. */
 export function sections(plan: PlanView): SectionInfo[] {
   const s = plan.summary;
   return [
@@ -212,7 +212,7 @@ export function stageLabel(stage: JobStage, mode: ImportMode | null = null): str
   return STAGES[stage] ?? stage;
 }
 
-/** Análisis empezado y todavía no importado ni descartado (se guarda para retomarlo). */
+/** Analysis started and not yet imported or discarded (saved to resume it). */
 export interface PendingAnalysis {
   sources: string[];
   mode: ImportMode;
@@ -220,7 +220,7 @@ export interface PendingAnalysis {
 
 export const PENDING_ANALYSIS_KEY = "acervo.analisisPendiente";
 
-/** Lee lo guardado; cualquier cosa que no tenga la forma esperada se ignora. */
+/** Reads what was saved; anything that does not have the expected shape is ignored. */
 export function parsePendingAnalysis(raw: string | null): PendingAnalysis | null {
   if (!raw) return null;
   let v: unknown;
@@ -239,8 +239,8 @@ export function parsePendingAnalysis(raw: string | null): PendingAnalysis | null
 }
 
 /**
- * Aplica localmente la decisión de un grupo de parecidas (índices descartados) sin volver a
- * pedir todos los grupos: los demás grupos se devuelven tal cual (misma referencia).
+ * Applies locally the decision of a group of look-alikes (discarded indexes) without asking again
+ * for all the groups: the other groups are returned as is (same reference).
  */
 export function applyNearDecision(groups: NearGroupView[], groupId: number, discard: number[]): NearGroupView[] {
   const set = new Set(discard);
@@ -249,7 +249,7 @@ export function applyNearDecision(groups: NearGroupView[], groupId: number, disc
   );
 }
 
-/** Texto de la barra fija de confirmación: "Se importan 48.210 (612 GB) · Clones: 9.344, no se tocan ahora". */
+/** Text of the fixed confirmation bar: "Se importan 48.210 (612 GB) · Clones: 9.344, no se tocan ahora". */
 export function confirmSummary(sum: PlanSummary, bytesText: string, countText: (n: number) => string): string {
   const parts = [`Se importan ${countText(sum.toImport)} (${bytesText})`];
   const clones = cloneCount(sum);

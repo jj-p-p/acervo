@@ -1,4 +1,4 @@
-// Aplica el tema elegido en <html data-theme>. "system" deja que mande prefers-color-scheme.
+// Applies the chosen theme on <html data-theme>. "system" lets prefers-color-scheme rule.
 
 export type Theme = "system" | "light" | "dark";
 

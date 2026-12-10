@@ -1,23 +1,23 @@
-// Texto del aviso de recuperación al abrir una biblioteca (ADR-0024). Puro: se prueba solo.
+// Text of the recovery notice when opening a library (ADR-0024). Pure: it is tested on its own.
 
 import type { Problem, RecoveryReport } from "../api/types.ts";
 import { plural } from "./format.ts";
 
-/** Cuántos casos se listan como mucho; el resto queda en el registro de diagnóstico. */
+/** How many cases are listed at most; the rest stays in the diagnostic log. */
 export const MAX_LISTED = 8;
 
 export interface RecoverySummary {
-  /** Hay alertas graves (un original que ya no está y cuya copia falta o no coincide). */
+  /** There are serious alerts (an original that is no longer there and whose copy is missing or does not match). */
   serious: boolean;
   title: string;
   intro: string;
   alerts: Problem[];
   problems: Problem[];
-  /** Casos que no entran en la lista. */
+  /** Cases that do not make it into the list. */
   more: number;
 }
 
-/** El informe trae algo que el usuario debe ver. */
+/** The report has something the user must see. */
 export function needsAttention(r: RecoveryReport): boolean {
   return r.alerts.length > 0 || r.problems.length > 0;
 }

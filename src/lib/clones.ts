@@ -1,5 +1,5 @@
-// Familias de versiones en la revisión del plan (ADR-0015 y ADR-0016): filtros, ahorro,
-// etiquetas y reglas de edición por miembro.
+// Version families in the plan review (ADR-0015 and ADR-0016): filters, savings,
+// labels and per-member editing rules.
 
 import type { CloneFamily, ExclusionReason, FamilyMember } from "../api/types.ts";
 
@@ -27,7 +27,7 @@ export function isCloneReason(r: ExclusionReason | null): r is CloneReason {
   return r !== null && (CLONE_REASONS as string[]).includes(r);
 }
 
-/** Miembros que quedan como clon (no se conservan). */
+/** Members that end up as a clone (they are not kept). */
 export function clonesOf(f: CloneFamily): FamilyMember[] {
   return f.members.filter((m) => !m.kept);
 }
@@ -36,13 +36,13 @@ export function masterOf(f: CloneFamily): FamilyMember | undefined {
   return f.members.find((m) => m.master);
 }
 
-/** Familias con al menos un clon de la clase pedida (null = todas). */
+/** Families with at least one clone of the requested class (null = all). */
 export function filterFamilies(families: CloneFamily[], reason: CloneReason | null): CloneFamily[] {
   if (reason === null) return families;
   return families.filter((f) => f.members.some((m) => !m.kept && m.reason === reason));
 }
 
-/** Bytes que ocupan los clones de la familia. */
+/** Bytes taken up by the family's clones. */
 export function familySavings(f: CloneFamily): number {
   return clonesOf(f).reduce((n, m) => n + m.size, 0);
 }
@@ -51,19 +51,19 @@ export function keptCount(f: CloneFamily): number {
   return f.members.filter((m) => m.kept).length;
 }
 
-/** Desmarcar dejaría la familia sin ninguna versión conservada (el backend lo rechaza). */
+/** Unchecking would leave the family without any kept version (the backend rejects it). */
 export function wouldEmpty(f: CloneFamily, index: number): boolean {
   const m = f.members.find((x) => x.index === index);
   return !!m && m.kept && keptCount(f) <= 1;
 }
 
-/** Puede pasar a maestro: miembro de la familia, no maestro y no copia idéntica. */
+/** Can become master: a member of the family, not the master and not an identical copy. */
 export function canUseAsMaster(f: CloneFamily, index: number): boolean {
   const m = f.members.find((x) => x.index === index);
   return !!m && !m.master && m.reason !== "duplicate";
 }
 
-/** "24 MP" o "1,9 MP"; null si no hay dimensiones. */
+/** "24 MP" or "1,9 MP"; null if there are no dimensions. */
 export function megapixels(m: Pick<FamilyMember, "width" | "height">): string | null {
   if (!m.width || !m.height) return null;
   const mp = (m.width * m.height) / 1e6;

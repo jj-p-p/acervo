@@ -1,4 +1,4 @@
-// Biblioteca: búsqueda, filtros, cuadrícula virtual, línea de tiempo, selección y acciones.
+// Library: search, filters, virtual grid, timeline, selection and actions.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Facets, ItemSummary, MonthBucket } from "../../api/types.ts";
@@ -43,7 +43,7 @@ export function LibraryView({ revision, onChanged, onImport }: { revision: numbe
   const [viewer, setViewer] = useState<number | null>(null);
   const [dialog, setDialog] = useState<null | "adjust" | "tag" | "enhance">(null);
   const [dialogIds, setDialogIds] = useState<number[]>([]);
-  // El diálogo de fechas se abrió desde la sección "Sin fecha" (propone la fecha del nombre).
+  // The dates dialog was opened from the "Sin fecha" section (it proposes the date from the name).
   const [dialogUndated, setDialogUndated] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const [zoom, setZoom] = useState(1);
@@ -53,7 +53,7 @@ export function LibraryView({ revision, onChanged, onImport }: { revision: numbe
   const generation = useRef(0);
   const grid = useRef<GridHandle>(null);
 
-  // Texto con retardo para no consultar en cada tecla.
+  // Text with a delay so as not to query on every keystroke.
   useEffect(() => {
     const t = window.setTimeout(() => setFilters((f) => (f.text === textDraft ? f : { ...f, text: textDraft })), 250);
     return () => window.clearTimeout(t);
@@ -122,7 +122,7 @@ export function LibraryView({ revision, onChanged, onImport }: { revision: numbe
   const count = total ?? 0;
   const selCount = selectedCount(selection, count);
 
-  /** Ids concretos de la selección (en modo "todo", consulta todos). */
+  /** Concrete ids of the selection (in "all" mode, it queries all of them). */
   const selectedIds = async (): Promise<number[]> => {
     if (!selection.all) return resolveIds(selection, () => []);
     const all = await backend.mediaQuery(toQuery(filters, 0, count));
@@ -141,7 +141,7 @@ export function LibraryView({ revision, onChanged, onImport }: { revision: numbe
 
   const openDialog = async (kind: "adjust" | "tag" | "enhance") => {
     let ids = await call(selectedIds);
-    // Mejorar calidad: solo videos (los que no están cargados los descarta el backend).
+    // Improve quality: videos only (those that are not loaded are discarded by the backend).
     if (ids && kind === "enhance") ids = ids.filter((id) => (findById(pages.current, id)?.kind ?? "video") === "video");
     if (ids && kind === "enhance" && ids.length === 0) {
       toast("error", "La selección no tiene videos.");
@@ -154,7 +154,7 @@ export function LibraryView({ revision, onChanged, onImport }: { revision: numbe
     }
   };
 
-  /** "Asignar fechas…" de la sección "Sin fecha": selecciona esa sección y abre el ajuste. */
+  /** "Asignar fechas…" of the "Sin fecha" section: selects that section and opens the adjustment. */
   const dateUndated = async () => {
     const undated = undatedCount(buckets, count);
     if (undated === 0) return;
@@ -168,7 +168,7 @@ export function LibraryView({ revision, onChanged, onImport }: { revision: numbe
     setDialog("adjust");
   };
 
-  // Ctrl+F lleva a la búsqueda; Esc quita la selección (si no hay visor ni diálogo abiertos).
+  // Ctrl+F goes to the search; Esc clears the selection (if no viewer or dialog is open).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.key === "f" || e.key === "F") && (e.ctrlKey || e.metaKey) && !e.altKey) {

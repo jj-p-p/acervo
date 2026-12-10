@@ -1,6 +1,6 @@
-// El mock fija las suposiciones de la interfaz sobre la consulta (la cuadrícula las
-// necesita): los sin fecha van al final en cualquier orden por fecha, y los filtros se
-// combinan con Y.
+// The mock pins the interface's assumptions about the query (the grid
+// needs them): undated ones go last in any date order, and the filters are
+// combined with AND.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

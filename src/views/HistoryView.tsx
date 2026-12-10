@@ -1,4 +1,4 @@
-// Historial de lotes (importaciones, ajustes de fecha, liberaciones, mejoras de video) con deshacer.
+// History of batches (imports, date adjustments, releases, video enhancements) with undo.
 
 import { useCallback, useEffect, useState } from "react";
 import type { BatchInfo, JobProgress, ReleasePending, UndoReport } from "../api/types.ts";
@@ -10,7 +10,7 @@ import { batchTitle, formatBytes, formatCount, formatInstant, plural } from "../
 import { releaseAction } from "../lib/release.ts";
 
 
-/** Lo que abre la pantalla de liberar espacio desde el Historial. */
+/** What opens the free-space screen from the History. */
 export interface ReleaseTarget {
   importBatchId: number;
   mode: BatchInfo["mode"];
@@ -30,7 +30,7 @@ interface Props {
   revision: number;
   onChanged(): void;
   onRelease(target: ReleaseTarget): void;
-  /** Vuelve a la pantalla de la liberación en curso (sigue montada en segundo plano). */
+  /** Returns to the screen of the release in progress (it stays mounted in the background). */
   onReleaseProgress?: () => void;
 }
 
@@ -47,7 +47,7 @@ export function HistoryView({ revision, onChanged, onRelease, onReleaseProgress 
   const load = useCallback(async () => {
     const b = await call(() => backend.batchesList());
     setBatches(b ?? []);
-    // Sin esto el Historial sigue funcionando: solo no se muestra lo preparado.
+    // Without this the History keeps working: only what was staged is not shown.
     setPending(await backend.releasePending().catch(() => []));
   }, [backend, call]);
 

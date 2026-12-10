@@ -1,5 +1,5 @@
-// Pruebas del registro de actividad en la interfaz: tope de memoria, filtro y seguimiento del
-// final.
+// Tests of the activity log in the interface: memory cap, filter and following the
+// end.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

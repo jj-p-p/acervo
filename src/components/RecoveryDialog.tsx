@@ -1,4 +1,4 @@
-// Aviso bloqueante al abrir una biblioteca cuya recuperación encontró algo (ADR-0024).
+// Blocking notice when opening a library whose recovery found something (ADR-0024).
 
 import type { Problem, RecoveryReport } from "../api/types.ts";
 import { recoverySummary } from "../lib/recovery.ts";

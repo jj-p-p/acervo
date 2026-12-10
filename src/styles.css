@@ -1,5 +1,5 @@
-/* Acervo: estilos globales. Tokens en :root, tema oscuro por preferencia del sistema o por
-   data-theme en <html>. Sin fuentes remotas: pila de sistema (Segoe UI Variable en Windows). */
+/* Acervo: global styles. Tokens in :root, dark theme by system preference or by
+   data-theme on <html>. No remote fonts: system stack (Segoe UI Variable on Windows). */
 
 :root {
   --bg: #f6f5f2;
@@ -190,7 +190,7 @@ p {
   }
 }
 
-/* ------------------------------------------------------------ botones y campos */
+/* ------------------------------------------------------------ buttons and fields */
 
 .btn {
   display: inline-flex;
@@ -520,7 +520,7 @@ label.check input {
   }
 }
 
-/* ------------------------------------------------------------ estructura */
+/* ------------------------------------------------------------ structure */
 
 .app {
   display: grid;
@@ -665,7 +665,7 @@ label.check input {
   justify-content: center;
 }
 
-/* ------------------------------------------------------------ diálogos y avisos */
+/* ------------------------------------------------------------ dialogs and notices */
 
 .backdrop {
   position: fixed;
@@ -743,7 +743,7 @@ label.check input {
   color: var(--ok);
 }
 
-/* ------------------------------------------------------------ biblioteca */
+/* ------------------------------------------------------------ library */
 
 .library {
   display: flex;
@@ -985,7 +985,7 @@ label.check input {
   color: var(--accent);
 }
 
-/* ------------------------------------------------------------ visor */
+/* ------------------------------------------------------------ viewer */
 
 .viewer {
   position: fixed;
@@ -1037,7 +1037,7 @@ label.check input {
   -webkit-user-drag: none;
 }
 
-/* Fila de cara del panel: clic para remarcarla en la foto. */
+/* Face row of the panel: click to highlight it on the photo. */
 .face-row-mark {
   display: flex;
   align-items: center;
@@ -1065,7 +1065,7 @@ label.check input {
   border-color: var(--accent);
 }
 
-/* Cara elegida en el panel: capa con el mismo zoom y desplazamiento que la foto. */
+/* Face chosen in the panel: layer with the same zoom and offset as the photo. */
 .face-layer {
   position: absolute;
   inset: 0;
@@ -1084,7 +1084,7 @@ label.check input {
   max-height: 100%;
 }
 
-/* Estado del reproductor: preparando la copia compatible o sin poder reproducir. */
+/* Player state: preparing the compatible copy or unable to play. */
 .video-state {
   align-items: center;
   gap: 14px;
@@ -1233,7 +1233,7 @@ label.check input {
   background: var(--bg-active);
 }
 
-/* ------------------------------------------------------------ importación */
+/* ------------------------------------------------------------ import */
 
 .steps {
   display: flex;
@@ -1474,7 +1474,7 @@ table.rows td.thumb img {
   font-size: 12.5px;
 }
 
-/* Revisión de Eliminar clones: el maestro a la izquierda y sus clones a la derecha. */
+/* Delete clones review: the master on the left and its clones on the right. */
 .release-group {
   display: grid;
   grid-template-columns: minmax(180px, 240px) 1fr;
@@ -1508,7 +1508,7 @@ table.rows td.thumb img {
   margin: 40px auto;
 }
 
-/* ------------------------------------------------------------ personas */
+/* ------------------------------------------------------------ people */
 
 .face-grid {
   display: grid;
@@ -1611,7 +1611,7 @@ table.rows td.thumb img {
   border-radius: var(--radius-sm);
 }
 
-/* Marca de cara salida de un video (ADR-0020). */
+/* Face mark from a video (ADR-0020). */
 .face-video {
   position: absolute;
   right: 2px;
@@ -1640,7 +1640,7 @@ table.rows td.thumb img {
   background: var(--bg-sunken);
 }
 
-/* ------------------------------------------------------------ bienvenida */
+/* ------------------------------------------------------------ welcome */
 
 .welcome {
   height: 100%;
@@ -1713,7 +1713,7 @@ table.rows td.thumb img {
   background: var(--bg-hover);
 }
 
-/* ------------------------------------------------------------ ajustes */
+/* ------------------------------------------------------------ settings */
 
 .setting {
   display: flex;
@@ -1743,7 +1743,7 @@ table.rows td.thumb img {
   .sidebar-foot {
     display: none;
   }
-  /* Ventana angosta: el panel de información se superpone a la foto y se alterna con I. */
+  /* Narrow window: the info panel overlays the photo and is toggled with I. */
   .viewer.panel-on .viewer-panel {
     position: absolute;
     top: 0;
@@ -1758,7 +1758,7 @@ table.rows td.thumb img {
   }
 }
 
-/* Secciones de advertencia (Liberar espacio: originales que ya tienen copia). */
+/* Warning sections (Free space: originals that already have a copy). */
 .warn-title {
   color: var(--warn);
 }
@@ -1771,14 +1771,14 @@ table.rows td.thumb img {
   color: var(--warn);
 }
 
-/* Paginador compartido. */
+/* Shared pager. */
 .pager {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-/* Indicador del trabajo en curso junto a su sección. */
+/* Indicator of the job in progress next to its section. */
 .nav-job {
   margin-left: auto;
   display: inline-flex;
@@ -1822,7 +1822,7 @@ table.rows td.thumb img {
   border: 0;
 }
 
-/* Atajos de teclado. */
+/* Keyboard shortcuts. */
 kbd {
   display: inline-block;
   min-width: 22px;
@@ -1836,7 +1836,7 @@ kbd {
   text-align: center;
 }
 
-/* Archivo en curso: una línea de alto fijo; un nombre largo nunca mueve los controles. */
+/* Current file: a single line of fixed height; a long name never moves the controls. */
 .job-now {
   height: 1.45em;
   line-height: 1.45em;
@@ -1851,7 +1851,7 @@ kbd {
   font-size: 12px;
 }
 
-/* Cancelar un trabajo: separado y discreto junto a Pausar. */
+/* Cancel a job: separate and discreet next to Pause. */
 .job-cancel {
   margin-left: 12px;
 }
@@ -1864,7 +1864,7 @@ kbd {
   line-height: 1.6;
 }
 
-/* Revisión del plan: resumen, confirmación y botón siempre visibles al pie. */
+/* Plan review: summary, confirmation and button always visible at the bottom. */
 .confirm-bar {
   position: sticky;
   bottom: 0;

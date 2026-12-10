@@ -1,6 +1,6 @@
-// Aritmética de fechas civiles (de pared), sin zona horaria. Las fechas viajan como texto
-// "AAAA-MM-DD hh:mm:ss", igual que en la base. Mismos algoritmos que acervo-meta (Hinnant)
-// para que la vista previa del ajuste de fecha coincida con lo que hará Rust.
+// Civil (wall-clock) date arithmetic, without a time zone. Dates travel as text
+// "YYYY-MM-DD hh:mm:ss", as in the database. Same algorithms as acervo-meta (Hinnant)
+// so that the date adjustment preview matches what Rust will do.
 
 export interface Civil {
   year: number;
@@ -24,7 +24,7 @@ export function daysInMonth(year: number, month: number): number {
 
 const RE = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/;
 
-/** Interpreta "AAAA-MM-DD hh:mm[:ss]" validando cada campo. */
+/** Parses "YYYY-MM-DD hh:mm[:ss]" validating each field. */
 export function parseCivil(text: string): Civil | null {
   const m = RE.exec(text.trim());
   if (!m) return null;
@@ -48,7 +48,7 @@ export function formatCivil(c: Civil): string {
   return `${pad(c.year, 4)}-${pad(c.month)}-${pad(c.day)} ${pad(c.hour)}:${pad(c.minute)}:${pad(c.second)}`;
 }
 
-/** Días desde 1970-01-01. */
+/** Days since 1970-01-01. */
 export function daysFromCivil(y: number, m: number, d: number): number {
   const yy = m <= 2 ? y - 1 : y;
   const era = Math.floor(yy / 400);
@@ -89,14 +89,14 @@ export function fromSeconds(secs: number): Civil {
   };
 }
 
-/** Suma (o resta) segundos a una fecha de texto. Devuelve null si la entrada no es válida. */
+/** Adds (or subtracts) seconds to a text date. Returns null if the input is not valid. */
 export function shiftText(text: string, seconds: number): string | null {
   const c = parseCivil(text);
   if (!c || !Number.isFinite(seconds)) return null;
   return formatCivil(fromSeconds(toSeconds(c) + Math.trunc(seconds)));
 }
 
-/** Componentes de un desfase de reloj, tal como los escribe el usuario. */
+/** Components of a clock offset, as the user types them. */
 export interface Offset {
   negative: boolean;
   days: number;
@@ -110,14 +110,14 @@ export function offsetSeconds(o: Offset): number {
   return o.negative ? -total : total;
 }
 
-/** Raíz del nombre en la biblioteca para una fecha (ADR-0003), sin sufijo de colisión. */
+/** Stem of the name in the library for a date (ADR-0003), without a collision suffix. */
 export function libraryStem(text: string): string | null {
   const c = parseCivil(text);
   if (!c) return null;
   return `${pad(c.year, 4)}/${pad(c.month)}/${pad(c.year, 4)}-${pad(c.month)}-${pad(c.day)} ${pad(c.hour)}.${pad(c.minute)}.${pad(c.second)}`;
 }
 
-/** Resultado de un ajuste de fecha sobre una captura (null: el ajuste no aplica). */
+/** Result of a date adjustment over a capture (null: the adjustment does not apply). */
 export function applyAdjustment(
   capture: string | null,
   adj: { kind: "shift"; seconds: number } | { kind: "set"; date: string },
@@ -129,13 +129,13 @@ export function applyAdjustment(
   return capture === null ? null : shiftText(capture, adj.seconds);
 }
 
-/** Convierte el valor de un `<input type="datetime-local">` a "AAAA-MM-DD hh:mm:ss". */
+/** Converts the value of an `<input type="datetime-local">` to "YYYY-MM-DD hh:mm:ss". */
 export function fromDatetimeLocal(value: string): string | null {
   const c = parseCivil(value.replace("T", " "));
   return c ? formatCivil(c) : null;
 }
 
-/** Cuántos ítems de una vista previa cambian de fecha y cuántos quedan como están. */
+/** How many items of a preview change date and how many stay as they are. */
 export function countAdjustable(preview: { newCapture: string | null }[]): { ok: number; failed: number } {
   const ok = preview.filter((p) => p.newCapture !== null).length;
   return { ok, failed: preview.length - ok };

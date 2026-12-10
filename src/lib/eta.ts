@@ -1,30 +1,30 @@
-// Porcentaje global y tiempo restante de un trabajo largo, a partir de los eventos
-// `job-progress`. Lógica pura: el reloj se inyecta (milisegundos) para poder probarla.
+// Global percentage and remaining time of a long job, from the
+// `job-progress` events. Pure logic: the clock is injected (milliseconds) so it can be tested.
 //
-// Avance global: cada trabajo se divide en etapas con un peso (suman 100). Dentro de la etapa
-// el avance se mide por bytes si el backend los informa (`bytesTotal > 0`), que es lo justo
-// cuando conviven fotos de 8 MB y videos de 4 GB; si no, por cantidad. El valor mostrado
-// nunca retrocede y nunca llega a 100 % antes de que el trabajo termine.
+// Global progress: each job is divided into stages with a weight (they add up to 100). Within the stage
+// progress is measured by bytes if the backend reports them (`bytesTotal > 0`), which is fair
+// when 8 MB photos and 4 GB videos coexist; otherwise, by count. The displayed value
+// never goes backwards and never reaches 100 % before the job finishes.
 //
-// Tiempo restante: velocidad del avance global suavizada con una media móvil exponencial
-// en el tiempo (constante TAU_MS), muestreada como mucho una vez por RATE_INTERVAL_MS para
-// que una ráfaga de eventos no domine. Un hueco sin eventos mayor que PAUSE_GAP_MS se trata
-// como pausa: no cuenta como tiempo de trabajo ni hunde la velocidad. No se estima hasta tener
-// MIN_ELAPSED_MS de trabajo y MIN_SAMPLES muestras. El texto mostrado se redondea por tramos
-// y solo cambia si la estimación se aleja lo suficiente, para que no salte a cada evento.
+// Remaining time: speed of the global progress smoothed with an exponential moving average
+// over time (constant TAU_MS), sampled at most once per RATE_INTERVAL_MS so
+// a burst of events does not dominate. A gap without events longer than PAUSE_GAP_MS is treated
+// as a pause: it does not count as work time nor drag the speed down. No estimate is made until there are
+// MIN_ELAPSED_MS of work and MIN_SAMPLES samples. The displayed text is rounded in brackets
+// and only changes if the estimate moves far enough away, so it does not jump on every event.
 //
-// Pausa explícita (ADR-0017): un evento con `paused` congela la estimación. El tiempo en pausa
-// no cuenta como trabajo ni como transcurrido, y al reanudar la velocidad se vuelve a medir
-// desde ese momento, sin el hueco.
+// Explicit pause (ADR-0017): an event with `paused` freezes the estimate. Paused time
+// counts neither as work nor as elapsed, and on resuming the speed is measured again
+// from that moment, without the gap.
 
 import type { FacesStatus, JobProgress, JobStage } from "../api/types.ts";
 
 type Job = JobProgress["job"];
 
 /**
- * Pesos por etapa (en el orden en que ocurren). El análisis gasta casi todo el tiempo en leer y
- * hashear cada archivo completo; el escaneo solo lista carpetas; la comparación byte a byte
- * relee solo los candidatos a duplicado; parecidas y plan son cálculo en memoria.
+ * Weights per stage (in the order they occur). The analysis spends almost all the time reading and
+ * hashing each whole file; the scan only lists folders; the byte-by-byte comparison
+ * rereads only the duplicate candidates; look-alikes and plan are in-memory computation.
  */
 export const JOB_STAGES: Record<Job, { stage: JobStage; weight: number }[]> = {
   analyze: [
@@ -36,7 +36,7 @@ export const JOB_STAGES: Record<Job, { stage: JobStage; weight: number }[]> = {
   ],
   execute: [{ stage: "execute", weight: 100 }],
   undo: [{ stage: "undo", weight: 100 }],
-  // Preparar y eliminar son comandos separados: cada corrida tiene una sola etapa.
+  // Staging and deleting are separate commands: each run has a single stage.
   release: [],
   adjust: [{ stage: "adjust", weight: 100 }],
   faces: [{ stage: "faces", weight: 100 }],
@@ -50,22 +50,22 @@ export const RATE_INTERVAL_MS = 1_000;
 export const PAUSE_GAP_MS = 30_000;
 export const MIN_ELAPSED_MS = 5_000;
 export const MIN_SAMPLES = 3;
-/** Tope del avance mostrado mientras el trabajo no terminó. */
+/** Cap of the progress shown while the job has not finished. */
 export const MAX_UNFINISHED = 0.99;
 
-/** Avance 0-1 dentro de la etapa, o null si todavía no hay total. */
+/** Progress 0-1 within the stage, or null if there is no total yet. */
 export function stageFraction(p: JobProgress): number | null {
   if (p.bytesTotal > 0) return clamp01(p.bytesDone / p.bytesTotal);
   if (p.total > 0) return clamp01(p.done / p.total);
   return null;
 }
 
-/** Avance global 0-1 del trabajo según las etapas y sus pesos (sin monotonía ni tope). */
+/** Global progress 0-1 of the job according to the stages and their weights (without monotonicity or cap). */
 export function overallFraction(p: JobProgress): number {
   const stages = JOB_STAGES[p.job] ?? [];
   const idx = stages.findIndex((s) => s.stage === p.stage);
   const frac = stageFraction(p) ?? 0;
-  if (idx < 0) return frac; // trabajo de una sola etapa o etapa no prevista
+  if (idx < 0) return frac; // single-stage job or unforeseen stage
   const total = stages.reduce((a, s) => a + s.weight, 0);
   const before = stages.slice(0, idx).reduce((a, s) => a + s.weight, 0);
   return clamp01((before + stages[idx].weight * frac) / total);
@@ -74,34 +74,34 @@ export function overallFraction(p: JobProgress): number {
 export interface EtaState {
   job: Job | null;
   stage: JobStage | null;
-  /** Primer evento del trabajo. */
+  /** First event of the job. */
   startedAt: number | null;
-  /** Tiempo de trabajo efectivo (sin pausas) en ms. */
+  /** Effective work time (without pauses) in ms. */
   workedMs: number;
-  /** Último evento recibido. */
+  /** Last event received. */
   lastEventAt: number | null;
-  /** Avance global monótono. */
+  /** Monotonic global progress. */
   progress: number;
-  /** Última muestra de velocidad. */
+  /** Last speed sample. */
   sampleAt: number | null;
   sampleProgress: number;
-  /** Velocidad suavizada en fracción por ms. */
+  /** Smoothed speed in fraction per ms. */
   rate: number | null;
   samples: number;
-  /** Velocidades de la etapa actual (archivos y bytes por segundo), suavizadas. */
+  /** Speeds of the current stage (files and bytes per second), smoothed. */
   speedAt: number | null;
   speedDone: number;
   speedBytes: number;
   filesPerSec: number | null;
   bytesPerSec: number | null;
-  /** Último tiempo restante mostrado (segundos, ya redondeado) y cuándo se fijó. */
+  /** Last remaining time shown (seconds, already rounded) and when it was set. */
   shownSeconds: number | null;
   shownAt: number;
   finished: boolean;
-  /** En pausa explícita desde `pausedAt`. */
+  /** In explicit pause since `pausedAt`. */
   paused: boolean;
   pausedAt: number | null;
-  /** Tiempo total en pausa ya cerrado (ms). */
+  /** Total paused time already closed (ms). */
   pausedMs: number;
 }
 
@@ -131,7 +131,7 @@ export function newEta(): EtaState {
   };
 }
 
-/** Incorpora un evento. Un trabajo distinto reinicia el estado. Muta y devuelve `s`. */
+/** Incorporates an event. A different job resets the state. Mutates and returns `s`. */
 export function observe(s: EtaState, p: JobProgress, now: number): EtaState {
   if (s.job !== p.job) Object.assign(s, newEta(), { job: p.job });
   if (s.startedAt === null) {
@@ -141,7 +141,7 @@ export function observe(s: EtaState, p: JobProgress, now: number): EtaState {
   }
   const gap = now - (s.lastEventAt ?? now);
   if (p.paused) {
-    // Pausa: lo hecho hasta aquí cuenta; desde aquí el reloj se detiene.
+    // Pause: what was done up to here counts; from here the clock stops.
     if (!s.paused) {
       if (gap <= PAUSE_GAP_MS) s.workedMs += gap;
       s.paused = true;
@@ -152,7 +152,7 @@ export function observe(s: EtaState, p: JobProgress, now: number): EtaState {
     return s;
   }
   if (s.paused) {
-    // Reanudar: el hueco en pausa no cuenta y la velocidad se mide desde ahora.
+    // Resume: the gap in pause does not count and the speed is measured from now.
     s.paused = false;
     s.pausedMs += now - (s.pausedAt ?? now);
     s.pausedAt = null;
@@ -163,7 +163,7 @@ export function observe(s: EtaState, p: JobProgress, now: number): EtaState {
   }
   const gap2 = now - (s.lastEventAt ?? now);
   if (gap2 > PAUSE_GAP_MS) {
-    // Pausa: el tiempo detenido no cuenta y la próxima muestra parte de aquí.
+    // Pause: the stopped time does not count and the next sample starts from here.
     s.sampleAt = now;
     s.sampleProgress = s.progress;
     s.speedAt = null;
@@ -193,7 +193,7 @@ export function observe(s: EtaState, p: JobProgress, now: number): EtaState {
   return s;
 }
 
-/** Marca el trabajo como terminado: 100 % y sin tiempo restante. */
+/** Marks the job as finished: 100 % and no remaining time. */
 export function finish(s: EtaState): EtaState {
   s.finished = true;
   s.progress = 1;
@@ -218,13 +218,13 @@ function updateSpeed(s: EtaState, p: JobProgress, now: number) {
   s.speedBytes = p.bytesDone;
 }
 
-/** Media móvil exponencial con peso según el tiempo transcurrido. */
+/** Exponential moving average weighted by elapsed time. */
 export function ema(prev: number, value: number, dtMs: number): number {
   const alpha = 1 - Math.exp(-dtMs / TAU_MS);
   return prev + alpha * (value - prev);
 }
 
-/** Segundos restantes estimados, o null si todavía no hay datos suficientes. */
+/** Estimated remaining seconds, or null if there is not enough data yet. */
 export function remainingSeconds(s: EtaState): number | null {
   if (s.finished) return 0;
   if (s.paused) return null;
@@ -234,8 +234,8 @@ export function remainingSeconds(s: EtaState): number | null {
 }
 
 /**
- * Redondeo por tramos: menos de 1 min; minutos exactos hasta 10; de 5 en 5 hasta 1 h; de 15
- * en 15 hasta 10 h; horas enteras después.
+ * Rounding in brackets: under 1 min; exact minutes up to 10; in steps of 5 up to 1 h; in steps of
+ * 15 up to 10 h; whole hours after that.
  */
 export function roundRemaining(seconds: number): number {
   if (seconds < 60) return 30;
@@ -257,13 +257,13 @@ export function formatRemaining(seconds: number): string {
   return `unas ${h} h ${m} min`;
 }
 
-/** Cambio relativo mínimo para actualizar el texto mostrado. */
+/** Minimum relative change to update the displayed text. */
 export const SHOW_TOLERANCE = 0.2;
 
 /**
- * Tiempo restante a mostrar, estable: se recalcula el tramo y solo se reemplaza el valor
- * mostrado si difiere en más de SHOW_TOLERANCE, o si el anterior se fijó hace más de un
- * minuto (para que el conteo baje aunque la estimación sea pareja). Muta `s`.
+ * Remaining time to display, stable: the bracket is recomputed and the displayed value is only
+ * replaced if it differs by more than SHOW_TOLERANCE, or if the previous one was set more than a
+ * minute ago (so the count goes down even if the estimate is steady). Mutates `s`.
  */
 export function shownRemaining(s: EtaState, now: number): number | null {
   const raw = remainingSeconds(s);
@@ -278,18 +278,18 @@ export function shownRemaining(s: EtaState, now: number): number | null {
 }
 
 export interface EtaView {
-  /** Porcentaje entero 0-100 (100 solo al terminar). */
+  /** Whole percentage 0-100 (100 only when finished). */
   percent: number;
   /** "Calculando…", "Quedan unos 40 min", "Listo". */
   remainingText: string;
-  /** Segundos restantes mostrados (ya redondeados), o null si todavía no hay estimación. */
+  /** Remaining seconds shown (already rounded), or null if there is no estimate yet. */
   remainingSeconds: number | null;
   elapsedText: string;
   filesPerSec: number | null;
   bytesPerSec: number | null;
 }
 
-/** Vista para la interfaz. Muta `s` solo para estabilizar el tiempo mostrado. */
+/** View for the interface. Mutates `s` only to stabilize the displayed time. */
 export function etaView(s: EtaState, now: number): EtaView {
   const percent = s.finished ? 100 : Math.min(99, Math.floor(s.progress * 100));
   let remainingText: string;
@@ -323,14 +323,14 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
 }
 
-/** "38,5 archivos/s" o "2,1 archivos/s"; null si no hay dato. */
+/** "38,5 archivos/s" or "2,1 archivos/s"; null if there is no data. */
 export function formatRate(n: number | null, unit: string): string | null {
   if (n === null || !Number.isFinite(n)) return null;
   const digits = n < 10 ? 1 : 0;
   return `${n.toLocaleString("es", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${unit}`;
 }
 
-/** Recorta una ruta larga por el medio conservando el principio y el nombre del archivo. */
+/** Trims a long path in the middle keeping the beginning and the file name. */
 export function middleEllipsis(text: string, max: number): string {
   if (text.length <= max) return text;
   if (max < 5) return text.slice(0, max);
@@ -341,8 +341,8 @@ export function middleEllipsis(text: string, max: number): string {
 }
 
 /**
- * El proceso de caras no emite eventos: su estado se consulta cada pocos segundos. Esto lo
- * convierte en un avance equivalente (null si no queda nada pendiente).
+ * The faces process emits no events: its state is queried every few seconds. This
+ * turns it into an equivalent progress (null if nothing is pending).
  */
 export function facesProgress(s: FacesStatus | null): JobProgress | null {
   if (!s || s.pending <= 0) return null;

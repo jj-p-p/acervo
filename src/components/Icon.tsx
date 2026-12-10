@@ -1,5 +1,5 @@
-// Iconografía SVG propia, centralizada. Trazo con currentColor para heredar el color del
-// texto. Cuadrícula de 24x24, trazo de 1,75.
+// Own, centralized SVG iconography. Stroke with currentColor to inherit the
+// text color. 24x24 grid, stroke of 1.75.
 
 export type IconName =
   | "logo"
@@ -117,7 +117,7 @@ interface Props {
   name: IconName;
   size?: number;
   className?: string;
-  /** Texto accesible; sin él, el ícono es decorativo. */
+  /** Accessible text; without it, the icon is decorative. */
   label?: string;
 }
 

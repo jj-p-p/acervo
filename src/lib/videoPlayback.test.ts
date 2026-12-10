@@ -1,4 +1,4 @@
-// Pruebas del estado del reproductor de video (ADR-0021).
+// Tests of the video player state (ADR-0021).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ const pb = (mode: VideoPlayback["mode"], proxy: ProxyStatus, reason: string | nu
 
 test("un video directo reproduce el original salvo que ya exista la copia", () => {
   assert.deepEqual(fromPlayback(pb("direct", st("none"))), { kind: "play", source: "original" });
-  // Una copia hecha antes (porque el original falló) se prefiere.
+  // A copy made earlier (because the original failed) is preferred.
   assert.deepEqual(fromPlayback(pb("direct", st("ready", 1))), { kind: "play", source: "proxy" });
   assert.equal(needsPrepare(pb("direct", st("none"))), false);
 });
@@ -26,7 +26,7 @@ test("un video que necesita copia la pide, la espera o la reproduce", () => {
   assert.deepEqual(fromPlayback(running), { kind: "converting", progress: 0.3, reason: null });
 
   assert.deepEqual(fromPlayback(pb("proxy", st("ready", 1))), { kind: "play", source: "proxy" });
-  // Un fallo anterior se reintenta al abrirlo de nuevo.
+  // A previous failure is retried when opening again.
   assert.equal(needsPrepare(pb("proxy", st("failed", 0, "x"))), true);
 });
 
@@ -41,14 +41,14 @@ test("el avance actualiza la conversión y termina en reproducción o en error",
   let v = fromPlayback(pb("proxy", st("none"), "AVI"));
   v = onStatus(v, st("running", 0.5));
   assert.deepEqual(v, { kind: "converting", progress: 0.5, reason: "AVI" });
-  // Avance desconocido (sin duración).
+  // Unknown progress (no duration).
   assert.deepEqual(onStatus(v, st("running", -1)), { kind: "converting", progress: null, reason: "AVI" });
   assert.deepEqual(onStatus(v, st("ready", 1)), { kind: "play", source: "proxy" });
   assert.deepEqual(onStatus(v, st("failed", 0, "no se pudo preparar una copia compatible: dañado")), {
     kind: "failed",
     message: "No se pudo preparar una copia compatible: dañado.",
   });
-  // Un aviso tardío no interrumpe lo que ya se reproduce.
+  // A late notice does not interrupt what is already playing.
   const playing = { kind: "play", source: "original" } as const;
   assert.equal(onStatus(playing, st("failed", 0, "x")), playing);
 });

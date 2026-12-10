@@ -1,9 +1,9 @@
-// Interfaz del backend tal como la ve la UI. La implementación real (`tauri.ts`) llama a
-// `invoke(<comando>, args)` con los nombres de comando de abajo; `mock.ts` es una
-// implementación en memoria para desarrollar en el navegador y para pruebas.
+// Backend interface as the UI sees it. The real implementation (`tauri.ts`) calls
+// `invoke(<command>, args)` with the command names below; `mock.ts` is an
+// in-memory implementation for developing in the browser and for tests.
 //
-// CONTRATO con src-tauri: el nombre de cada comando Tauri es el indicado en el comentario y
-// los argumentos se pasan como objeto con las claves indicadas (camelCase).
+// CONTRACT with src-tauri: the name of each Tauri command is the one given in the comment and
+// the arguments are passed as an object with the given keys (camelCase).
 
 import type {
   AdjustPreview,
@@ -51,13 +51,13 @@ export interface Backend {
   appState(): Promise<AppState>;
   // library_open { path }
   libraryOpen(path: string): Promise<LibraryInfo>;
-  // library_create { path }  (la carpeta debe estar vacía o no existir)
+  // library_create { path }  (the folder must be empty or not exist)
   libraryCreate(path: string): Promise<LibraryInfo>;
   // library_close {}
   libraryClose(): Promise<void>;
-  // pick_folder { title }  -> ruta o null (diálogo nativo)
+  // pick_folder { title }  -> path or null (native dialog)
   pickFolder(title: string): Promise<string | null>;
-  // pick_folders { title } -> rutas (selección múltiple)
+  // pick_folders { title } -> paths (multiple selection)
   pickFolders(title: string): Promise<string[]>;
 
   // settings_get {} / settings_set { settings }
@@ -66,7 +66,7 @@ export interface Backend {
 
   // media_query { query }
   mediaQuery(query: MediaQuery): Promise<QueryResult>;
-  // media_timeline { query }  (ignora offset/limit)
+  // media_timeline { query }  (ignores offset/limit)
   mediaTimeline(query: MediaQuery): Promise<MonthBucket[]>;
   // media_facets {}
   mediaFacets(): Promise<Facets>;
@@ -76,25 +76,25 @@ export interface Backend {
   itemsUpdate(ids: number[], patch: ItemPatch): Promise<void>;
   // items_adjust_date { ids, adjustment }
   itemsAdjustDate(ids: number[], adjustment: DateAdjustment): Promise<AdjustReport>;
-  // items_adjust_preview { ids, adjustment }  (fecha actual y nueva, sin tocar nada)
+  // items_adjust_preview { ids, adjustment }  (current and new date, touching nothing)
   itemsAdjustPreview(ids: number[], adjustment: DateAdjustment): Promise<AdjustPreview[]>;
-  // item_reveal { id }  (abre el Explorador con el archivo seleccionado)
+  // item_reveal { id }  (opens Explorer with the file selected)
   itemReveal(id: number): Promise<void>;
-  // item_open_external { id }  (abre con la app predeterminada del sistema)
+  // item_open_external { id }  (opens with the system's default app)
   itemOpenExternal(id: number): Promise<void>;
-  // video_playback { id }  (cómo reproducirlo; sondea el archivo la primera vez. ADR-0021)
+  // video_playback { id }  (how to play it; probes the file the first time. ADR-0021)
   videoPlayback(id: number): Promise<VideoPlayback>;
-  // video_prepare { id }  (empieza la copia compatible si hace falta; idempotente)
+  // video_prepare { id }  (starts the compatible copy if needed; idempotent)
   videoPrepare(id: number): Promise<ProxyStatus>;
   // video_status { id } / video_cancel { id }
   videoStatus(id: number): Promise<ProxyStatus>;
   videoCancel(id: number): Promise<void>;
-  // video_enhance_caps {}  (qué puede hacer este equipo para mejorar videos; ADR-0022)
+  // video_enhance_caps {}  (what this machine can do to enhance videos; ADR-0022)
   videoEnhanceCaps(): Promise<EnhanceCaps>;
-  // video_enhance_preview { ids, options }  (qué se hará con cada video; sondea cada archivo)
+  // video_enhance_preview { ids, options }  (what will be done to each video; probes each file)
   videoEnhancePreview(ids: number[], options: EnhanceOptions): Promise<EnhancePreview>;
-  // video_enhance { ids, options }  -> emite `job-progress` con job "enhance". Genera la versión
-  // mejorada de cada video, de a uno, como versión de su original (deshacible desde el Historial).
+  // video_enhance { ids, options }  -> emits `job-progress` with job "enhance". Generates the enhanced
+  // version of each video, one at a time, as a version of its original (undoable from the History).
   videoEnhance(ids: number[], options: EnhanceOptions): Promise<EnhanceReport>;
   // tags_list {}
   tagsList(): Promise<{ id: number; name: string; count: number }[]>;
@@ -102,15 +102,15 @@ export interface Backend {
   tagRename(id: number, name: string): Promise<void>;
   tagDelete(id: number): Promise<void>;
 
-  // import_analyze { sources, mode }  -> emite `job-progress` con job "analyze"
+  // import_analyze { sources, mode }  -> emits `job-progress` with job "analyze"
   importAnalyze(sources: string[], mode: ImportMode): Promise<PlanView>;
-  // import_cancel {}  (cancela el análisis, la ejecución o Eliminar clones en curso)
+  // import_cancel {}  (cancels the analysis, execution or Delete clones in progress)
   importCancel(): Promise<void>;
-  // job_pause {} / job_resume {}  (pausa o reanuda el trabajo largo en curso entre archivos;
-  // el avance vuelve a emitirse con `paused`. ADR-0017)
+  // job_pause {} / job_resume {}  (pauses or resumes the long job in progress between files;
+  // progress is emitted again with `paused`. ADR-0017)
   jobPause(): Promise<void>;
   jobResume(): Promise<void>;
-  // logs_open_folder {}  (abre en el Explorador la carpeta de registros de actividad)
+  // logs_open_folder {}  (opens the activity logs folder in Explorer)
   logsOpenFolder(): Promise<void>;
   // import_plan_view {}
   importPlanView(): Promise<PlanView>;
@@ -118,70 +118,70 @@ export interface Backend {
   importPlanRows(section: PlanSection, offset: number, limit: number): Promise<{ total: number; rows: PlanRow[] }>;
   // import_near_groups {}
   importNearGroups(): Promise<NearGroupView[]>;
-  // import_set_near_decision { groupId, discard }  (índices a descartar dentro del grupo)
+  // import_set_near_decision { groupId, discard }  (indexes to discard within the group)
   importSetNearDecision(groupId: number, discard: number[]): Promise<PlanView>;
-  // import_clone_families { offset, limit, reason }  (familias con al menos un clon, ADR-0015;
-  // con `reason`, solo las que tienen un clon de esa clase, para que total y páginas coincidan)
+  // import_clone_families { offset, limit, reason }  (families with at least one clone, ADR-0015;
+  // with `reason`, only those with a clone of that class, so total and pages match)
   importCloneFamilies(
     offset: number,
     limit: number,
     reason: import("../lib/clones.ts").CloneReason | null,
   ): Promise<{ total: number; families: CloneFamily[] }>;
-  // import_set_retention { policy }  (política de conservación de esta importación)
+  // import_set_retention { policy }  (retention policy of this import)
   importSetRetention(policy: RetentionPolicy): Promise<PlanView>;
-  // import_set_member_kept { index, kept }  (decisión manual por versión; null = volver a la
-  // política). El backend nunca deja una familia sin versiones conservadas.
+  // import_set_member_kept { index, kept }  (manual decision per version; null = go back to the
+  // policy). The backend never leaves a family without kept versions.
   importSetMemberKept(index: number, kept: boolean | null): Promise<PlanView>;
-  // import_set_master { familyId, index }  (elige a mano el maestro de la familia)
+  // import_set_master { familyId, index }  (manually chooses the family's master)
   importSetMaster(familyId: number, index: number): Promise<PlanView>;
   // import_set_excluded_dirs { dirs }
   importSetExcludedDirs(dirs: string[]): Promise<PlanView>;
-  // import_execute {}  -> emite `job-progress` con job "execute"
+  // import_execute {}  -> emits `job-progress` with job "execute"
   importExecute(): Promise<ImportReport>;
-  // import_discard {}  (olvida el plan en memoria)
+  // import_discard {}  (forgets the in-memory plan)
   importDiscard(): Promise<void>;
 
   // batches_list {}
   batchesList(): Promise<BatchInfo[]>;
-  // batch_undo { id }  -> emite `job-progress` con job "undo"
+  // batch_undo { id }  -> emits `job-progress` with job "undo"
   batchUndo(id: number): Promise<UndoReport>;
 
   // release_overview { importBatchId }  (ADR-0014)
   releaseOverview(importBatchId: number): Promise<ReleaseOverview>;
-  // release_groups { importBatchId, class, offset, limit }: clones agrupados por el maestro que
-  // se conserva; `offset`, `limit` y `total` cuentan grupos, `clones` es el total de clones.
+  // release_groups { importBatchId, class, offset, limit }: clones grouped by the master that
+  // is kept; `offset`, `limit` and `total` count groups, `clones` is the total of clones.
   releaseGroups(
     importBatchId: number,
     cls: ReleaseClass,
     offset: number,
     limit: number,
   ): Promise<{ total: number; clones: number; groups: ReleaseGroup[] }>;
-  // release_pending {}  (lotes de liberación con archivos preparados sin eliminar o ya
-  // eliminados, del más nuevo al más viejo; solo lee el diario)
+  // release_pending {}  (release batches with staged files not deleted or already
+  // deleted, from newest to oldest; it only reads the journal)
   releasePending(): Promise<ReleasePending[]>;
-  // release_stage { importBatchId, classes }  -> emite `job-progress` con job "release".
-  // Compara byte a byte y traslada a "<disco>\Acervo - clones por eliminar\<lote>". Deshacible
-  // con batch_undo(releaseBatchId).
+  // release_stage { importBatchId, classes }  -> emits `job-progress` with job "release".
+  // Compares byte by byte and moves to "<disk>\Acervo - clones por eliminar\<batch>". Undoable
+  // with batch_undo(releaseBatchId).
   releaseStage(importBatchId: number, classes: ReleaseClass[]): Promise<ReleaseReport>;
-  // release_delete { releaseBatchId, confirmCount }  -> emite `job-progress` con job "release".
-  // Vuelve a comparar byte a byte y elimina definitivamente. confirmCount = cantidad que el
-  // usuario escribió; si no coincide con lo preparado, no elimina nada.
+  // release_delete { releaseBatchId, confirmCount }  -> emits `job-progress` with job "release".
+  // Compares byte by byte again and permanently deletes. confirmCount = the count the
+  // user typed; if it does not match what was staged, nothing is deleted.
   releaseDelete(releaseBatchId: number, confirmCount: number): Promise<ReleaseReport>;
 
-  // library_verify {}  -> emite `job-progress` con job "verify" (ADR-0019). Relee cada archivo de
-  // la biblioteca sin la caché del sistema y lo compara con la base. Solo lee: no cambia nada.
-  // Se pausa con job_pause y se cancela con import_cancel.
+  // library_verify {}  -> emits `job-progress` with job "verify" (ADR-0019). Rereads each file of
+  // the library without the system cache and compares it with the database. Read-only: it changes nothing.
+  // It is paused with job_pause and cancelled with import_cancel.
   libraryVerify(): Promise<VerifyReport>;
 
   // people_list {}
   peopleList(): Promise<Person[]>;
-  // person_create { name }  -> id (error si ya existe una persona con ese nombre)
+  // person_create { name }  -> id (error if a person with that name already exists)
   personCreate(name: string): Promise<number>;
-  // face_clusters { offset, limit }  (grupos de caras sin persona, de mayor a menor)
+  // face_clusters { offset, limit }  (groups of faces without a person, from largest to smallest)
   faceClusters(offset: number, limit: number): Promise<{ total: number; clusters: Cluster[] }>;
-  // cluster_assign { clusterId, personId, newName }  (uno de los dos) -> id de la persona
+  // cluster_assign { clusterId, personId, newName }  (one of the two) -> the person's id
   clusterAssign(clusterId: number, personId: number | null, newName: string | null): Promise<number>;
-  // cluster_dismiss { clusterId }  (no son caras de interés: se ocultan)
+  // cluster_dismiss { clusterId }  (they are not faces of interest: they are hidden)
   clusterDismiss(clusterId: number): Promise<void>;
   // person_rename { id, name } / person_merge { from, into } / person_delete { id }
   personRename(id: number, name: string): Promise<void>;
@@ -193,27 +193,27 @@ export interface Backend {
   personSuggestions(id: number, limit: number): Promise<FaceRef[]>;
   // faces_assign { faceIds, personId }  (personId null = quitar persona)
   facesAssign(faceIds: number[], personId: number | null): Promise<void>;
-  // faces_reject { faceIds, personId }  (no es esta persona: deja de sugerirse)
+  // faces_reject { faceIds, personId }  (this is not that person: it stops being suggested)
   facesReject(faceIds: number[], personId: number): Promise<void>;
   // faces_status {} / faces_set_paused { paused }
   facesStatus(): Promise<FacesStatus>;
   facesSetPaused(paused: boolean): Promise<void>;
 
-  // Suscripción al evento `job-progress`. Devuelve la función para desuscribirse.
+  // Subscription to the `job-progress` event. Returns the function to unsubscribe.
   onProgress(cb: (p: import("./types").JobProgress) => void): Promise<() => void>;
-  // Suscripción al evento `job-log` (registro de actividad por lotes).
+  // Subscription to the `job-log` event (batched activity log).
   onLog(cb: (b: import("./types").LogBatch) => void): Promise<() => void>;
 }
 
-/** URL de miniatura por hash de contenido (sirve también para el plan de importación). */
+/** Thumbnail URL by content hash (also serves the import plan). */
 export const thumbUrl = (hash: string) => `http://acervo.localhost/thumb/${hash}`;
-/** Vista previa grande (JPEG 2048 px) de un ítem de la biblioteca. */
+/** Large preview (2048 px JPEG) of a library item. */
 export const previewUrl = (id: number) => `http://acervo.localhost/preview/${id}`;
-// Resolución completa, para el zoom del visor.
+// Full resolution, for the viewer's zoom.
 export const fullUrl = (id: number) => `http://acervo.localhost/full/${id}`;
-/** Archivo de video original con soporte de Range. */
+/** Original video file with Range support. */
 export const videoUrl = (id: number) => `http://acervo.localhost/video/${id}`;
-/** Copia compatible (H.264 + AAC en MP4) de un video, con soporte de Range (ADR-0021). */
+/** Compatible copy (H.264 + AAC in MP4) of a video, with Range support (ADR-0021). */
 export const proxyUrl = (id: number) => `http://acervo.localhost/proxy/${id}`;
-/** Recorte de una cara (JPEG 160 px). */
+/** Crop of a face (160 px JPEG). */
 export const faceUrl = (id: number) => `http://acervo.localhost/face/${id}`;

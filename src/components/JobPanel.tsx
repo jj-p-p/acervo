@@ -1,5 +1,5 @@
-// Controles y registro de un trabajo largo (ADR-0017): Pausar/Reanudar junto a Cancelar, y el
-// panel "Registro" con lo que el trabajo va haciendo.
+// Controls and log of a long job (ADR-0017): Pause/Resume next to Cancel, and the
+// "Registro" panel with what the job is doing.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { JobProgress, LogLine } from "../api/types.ts";
@@ -11,16 +11,16 @@ import { Icon } from "./Icon.tsx";
 import { Dialog } from "./ui.tsx";
 
 /**
- * Pausar/Reanudar y Cancelar. `paused` viene del último avance (el backend lo vuelve a emitir
- * al pausar); mientras llega, se muestra el estado pedido. Tras un minuto de trabajo, Cancelar
- * pide confirmación explicando qué queda hecho; el foco queda en "Seguir trabajando".
+ * Pause/Resume and Cancel. `paused` comes from the last progress (the backend emits it again
+ * on pause); while it arrives, the requested state is shown. After a minute of work, Cancel
+ * asks for confirmation explaining what remains done; focus stays on "Seguir trabajando".
  */
 export function JobControls({ progress, onCancel, cancelLabel = "Cancelar" }: { progress: JobProgress | null; onCancel: () => void; cancelLabel?: string }) {
   const { backend } = useApp();
   const call = useCall();
   const [requested, setRequested] = useState<boolean | null>(null);
   const reported = progress?.paused ?? false;
-  // Cuando el backend confirma el estado pedido, manda de nuevo lo que informa.
+  // When the backend confirms the requested state, what it reports rules again.
   useEffect(() => {
     if (requested !== null && requested === reported) setRequested(null);
   }, [requested, reported]);
@@ -77,9 +77,9 @@ export function JobControls({ progress, onCancel, cancelLabel = "Cancelar" }: { 
 }
 
 /**
- * Suscripción al registro de actividad de los trabajos indicados. Conviene llamarlo en la vista
- * que lanza el trabajo (siempre montada) para no perder las primeras líneas; `clear` lo vacía
- * al empezar un trabajo nuevo.
+ * Subscription to the activity log of the given jobs. It is best to call it in the view
+ * that launches the job (always mounted) so as not to lose the first lines; `clear` empties it
+ * when starting a new job.
  */
 export function useActivityLog(jobs: JobProgress["job"][]): { lines: LogLine[]; clear: () => void } {
   const { backend } = useApp();
@@ -105,7 +105,7 @@ export function useActivityLog(jobs: JobProgress["job"][]): { lines: LogLine[]; 
   return { lines, clear: () => setLines([]) };
 }
 
-/** Panel plegable "Registro": lo más nuevo al final, sigue el final salvo que subas a leer. */
+/** Collapsible "Registro" panel: newest at the end, it follows the end unless you scroll up to read. */
 export function ActivityLog({ lines }: { lines: LogLine[] }) {
   const { backend } = useApp();
   const call = useCall();

@@ -1,5 +1,5 @@
-// Revisión del plan de importación: resumen, espacio, carpetas, secciones paginadas,
-// parecidas lado a lado y confirmación.
+// Import plan review: summary, space, folders, paged sections,
+// look-alikes side by side and confirmation.
 
 import { useEffect, useState } from "react";
 import type { NearGroupView, PlanRow, PlanSection, PlanView } from "../../api/types.ts";
@@ -25,7 +25,7 @@ import { basename, dateSourceLabel, formatBytes, formatCapture, formatCount, kin
 import { Stat } from "./ImportView.tsx";
 
 const PAGE = 100;
-/** Grupos de parecidas por página. */
+/** Groups of look-alikes per page. */
 const NEAR_PAGE = 40;
 
 interface Props {
@@ -186,7 +186,7 @@ export function PlanReview({ state, onPlan, onConfirmMove, onExecute, onDiscard 
         </div>
       </div>
 
-      {/* Barra fija: el resumen, la confirmación y el botón siempre a la vista. */}
+      {/* Fixed bar: the summary, the confirmation and the button always in view. */}
       <div className="confirm-bar" role="region" aria-label="Confirmar la importación">
         <span className="confirm-summary">{confirmSummary(sum, formatBytes(sum.toImportBytes), formatCount)}</span>
         <span className="spacer" />
@@ -340,7 +340,7 @@ function NearGroups({ onPlan }: { onPlan: (p: PlanView) => void }) {
     const plan = await call(() => backend.importSetNearDecision(g.id, discard));
     if (plan) {
       onPlan(plan);
-      // Solo cambió este grupo: se actualiza aquí, sin volver a pedir miles de grupos.
+      // Only this group changed: it is updated here, without asking again for thousands of groups.
       setGroups((all) => (all ? applyNearDecision(all, g.id, discard) : all));
     }
   };

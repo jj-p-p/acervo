@@ -1,4 +1,4 @@
-// Campo de etiquetas con autocompletado de las existentes.
+// Tag field with autocomplete of the existing ones.
 
 import { useEffect, useState } from "react";
 import { useApp } from "../context.tsx";

@@ -21,7 +21,7 @@ import {
 const preset = (id: PresetId) => PRESETS.find((p) => p.id === id)!.policy;
 const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
 
-// Ejemplo: 0 RAW, 1 JPG gemelo, 2 export del RAW (más grande), 3 export del JPG.
+// Example: 0 RAW, 1 twin JPG, 2 export of the RAW (larger), 3 export of the JPG.
 test("los cinco ajustes rápidos sobre la familia de ejemplo", () => {
   const cases: [PresetId, number, number[]][] = [
     ["best", 0, [0]],
@@ -42,12 +42,12 @@ test("sin RAW, el maestro es el JPG; sin JPG, la mejor exportación", () => {
   const noRaw = EXAMPLE_FAMILY.filter((m) => m.kind !== "raw");
   assert.equal(evaluate(preset("best"), noRaw)!.master, 1);
   const onlyExports = EXAMPLE_FAMILY.filter((m) => m.kind === "export");
-  // Dentro del tipo gana la de más píxeles.
+  // Within the kind, the one with the most pixels wins.
   assert.equal(evaluate(preset("best"), onlyExports)!.master, 2);
-  // "Solo el JPG" sin JPG: la exportación (siguiente en su prioridad), no el RAW.
+  // "Solo el JPG" without a JPG: the export (next in its priority), not the RAW.
   const rawAndExports = EXAMPLE_FAMILY.filter((m) => m.kind !== "camera_jpeg");
   assert.equal(evaluate(preset("jpeg_only"), rawAndExports)!.master, 2);
-  // Solo RAW: aunque la regla del RAW sea "never", el maestro se conserva.
+  // RAW only: even if the RAW rule is "never", the master is kept.
   const onlyRaw = EXAMPLE_FAMILY.filter((m) => m.kind === "raw");
   assert.deepEqual(evaluate(preset("jpeg_only"), onlyRaw)!.kept, [0]);
 });
@@ -72,20 +72,20 @@ test("max_extras limita las versiones extra en orden de prioridad y calidad", ()
   const extras = (max: number | null) => evaluate(setMaxExtras(preset("best_plus_one"), max), EXAMPLE_FAMILY)!.kept;
   assert.deepEqual(extras(0), [0]);
   assert.deepEqual(extras(1), [0, 1]);
-  // Entre exportaciones gana la de más píxeles (2 antes que 3).
+  // Among exports the one with the most pixels wins (2 before 3).
   assert.deepEqual(extras(2), [0, 1, 2]);
   assert.deepEqual(extras(3), [0, 1, 2, 3]);
   assert.deepEqual(extras(null), [0, 1, 2, 3]);
 });
 
 test("los 'always' cuentan en el total de extras", () => {
-  // JPG siempre; exportaciones como extra; máximo 1: el JPG ya ocupa el cupo.
+  // JPG always; exports as extra; maximum 1: the JPG already takes the quota.
   let p = setRule(setRule(preset("best"), "camera_jpeg", "always"), "export", "as_extra");
   p = setMaxExtras(p, 1);
   assert.deepEqual(sorted(evaluate(p, EXAMPLE_FAMILY)!.kept), [0, 1]);
   p = setMaxExtras(p, 2);
   assert.deepEqual(sorted(evaluate(p, EXAMPLE_FAMILY)!.kept), [0, 1, 2]);
-  // Con máximo 0, un 'always' se conserva igual.
+  // With maximum 0, an 'always' is kept anyway.
   p = setMaxExtras(p, 0);
   assert.deepEqual(sorted(evaluate(p, EXAMPLE_FAMILY)!.kept), [0, 1]);
 });
@@ -101,7 +101,7 @@ test("maestro elegido a mano", () => {
   const e = evaluate(preset("raw_and_jpeg"), EXAMPLE_FAMILY, 3)!;
   assert.equal(e.master, 3);
   assert.deepEqual(sorted(e.kept), [0, 1, 3]);
-  // Un índice que no existe se ignora.
+  // A nonexistent index is ignored.
   assert.equal(evaluate(preset("best"), EXAMPLE_FAMILY, 99)!.master, 0);
 });
 
@@ -153,7 +153,7 @@ test("edición: mover, colocar, máximos y validez", () => {
   for (const x of PRESETS) assert.equal(isValidPolicy(x.policy), true);
 });
 
-// Paridad con Rust: crates/acervo-core/src/plan/tests/families.rs lee el mismo archivo.
+// Parity with Rust: crates/acervo-core/src/plan/tests/families.rs reads the same file.
 test("casos compartidos con el plan de Rust", async () => {
   const { readFileSync } = await import("node:fs");
   const cases = JSON.parse(readFileSync(new URL("./retention-cases.json", import.meta.url), "utf8")) as {

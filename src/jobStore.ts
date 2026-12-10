@@ -1,15 +1,15 @@
-// Trabajo largo en curso, visible desde toda la app (indicador de la barra lateral, título de
-// la ventana, "Cambiar de biblioteca" deshabilitado). Vive fuera de React para sobrevivir a que
-// la pantalla que lanzó el trabajo se desmonte al cambiar de pestaña.
+// Long job in progress, visible from the whole app (sidebar indicator, window title,
+// "Cambiar de biblioteca" disabled). It lives outside React to survive the screen that launched the job
+// being unmounted when switching tabs.
 
 import { useSyncExternalStore } from "react";
 import type { JobProgress } from "./api/types.ts";
 import type { JobKind } from "./lib/jobs.ts";
 
 export interface JobsSnapshot {
-  /** Trabajo lanzado desde la interfaz y todavía sin terminar. */
+  /** Job launched from the interface and not yet finished. */
   running: { job: JobKind; startedAt: number } | null;
-  /** Último avance de ese trabajo. */
+  /** Last progress of that job. */
   progress: JobProgress | null;
 }
 
@@ -22,10 +22,10 @@ function set(next: JobsSnapshot) {
   for (const l of listeners) l();
 }
 
-/** Marca `job` en curso mientras `work` no termine (bien o mal) y devuelve su resultado. */
+/** Marks `job` as in progress until `work` finishes (well or badly) and returns its result. */
 export function trackJob<T>(job: JobKind, work: Promise<T>): Promise<T> {
-  // El backend admite un solo trabajo largo a la vez: si ya hay uno, este será rechazado y
-  // no debe tapar al que de verdad está corriendo.
+  // The backend allows only one long job at a time: if there is already one, this one will be rejected and
+  // must not cover the one that is really running.
   if (snap.running) return work;
   const mine = ++token;
   set({ running: { job, startedAt: Date.now() }, progress: null });
@@ -36,7 +36,7 @@ export function trackJob<T>(job: JobKind, work: Promise<T>): Promise<T> {
   return work;
 }
 
-/** Anota un avance si corresponde al trabajo en curso. */
+/** Notes a progress update if it belongs to the job in progress. */
 export function noteProgress(p: JobProgress) {
   if (snap.running?.job === p.job) set({ ...snap, progress: p });
 }

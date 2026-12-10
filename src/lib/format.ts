@@ -1,4 +1,4 @@
-// Formato de números, tamaños, duraciones y fechas para mostrar. Español neutro.
+// Formatting of numbers, sizes, durations and dates for display. Neutral Spanish.
 
 import { parseCivil } from "./datetime.ts";
 
@@ -9,14 +9,14 @@ export const MONTHS = [
 
 export const MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
 
-/** Separador de miles con punto, como se usa en español. */
+/** Thousands separator with a dot, as used in Spanish. */
 export function formatCount(n: number): string {
   const sign = n < 0 ? "-" : "";
   const s = String(Math.trunc(Math.abs(n)));
   return sign + s.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
-/** Bytes en unidades binarias con un decimal y coma decimal: "1,5 GB". */
+/** Bytes in binary units with one decimal and a decimal comma: "1,5 GB". */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -31,7 +31,7 @@ export function formatBytes(bytes: number): string {
   return `${txt.replace(".", ",")} ${units[i]}`;
 }
 
-/** Duración "m:ss" o "h:mm:ss". */
+/** Duration "m:ss" or "h:mm:ss". */
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "—";
   const total = Math.round(ms / 1000);
@@ -43,7 +43,7 @@ export function formatDuration(ms: number): string {
   return `${m}:${ss}`;
 }
 
-/** "12 de marzo de 2019, 18:42". Texto inválido se devuelve tal cual; null → "Sin fecha". */
+/** "12 de marzo de 2019, 18:42". Invalid text is returned as is; null → "Sin fecha". */
 export function formatCapture(text: string | null): string {
   if (text === null) return "Sin fecha";
   const c = parseCivil(text);
@@ -59,7 +59,7 @@ export function formatMonth(year: number, month: number): string {
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} de ${year}`;
 }
 
-/** Tiempo de exposición como "1/250 s" o "2 s". */
+/** Exposure time as "1/250 s" or "2 s". */
 export function formatExposure(text: string | null): string {
   return text === null ? "—" : `${text} s`;
 }
@@ -72,7 +72,7 @@ export function plural(n: number, one: string, many: string): string {
   return `${formatCount(n)} ${n === 1 ? one : many}`;
 }
 
-/** Nombre del archivo a partir de una ruta Windows o POSIX. */
+/** File name from a Windows or POSIX path. */
 export function basename(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
@@ -135,7 +135,7 @@ export function companionLabel(kind: string): string {
   return COMPANION_LABELS[kind] ?? kind;
 }
 
-/** Cámara legible: el modelo, precedido de la marca solo si el modelo no la trae ya. */
+/** Readable camera: the model, preceded by the make only if the model does not already include it. */
 export function cameraLabel(make: string | null, model: string | null): string {
   const mk = (make ?? "").trim();
   const md = (model ?? "").trim();
@@ -145,9 +145,9 @@ export function cameraLabel(make: string | null, model: string | null): string {
 }
 
 /**
- * Instante UTC del backend ("2026-10-27T21:24:10Z") en hora local con el mismo formato que
- * las fechas de captura. `offsetMinutes` es el de `Date.getTimezoneOffset()` (inyectable para
- * probar sin depender de la zona de la máquina).
+ * UTC instant from the backend ("2026-10-27T21:24:10Z") in local time with the same format as
+ * the capture dates. `offsetMinutes` is `Date.getTimezoneOffset()`'s (injectable to
+ * test without depending on the machine's zone).
  */
 export function formatInstant(iso: string, offsetMinutes = new Date(iso).getTimezoneOffset()): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/.exec(iso);
@@ -160,7 +160,7 @@ export function formatInstant(iso: string, offsetMinutes = new Date(iso).getTime
   );
 }
 
-/** Fecha local (año, mes 1-12, día, hora, minuto) de un instante en ms con el desfase dado. */
+/** Local date (year, month 1-12, day, hour, minute) of an instant in ms with the given offset. */
 function localParts(ms: number, offsetMinutes: number) {
   const d = new Date(ms - offsetMinutes * 60_000);
   return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
@@ -174,8 +174,8 @@ const BATCH_KIND: Record<"import" | "adjust" | "release" | "enhance", string> = 
 };
 
 /**
- * Título humano de un lote del historial: "Importación del 3 de octubre" (con el año si no es
- * el actual). Sin números internos. `nowMs` y `offsetMinutes` se inyectan para probar.
+ * Human title of a history batch: "Importación del 3 de octubre" (with the year if it is not
+ * the current one). No internal numbers. `nowMs` and `offsetMinutes` are injected to test.
  */
 export function batchTitle(
   kind: "import" | "adjust" | "release" | "enhance",
@@ -192,8 +192,8 @@ export function batchTitle(
 }
 
 /**
- * Hora estimada de fin: "Terminaría hacia las 23:40", "Terminaría mañana hacia las 03:10" o
- * "Terminaría el 3 de noviembre hacia las 10:00". null si no hay estimación.
+ * Estimated end time: "Terminaría hacia las 23:40", "Terminaría mañana hacia las 03:10" or
+ * "Terminaría el 3 de noviembre hacia las 10:00". null if there is no estimate.
  */
 export function finishText(nowMs: number, remainingSeconds: number | null, offsetMinutes = new Date(nowMs).getTimezoneOffset()): string | null {
   if (remainingSeconds === null || !Number.isFinite(remainingSeconds) || remainingSeconds < 0) return null;

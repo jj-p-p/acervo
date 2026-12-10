@@ -1,6 +1,6 @@
-// Verificar biblioteca (ADR-0019): relee cada archivo y lo compara con lo importado. Solo lee.
-// El estado vive fuera del componente: si cambias de pestaña mientras verifica, al volver se
-// ve el avance o el resultado, no el botón de empezar.
+// Verify library (ADR-0019): rereads each file and compares it with what was imported. Read-only.
+// The state lives outside the component: if you switch tabs while it verifies, on returning you
+// see the progress or the result, not the start button.
 
 import { useSyncExternalStore } from "react";
 import type { Backend } from "../api/backend.ts";
@@ -21,7 +21,7 @@ import {
   type LastVerify,
 } from "../lib/verify.ts";
 
-/** Cuántos problemas de cada tipo se listan; el resto queda en el registro. */
+/** How many problems of each kind are listed; the rest stays in the log. */
 const SHOWN = 200;
 
 interface VerifyState {
@@ -58,7 +58,7 @@ async function runVerify(backend: Backend) {
     try {
       window.localStorage.setItem(LAST_VERIFY_KEY, JSON.stringify(last));
     } catch {
-      // Sin almacenamiento solo se pierde el resumen de la próxima sesión.
+      // Without storage only the summary of the next session is lost.
     }
     set({ result: r, last });
   } catch (e) {

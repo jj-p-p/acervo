@@ -10,7 +10,7 @@ import {
   selectedCount,
 } from "./selection.ts";
 
-// Ítem en el índice i tiene id 100 + i; los índices 5 y 6 no están cargados.
+// Item at index i has id 100 + i; indexes 5 and 6 are not loaded.
 const idAt = (i: number) => (i === 5 || i === 6 ? undefined : 100 + i);
 const click = (index: number, ctrl = false, shift = false) => ({ index, id: 100 + index, ctrl, shift });
 

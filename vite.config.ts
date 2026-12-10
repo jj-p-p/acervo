@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// Puerto fijo para que `tauri dev` (devUrl) lo encuentre siempre.
+// Fixed port so that `tauri dev` (devUrl) always finds it.
 export default defineConfig(() => ({
   plugins: [react()],
   clearScreen: false,
@@ -13,7 +13,7 @@ export default defineConfig(() => ({
   },
   build: {
     target: "es2022",
-    // Sin source maps en el instalador.
+    // No source maps in the installer.
     sourcemap: false,
   },
 }));

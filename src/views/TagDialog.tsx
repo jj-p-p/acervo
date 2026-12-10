@@ -1,4 +1,4 @@
-// Etiquetar varios ítems a la vez.
+// Tag several items at once.
 
 import { useState } from "react";
 import { useApp, useCall } from "../context.tsx";

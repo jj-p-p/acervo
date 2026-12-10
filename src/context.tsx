@@ -1,5 +1,5 @@
-// Contexto global: backend, avisos (toasts) y utilidades para llamar al backend mostrando
-// los errores de forma útil.
+// Global context: backend, notices (toasts) and utilities to call the backend showing
+// errors in a useful way.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Backend } from "./api/backend.ts";
@@ -24,7 +24,7 @@ export function useApp(): Ctx {
   return c;
 }
 
-/** Texto legible de un error que vino del backend (Tauri entrega strings) o de JS. */
+/** Readable text of an error that came from the backend (Tauri delivers strings) or from JS. */
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;
@@ -40,7 +40,7 @@ export function AppProvider({ backend, children }: { backend: Backend; children:
     setToasts((t) => [...t.slice(-3), { id, kind, text }]);
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "error" ? 9000 : 4000);
   }, []);
-  // Una promesa rechazada que nadie atendió no queda en silencio (ADR-0024).
+  // A rejected promise nobody handled is not left silent (ADR-0024).
   useEffect(() => {
     const onRejection = (e: PromiseRejectionEvent) => {
       console.error("Promesa rechazada sin atender", e.reason);
@@ -72,7 +72,7 @@ export function AppProvider({ backend, children }: { backend: Backend; children:
   );
 }
 
-/** Ejecuta una llamada al backend y muestra el error como aviso. Devuelve undefined si falló. */
+/** Runs a backend call and shows the error as a notice. Returns undefined if it failed. */
 export function useCall() {
   const { toast } = useApp();
   return useCallback(

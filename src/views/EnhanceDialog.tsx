@@ -1,6 +1,6 @@
-// Mejorar la calidad de videos (ADR-0022): opciones, qué se hará con cada video (desentrelazar,
-// superresolución RTX o no, tamaño de salida, tamaño estimado) y el trabajo con su avance, pausa,
-// cancelación y registro. Cada resultado queda como versión "mejorada" de su original.
+// Improve video quality (ADR-0022): options, what will be done to each video (deinterlace,
+// RTX super resolution or not, output size, estimated size) and the job with its progress, pause,
+// cancellation and log. Each result is left as an "mejorada" version of its original.
 
 import { useEffect, useState } from "react";
 import type { EnhanceDenoise, EnhanceOptions, EnhancePreview, EnhanceReport, EnhanceSize, JobProgress } from "../api/types.ts";
@@ -10,15 +10,15 @@ import { ActivityLog, JobControls, useActivityLog } from "../components/JobPanel
 import { capsText, DEFAULT_OPTIONS, planText, previewTotals, reportSummary, SIZE_LABELS } from "../lib/enhance.ts";
 import { formatBytes, formatCount, plural } from "../lib/format.ts";
 
-/** Videos que se revisan para la vista previa (cada uno se abre para sondearlo). */
+/** Videos reviewed for the preview (each one is opened to probe it). */
 const PREVIEW_LIMIT = 40;
-/** Filas de la vista previa que se muestran. */
+/** Preview rows that are shown. */
 const SHOWN = 8;
 
 interface Props {
   ids: number[];
   onClose: () => void;
-  /** Al cerrar después de mejorar (con el resultado). */
+  /** On closing after enhancing (with the result). */
   onDone: (report: EnhanceReport) => void;
 }
 

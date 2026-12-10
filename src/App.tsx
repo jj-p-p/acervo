@@ -1,4 +1,4 @@
-// Raíz de la interfaz: bienvenida si no hay biblioteca abierta; si no, barra lateral y vistas.
+// Root of the interface: welcome if there is no open library; otherwise, sidebar and views.
 
 import { useCallback, useEffect, useState } from "react";
 import type { AppState, RecoveryReport } from "./api/types.ts";
@@ -37,7 +37,7 @@ const NAV: { view: NavView; label: string; icon: IconName }[] = [
   { view: "settings", label: "Ajustes", icon: "settings" },
 ];
 
-/** Avance del trabajo en curso junto a su sección de la barra lateral. */
+/** Progress of the job in progress next to its sidebar section. */
 function JobBadge() {
   const { running, progress } = useJobs();
   const eta = useEta(progress);
@@ -62,7 +62,7 @@ export function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [route, setRoute] = useState<Route>({ view: "library" });
   const [shortcuts, setShortcuts] = useState(false);
-  // Último "Liberar espacio" abierto: se mantiene montado aunque se cambie de pestaña.
+  // Last "Liberar espacio" opened: it is kept mounted even if the tab is switched.
   const [release, setRelease] = useState<ReleaseTarget | null>(null);
   useEffect(() => {
     if (route.view === "release") {
@@ -70,10 +70,10 @@ export function App() {
       setRelease(target);
     }
   }, [route]);
-  // Cambia cuando la biblioteca cambió (importar, deshacer, liberar) para recargar vistas.
+  // Changes when the library changed (import, undo, release) to reload views.
   const [revision, setRevision] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // Lo que la recuperación encontró al abrir la biblioteca (ADR-0024).
+  // What recovery found when opening the library (ADR-0024).
   const [recovery, setRecovery] = useState<RecoveryReport | null>(null);
 
   const refresh = useCallback(async () => {
@@ -93,7 +93,7 @@ export function App() {
     );
   }, [backend, refresh]);
 
-  // Un solo oyente global del avance: alimenta el indicador de la barra lateral.
+  // A single global listener of progress: it feeds the sidebar indicator.
   useEffect(() => {
     let off: (() => void) | undefined;
     let alive = true;
@@ -104,7 +104,7 @@ export function App() {
     };
   }, [backend]);
 
-  // "?" muestra los atajos de teclado (salvo mientras se escribe).
+  // "?" shows the keyboard shortcuts (except while typing).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "?" && !e.ctrlKey && !e.altKey && !isTyping(e.target)) {

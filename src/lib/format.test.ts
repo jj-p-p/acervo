@@ -83,7 +83,7 @@ test("cámara sin repetir la marca", () => {
 });
 
 test("instantes UTC del backend en hora local", () => {
-  // Chile en invierno (UTC-4): getTimezoneOffset() = 240.
+  // Chile in winter (UTC-4): getTimezoneOffset() = 240.
   assert.equal(formatInstant("2026-07-01T02:30:00Z", 240), "30 de junio de 2026, 22:30");
   assert.equal(formatInstant("2026-10-27T21:24:10Z", 0), "27 de octubre de 2026, 21:24");
   assert.equal(formatInstant("no es fecha", 0), "no es fecha");
@@ -93,9 +93,9 @@ test("batchTitle nombra el lote por su fecha local, sin números internos", () =
   const now = Date.UTC(2026, 9, 29, 12, 0, 0);
   assert.equal(batchTitle("import", "2026-10-03T15:00:00Z", now, 0), "Importación del 3 de octubre");
   assert.equal(batchTitle("release", "2026-10-03T15:00:00Z", now, 0), "Liberación de espacio del 3 de octubre");
-  // Otro año: se agrega.
+  // Another year: it is added.
   assert.equal(batchTitle("adjust", "2025-12-31T10:00:00Z", now, 0), "Ajuste de fecha del 31 de diciembre de 2025");
-  // La hora local cambia el día (UTC-4 a las 02:30 UTC es el día anterior).
+  // The local time changes the day (UTC-4 at 02:30 UTC is the previous day).
   assert.equal(batchTitle("import", "2026-07-01T02:30:00Z", now, 240), "Importación del 30 de junio");
   assert.equal(batchTitle("import", "no es fecha", now, 0), "Importación");
 });
@@ -108,6 +108,6 @@ test("finishText da la hora de fin, con mañana o la fecha si cambia el día", (
   assert.equal(finishText(now, 0, 0), "Terminaría hacia las 21:10");
   assert.equal(finishText(now, null, 0), null);
   assert.equal(finishText(now, -5, 0), null);
-  // Desfase local: UTC-3 resta tres horas.
+  // Local offset: UTC-3 subtracts three hours.
   assert.equal(finishText(now, 30 * 60, 180), "Terminaría hacia las 18:40");
 });

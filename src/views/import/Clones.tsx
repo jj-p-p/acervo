@@ -1,5 +1,5 @@
-// Familias de versiones lado a lado (ADR-0015 y ADR-0016): el maestro destacado, qué se
-// conserva por la política, decisiones manuales por miembro y "Usar como maestro".
+// Version families side by side (ADR-0015 and ADR-0016): the master highlighted, what is
+// kept by the policy, manual decisions per member and "Usar como maestro".
 
 import { useCallback, useEffect, useState } from "react";
 import type { CloneFamily, FamilyMember, PlanSummary, PlanView } from "../../api/types.ts";
@@ -53,7 +53,7 @@ export function Clones({ summary, onPlan }: { summary: PlanSummary; onPlan: (p: 
     void load();
   }, [load, summary]);
 
-  /** Los rechazos del backend (familia vacía, etc.) se muestran dentro de la familia. */
+  /** The backend's rejections (empty family, etc.) are shown inside the family. */
   const act = async (familyId: number, fn: () => Promise<PlanView>) => {
     setBusy(true);
     setFamilyError(null);
@@ -136,7 +136,7 @@ export function Clones({ summary, onPlan }: { summary: PlanSummary; onPlan: (p: 
 interface MemberProps {
   m: FamilyMember;
   disabled: boolean;
-  /** Desmarcarlo dejaría la familia sin versiones. */
+  /** Unchecking it would leave the family without versions. */
   emptyGuard: boolean;
   onKept(kept: boolean | null): void;
   onMaster?: () => void;

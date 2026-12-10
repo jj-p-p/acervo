@@ -1,4 +1,4 @@
-// Ajustes: tema, reconocimiento de caras, hilos de importación y mantenimiento (verificar).
+// Settings: theme, face recognition, import threads and maintenance (verify).
 
 import { useEffect, useState } from "react";
 import type { FacesStatus, Settings } from "../api/types.ts";

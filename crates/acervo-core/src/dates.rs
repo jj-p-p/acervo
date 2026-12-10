@@ -149,7 +149,7 @@ fn time_at(b: &[u8], i: usize) -> Option<(u8, u8, u8)> {
 
 /// Reads the date (and time) of a file name, with or without extension. Recognizes, among
 /// others: `IMG_20190312_184207`, `PXL_20210101_123456789`, `20190312_184207`,
-/// `VID-20190312-WA0001`, `IMG-20190312-WA0001` (solo fecha), `Screenshot_2019-03-12-18-42-07`,
+/// `VID-20190312-WA0001`, `IMG-20190312-WA0001` (date only), `Screenshot_2019-03-12-18-42-07`,
 /// `WhatsApp Image 2019-03-12 at 18.42.07`, `Screen Shot 2019-03-12 at 6.42.07 PM`,
 /// `Captura de pantalla 2021-07-01 100000`. Returns the first valid date; if it has a valid
 /// time right after, it includes it.

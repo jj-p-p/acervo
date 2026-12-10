@@ -5,7 +5,7 @@
 //! - Track B (analysis and plan): `scan`, `dedupe`, `dates`, `naming`, `phash`, `plan`, `pipeline`.
 //! - Track C (persistence and execution): `db`, `library`, `query`, `execute`, `adjust`, `xmp`.
 //! - Track D (faces): `faces`.
-//! - Pista F (lugares): `geo`.
+//! - Track F (places): `geo`.
 
 pub mod model;
 pub mod platform;

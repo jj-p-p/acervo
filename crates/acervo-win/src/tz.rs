@@ -5,8 +5,8 @@
 use acervo_meta::DateTime;
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::System::Time::{
-    FileTimeToSystemTime, GetDynamicTimeZoneInformation, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx,
-    TzSpecificLocalTimeToSystemTimeEx, DYNAMIC_TIME_ZONE_INFORMATION,
+    EnumDynamicTimeZoneInformation, FileTimeToSystemTime, GetDynamicTimeZoneInformation, SystemTimeToFileTime,
+    SystemTimeToTzSpecificLocalTimeEx, TzSpecificLocalTimeToSystemTimeEx, DYNAMIC_TIME_ZONE_INFORMATION,
 };
 
 /// Seconds between 1601-01-01 (FILETIME epoch) and 1970-01-01.
@@ -43,23 +43,52 @@ fn to_dt(st: &SYSTEMTIME) -> DateTime {
     }
 }
 
-fn current_zone() -> DYNAMIC_TIME_ZONE_INFORMATION {
-    let mut tz = DYNAMIC_TIME_ZONE_INFORMATION::default();
-    // SAFETY: tz is a live, default-initialized struct of the size the API writes; the return code (the zone id) is not needed.
-    unsafe { GetDynamicTimeZoneInformation(&mut tz) };
-    tz
+/// A Windows time zone with the rules of every year it has (a dynamic zone).
+#[derive(Clone, Copy)]
+pub struct Zone(DYNAMIC_TIME_ZONE_INFORMATION);
+
+impl Zone {
+    /// The zone this machine is set to.
+    pub fn current() -> Zone {
+        let mut tz = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        // SAFETY: tz is a live, default-initialized struct of the size the API writes; the return code (the zone id) is not needed.
+        unsafe { GetDynamicTimeZoneInformation(&mut tz) };
+        Zone(tz)
+    }
+
+    /// The zone with this registry key name (e.g. `"Pacific SA Standard Time"`), whatever zone
+    /// the machine is set to. `None` if Windows does not know it.
+    pub fn by_key(key: &str) -> Option<Zone> {
+        for index in 0u32.. {
+            let mut tz = DYNAMIC_TIME_ZONE_INFORMATION::default();
+            // SAFETY: tz is a live, default-initialized struct of the size the API writes; a nonzero return
+            // (ERROR_NO_MORE_ITEMS or an error) ends the enumeration without reading tz.
+            if unsafe { EnumDynamicTimeZoneInformation(index, &mut tz) } != 0 {
+                return None;
+            }
+            let len = tz.TimeZoneKeyName.iter().position(|&c| c == 0).unwrap_or(tz.TimeZoneKeyName.len());
+            if String::from_utf16_lossy(&tz.TimeZoneKeyName[..len]) == key {
+                return Some(Zone(tz));
+            }
+        }
+        None
+    }
 }
 
-/// Local wall-clock time of the UTC instant `unix`. If Windows cannot convert (dates
-/// before 1601), it returns the UTC time as is.
+/// Local wall-clock time of the UTC instant `unix` in this machine's zone. If Windows cannot
+/// convert (dates before 1601), it returns the UTC time as is.
 pub fn utc_to_local(unix: i64) -> DateTime {
+    utc_to_local_in(&Zone::current(), unix)
+}
+
+/// [`utc_to_local`] in a given zone.
+pub fn utc_to_local_in(zone: &Zone, unix: i64) -> DateTime {
     let Some(utc) = unix_to_systemtime(unix) else {
         return DateTime::from_unix(unix);
     };
-    let tz = current_zone();
     let mut local = SYSTEMTIME::default();
-    // SAFETY: tz was filled by GetDynamicTimeZoneInformation and is passed as a shared reference; utc and local are live for the call.
-    if unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(&tz), &utc, &mut local) }.is_ok() {
+    // SAFETY: zone.0 is a complete DYNAMIC_TIME_ZONE_INFORMATION filled by Windows and passed as a shared reference; utc and local are live for the call.
+    if unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(&zone.0), &utc, &mut local) }.is_ok() {
         to_dt(&local)
     } else {
         DateTime::from_unix(unix)
@@ -68,6 +97,11 @@ pub fn utc_to_local(unix: i64) -> DateTime {
 
 /// Inverse of [`utc_to_local`] (for tests and for date adjustment).
 pub fn local_to_utc(dt: &DateTime) -> Option<i64> {
+    local_to_utc_in(&Zone::current(), dt)
+}
+
+/// [`local_to_utc`] in a given zone.
+pub fn local_to_utc_in(zone: &Zone, dt: &DateTime) -> Option<i64> {
     let local = SYSTEMTIME {
         wYear: dt.year as u16,
         wMonth: dt.month as u16,
@@ -78,9 +112,8 @@ pub fn local_to_utc(dt: &DateTime) -> Option<i64> {
         wSecond: dt.second as u16,
         wMilliseconds: 0,
     };
-    let tz = current_zone();
     let mut utc = SYSTEMTIME::default();
-    // SAFETY: tz was filled by GetDynamicTimeZoneInformation and is passed as a shared reference; local and utc are live for the call.
-    unsafe { TzSpecificLocalTimeToSystemTimeEx(Some(&tz), &local, &mut utc) }.ok()?;
+    // SAFETY: zone.0 is a complete DYNAMIC_TIME_ZONE_INFORMATION filled by Windows and passed as a shared reference; local and utc are live for the call.
+    unsafe { TzSpecificLocalTimeToSystemTimeEx(Some(&zone.0), &local, &mut utc) }.ok()?;
     systemtime_to_unix(&utc)
 }

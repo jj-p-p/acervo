@@ -1,7 +1,7 @@
 //! UTC → local time conversion with the time zone rules of this machine.
 
 use acervo_meta::DateTime;
-use acervo_win::tz::{local_to_utc, utc_to_local};
+use acervo_win::tz::{local_to_utc, local_to_utc_in, utc_to_local, utc_to_local_in, Zone};
 
 fn offset_minutes(unix: i64) -> i64 {
     (utc_to_local(unix).to_unix() - unix) / 60
@@ -43,20 +43,24 @@ fn far_past_falls_back_to_utc() {
 }
 
 #[test]
-fn historical_rules_for_chile_when_that_is_the_zone() {
-    // The user's machine is in "Pacific SA Standard Time" (mainland Chile). Chile
-    // kept daylight saving time all of 2015 (UTC−3 in July), whereas in 2019 the
-    // winter was UTC−4: with today's rules applied to everything, July 2015 would come out −4.
-    let zone = std::process::Command::new("tzutil").arg("/g").output().unwrap();
-    let zone = String::from_utf8_lossy(&zone.stdout).trim().to_string();
-    if zone != "Pacific SA Standard Time" {
-        eprintln!("zona {zone}: la comprobación histórica de Chile no aplica");
-        return;
-    }
+fn historical_rules_for_chile_on_any_machine() {
+    // Mainland Chile ("Pacific SA Standard Time") kept daylight saving time all of 2015 (UTC−3
+    // in July), whereas in 2019 the winter was UTC−4: with today's rules applied to everything,
+    // July 2015 would come out −4. The zone is asked for by name, so this runs on any machine.
+    let chile = Zone::by_key("Pacific SA Standard Time").expect("Windows knows the Chile zone");
     let at = |y, m| DateTime::new(y, m, 15, 12, 0, 0).unwrap().to_unix();
-    assert_eq!(offset_minutes(at(2015, 7)), -180);
-    assert_eq!(offset_minutes(at(2019, 7)), -240);
-    assert_eq!(offset_minutes(at(2019, 1)), -180);
+    let offset = |unix: i64| (utc_to_local_in(&chile, unix).to_unix() - unix) / 60;
+    assert_eq!(offset(at(2015, 7)), -180);
+    assert_eq!(offset(at(2019, 7)), -240);
+    assert_eq!(offset(at(2019, 1)), -180);
     // An a6000 video recorded on 12-03-2019 at 21:42:07 UTC is 18:42:07 local.
-    assert_eq!(utc_to_local(DateTime::new(2019, 3, 12, 21, 42, 7).unwrap().to_unix()).to_string(), "2019-03-12 18:42:07");
+    let video = DateTime::new(2019, 3, 12, 21, 42, 7).unwrap().to_unix();
+    assert_eq!(utc_to_local_in(&chile, video).to_string(), "2019-03-12 18:42:07");
+    assert_eq!(local_to_utc_in(&chile, &utc_to_local_in(&chile, video)), Some(video));
+}
+
+#[test]
+fn an_unknown_zone_name_is_none() {
+    assert!(Zone::by_key("Not A Real Zone").is_none());
+    assert!(Zone::by_key("UTC").is_some(), "every Windows has the UTC zone");
 }

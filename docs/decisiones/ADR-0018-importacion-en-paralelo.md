@@ -1,171 +1,174 @@
-# ADR-0018: importación en paralelo
+# ADR-0018: parallel import
 
-Estado: aceptada. Fecha: 2026-10-29. Complementa ADR-0007, ADR-0015 y ADR-0017.
+Status: accepted. Date: 2026-10-29. Complements ADR-0007, ADR-0015 and ADR-0017.
 
-## Contexto
+## Context
 
-La importación ejecutaba el plan de a un archivo. Medido en el PC del usuario, mover RAW de
-Sony (~25 MB) de un disco mecánico (E:) a la biblioteca en otro disco mecánico (F:) avanzaba a
-1 archivo por segundo (25 MB/s): 18 horas para 60 000 archivos. Por archivo, mover entre
-volúmenes hacía, uno detrás de otro:
+Import executed the plan one file at a time. Measured on the user's PC, moving Sony RAW files
+(~25 MB) from a mechanical drive (E:) to the library on another mechanical drive (F:) advanced
+at 1 file per second (25 MB/s): 18 hours for 60,000 files. Per file, moving between volumes
+did the following, one after another:
 
-1. transacción del diario (operación pendiente; SQLite WAL con `synchronous=FULL`, la base vive
-   en F:);
+1. journal transaction (pending operation; SQLite WAL with `synchronous=FULL`, the database
+   lives on F:);
 2. `CopyFileExW` + `FlushFileBuffers`;
-3. relectura de la copia (`hash_file`) y renombre desde `.acervo-parcial`, `flush_dir`;
-4. transacción de cierre, y otra para anotar `remove_source` pendiente;
-5. salvaguarda: `flush_file`, `flush_dir`, `hash_file_uncached` de la copia en bloques de
-   1 MiB, `files_equal(origen, copia)` (otra lectura completa de la copia y del origen),
-   eliminación del origen y otra transacción.
+3. re-read of the copy (`hash_file`) and rename from `.acervo-parcial`, `flush_dir`;
+4. closing transaction, and another one to note the pending `remove_source`;
+5. safeguard: `flush_file`, `flush_dir`, `hash_file_uncached` of the copy in 1 MiB blocks,
+   `files_equal(source, copy)` (another full read of the copy and of the source), deletion of
+   the source and another transaction.
 
-Nada se superponía: mientras F: releía, E: estaba quieto, y cada `fsync` de la base esperaba
-al disco. Además, la relectura sin caché en bloques de 1 MiB pierde casi una vuelta del disco
-entre bloque y bloque, y la copia se leía dos veces de F: (relectura sin caché y
-`files_equal`).
+Nothing overlapped: while F: re-read, E: sat idle, and each `fsync` of the database waited for
+the disk. In addition, the uncached re-read in 1 MiB blocks loses almost a disk revolution
+between blocks, and the copy was read twice from F: (uncached re-read and `files_equal`).
 
-La condición del usuario no cambia: "ten sumo cuidado con eliminar mis fotos".
+The user's condition does not change: "be extremely careful with deleting my photos".
 
-## Decisión
+## Decision
 
-### Lo que NO cambia (modelo de seguridad)
+### What does NOT change (safety model)
 
-Ninguna garantía de ADR-0007 y ADR-0015 se debilita. Para cada archivo, igual que antes:
+No guarantee of ADR-0007 and ADR-0015 is weakened. For each file, as before:
 
-- La operación queda `pending` en el diario antes de tocar el disco y `done` o `failed`
-  después, junto con su ítem o compañero en la misma transacción.
-- La copia va a `<destino>.acervo-parcial` sin reemplazar nada, se lleva al disco físico
-  (`FlushFileBuffers`), se relee y se compara con el hash del análisis antes del renombre.
-- El origen solo se elimina por `remove_source_after_copy`, con su `remove_source` pendiente en
-  el diario, después de llevar la copia y su carpeta al disco, releer la copia **sin caché**,
-  comprobar que su hash es el del diario y que es **idéntica byte a byte** al origen.
-- Un compañero solo se importa si su principal se importó; las familias y las versiones se
-  asignan antes de empezar, igual que antes.
-- `recover` y `undo_batch` no cambian: el `seq` de cada entrada es el mismo que en una
-  ejecución de un solo hilo.
+- The operation is left `pending` in the journal before touching the disk and `done` or
+  `failed` afterwards, together with its item or companion in the same transaction.
+- The copy goes to `<destination>.acervo-parcial` without replacing anything, is flushed to
+  the physical disk (`FlushFileBuffers`), is re-read and compared with the analysis hash
+  before the rename.
+- The source is only deleted by `remove_source_after_copy`, with its `remove_source` pending in
+  the journal, after flushing the copy and its folder to disk, re-reading the copy **without
+  cache**, checking that its hash is the one in the journal and that it is **identical byte
+  for byte** to the source.
+- A companion is only imported if its primary file was imported; families and versions are
+  assigned before starting, as before.
+- `recover` and `undo_batch` do not change: each entry's `seq` is the same as in a
+  single-threaded run.
 
-### Unidades y hilos
+### Units and threads
 
-`execute` usa `EXEC_WORKERS = 4` hilos (`execute_with_workers` permite otro número; con 1 es de
-a un archivo). El trabajo se reparte en **unidades**: un principal seguido de sus compañeros,
-que el mismo hilo procesa después del principal y solo si este se importó. Un compañero cuyo
-principal no tiene acción forma una unidad sola y falla con el mensaje de siempre. Los hilos
-toman unidades en el orden del plan.
+`execute` uses `EXEC_WORKERS = 4` threads (`execute_with_workers` allows another number; with 1
+it goes one file at a time). The work is split into **units**: a primary file followed by its
+companions, which the same thread processes after the primary and only if the primary was
+imported. A companion whose primary has no action forms a unit by itself and fails with the
+usual message. Threads take units in plan order.
 
-El `seq` del diario se calcula antes de empezar con el orden de siempre (principales y luego
-compañeros), así que el diario, deshacer (que recorre por `seq` descendente: compañeros antes
-que principales, y dentro de un `seq`, `remove_source` antes que `copy` porque se inserta
-después) y la recuperación ven lo mismo que antes. Solo cambian el orden de los
-identificadores de fila y el de las líneas del registro.
+The journal's `seq` is computed before starting with the usual order (primaries and then
+companions), so the journal, undo (which walks by descending `seq`: companions before
+primaries, and within a `seq`, `remove_source` before `copy` because it is inserted later) and
+recovery see the same thing as before. Only the order of the row identifiers and of the log
+lines changes.
 
-### Turnos por disco físico
+### Turns per physical disk
 
-Copiar y releer son las operaciones pesadas. Cada disco físico (`FsOps::device_key`, o la
-unidad si no se sabe) tiene turnos: **uno** si es mecánico o desconocido (`is_rotational`),
-cuatro si es SSD, igual que los lectores del análisis. Un hilo toma:
+Copying and re-reading are the heavy operations. Each physical disk (`FsOps::device_key`, or
+the drive if unknown) has turns: **one** if it is mechanical or unknown (`is_rotational`), four
+if it is an SSD, the same as the analysis readers. A thread takes:
 
-- el turno del disco de **origen** mientras lee y escribe la copia (sin vaciarla);
-- el turno del disco de la **biblioteca** mientras pasa por la salvaguarda (vaciado,
-  relectura sin caché, comparación y eliminación del origen), y mientras renombra y relee en
-  modo mover dentro del mismo volumen.
+- the **source** disk's turn while it reads and writes the copy (without flushing it);
+- the **library** disk's turn while it goes through the safeguard (flush, uncached re-read,
+  comparison and deletion of the source), and while it renames and re-reads in move mode
+  within the same volume.
 
-La comparación de la salvaguarda también vuelve a leer el origen, pero sin tomar su turno: ese
-origen se acaba de leer para copiarlo y casi siempre sale de la caché del sistema; tomar el
-turno del origen ahí detendría la copia siguiente y rompería la tubería. Nunca se espera un
-turno teniendo otro ni con la base tomada, así que no hay ciclos. Si origen
-y biblioteca están en el mismo disco mecánico, comparten el turno y nunca se superponen.
+The safeguard's comparison also re-reads the source, but without taking its turn: that source
+was just read in order to copy it and almost always comes from the system cache; taking the
+source's turn there would stop the next copy and break the pipeline. A turn is never awaited
+while holding another one or while holding the database, so there are no cycles. If source and
+library are on the same mechanical disk, they share the turn and never overlap.
 
-Con E: y F: mecánicos queda una tubería de dos etapas: mientras un hilo lee el archivo `n+1`
-de E:, otro relee el archivo `n` en F:, y los demás escriben en el diario o esperan.
+With mechanical E: and F: this leaves a two-stage pipeline: while one thread reads file `n+1`
+from E:, another re-reads file `n` on F:, and the rest write to the journal or wait.
 
-### Diario
+### Journal
 
-Las escrituras del diario son transacciones cortas desde cada hilo; la conexión (un `Mutex`)
-nunca se toma durante una operación de disco. El cierre de la copia y la anotación de
-`remove_source` pendiente van ahora en **una** transacción (antes eran dos): ambas ocurren
-después de la copia verificada y antes de tocar el origen, y si la transacción no llega, la
-recuperación ve la copia pendiente como siempre. Así cada archivo movido cuesta tres `fsync`
-de la base en vez de cuatro. `synchronous=FULL` no cambia.
+Journal writes are short transactions from each thread; the connection (a `Mutex`) is never
+held during a disk operation. The closing of the copy and the noting of the pending
+`remove_source` now go in **one** transaction (before they were two): both happen after the
+verified copy and before touching the source, and if the transaction does not make it,
+recovery sees the copy as pending as always. This way each moved file costs three database
+`fsync`s instead of four. `synchronous=FULL` does not change.
 
-### Menos trabajo repetido, misma verificación
+### Less repeated work, same verification
 
-- **Copia propia** (`hash::copy_new_file`) en lugar de `CopyFileExW`: abre el destino con
-  `CREATE_NEW` (falla de forma atómica si existe, igual que `COPY_FILE_FAIL_IF_EXISTS`),
-  reserva el tamaño final (archivo contiguo en un disco mecánico), copia en bloques de 8 MiB
-  por la caché del sistema y conserva la fecha de modificación. Como los datos quedan en la
-  caché, la relectura previa al renombre (`hash_file`) no vuelve a leer el disco. No hereda el
-  atributo de solo lectura, que en una copia de `CopyFileExW` impedía abrirla para llevarla al
-  disco (las cámaras lo ponen en las fotos protegidas). Nunca elimina nada: un parcial a medias
-  lo limpia `verified_copy` por la salvaguarda, salvo que el parcial ya existiera.
-- **`copy_no_replace_unflushed`** (nuevo en `FsOps`, por defecto igual a `copy_no_replace`):
-  la importación copia con el turno del origen y llama a `flush_file` después de soltarlo, así
-  el disco de origen no espera a que el de destino termine de escribir. El vaciado sigue
-  siendo obligatorio antes de verificar.
-- **Una sola pasada en la salvaguarda** (`FsOps::check_copy`, `hash::check_copy_uncached`): la
-  copia se relee sin caché en bloques alineados de 8 MiB y cada bloque se compara a la vez con
-  el mismo tramo del origen, leído de nuevo. Da el hash de la copia leída del disco físico y
-  la igualdad byte a byte con el origen, lo mismo que `hash_file_uncached` + `files_equal`,
-  sin leer la copia dos veces. El hash se calcula entero aunque haya diferencias, para
-  conservar los dos mensajes ("la copia no coincide con el diario" y "el origen no es
-  idéntico"). La implementación por defecto del trait sigue siendo la combinación de las dos
-  funciones, de modo que los dobles de prueba existentes no cambian.
+- **Own copy** (`hash::copy_new_file`) instead of `CopyFileExW`: it opens the destination with
+  `CREATE_NEW` (fails atomically if it exists, the same as `COPY_FILE_FAIL_IF_EXISTS`),
+  reserves the final size (a contiguous file on a mechanical disk), copies in 8 MiB blocks
+  through the system cache and preserves the modification date. Since the data stays in the
+  cache, the re-read before the rename (`hash_file`) does not read the disk again. It does not
+  inherit the read-only attribute, which in a `CopyFileExW` copy prevented opening it to flush
+  it to disk (cameras set it on protected photos). It never deletes anything: a half-written
+  partial is cleaned up by `verified_copy` through the safeguard, unless the partial already
+  existed.
+- **`copy_no_replace_unflushed`** (new in `FsOps`, by default equal to `copy_no_replace`):
+  import copies holding the source's turn and calls `flush_file` after releasing it, so the
+  source disk does not wait for the destination disk to finish writing. The flush remains
+  mandatory before verifying.
+- **A single pass in the safeguard** (`FsOps::check_copy`, `hash::check_copy_uncached`): the
+  copy is re-read without cache in aligned 8 MiB blocks and each block is compared at the same
+  time with the same stretch of the source, read again. It gives the hash of the copy as read
+  from the physical disk and the byte-by-byte equality with the source, the same as
+  `hash_file_uncached` + `files_equal`, without reading the copy twice. The hash is computed in
+  full even if there are differences, to preserve the two messages ("the copy does not match
+  the journal" and "the source is not identical"). The trait's default implementation remains
+  the combination of the two functions, so the existing test doubles do not change.
 
-Se descartó calcular el hash del origen mientras se copia en lugar de releer la copia: la
-relectura de la copia antes de darla por buena es una garantía documentada (ADR-0007) y, con
-la copia en la caché, cuesta solo CPU.
+Computing the source's hash while copying instead of re-reading the copy was discarded: the
+re-read of the copy before accepting it is a documented guarantee (ADR-0007) and, with the
+copy in the cache, it costs only CPU.
 
-### Pausa, cancelación, errores y avance
+### Pause, cancellation, errors and progress
 
-- **Pausa y cancelación entre unidades.** Cada hilo llama a `wait_if_paused` antes de tomar una
-  unidad. Lo que está en curso (como mucho una unidad por hilo) termina con su verificación y
-  su registro en el diario; ninguna unidad nueva empieza. Esto reemplaza la fila
-  "Importación" de la tabla de ADR-0017: antes terminaba un archivo, ahora hasta cuatro
-  unidades.
-- **Error grave** (la base no responde) o **pánico** en un hilo: los demás no toman otra unidad,
-  terminan la suya y `execute` devuelve el error (o el pánico sigue hacia quien llamó). El
-  lote queda "en curso" y la recuperación lo cierra al reabrir, como antes.
-- **Avance**: lo informa siempre el hilo que llamó, en orden: uno al empezar, uno por archivo
-  terminado (con su ruta) y uno al final. `done` y `bytes_done` cuentan archivos terminados y
-  nunca retroceden.
-- **Informe**: se arma al final en el orden del diario, idéntico al de un solo hilo.
-- **Registro de actividad**: las mismas líneas con el mismo sentido, en el orden en que
-  terminan; se agrega una línea con los hilos y los discos ("mecánico o desconocido, 1 a la
-  vez" o "SSD, 4 a la vez").
+- **Pause and cancellation between units.** Each thread calls `wait_if_paused` before taking a
+  unit. What is in progress (at most one unit per thread) finishes with its verification and
+  its record in the journal; no new unit starts. This replaces the "Import" row of the
+  ADR-0017 table: before, one file finished; now up to four units do.
+- **Serious error** (the database does not respond) or **panic** in a thread: the others do not
+  take another unit, finish theirs and `execute` returns the error (or the panic continues
+  toward the caller). The batch is left "in progress" and recovery closes it on reopening, as
+  before.
+- **Progress**: it is always reported by the calling thread, in order: one at the start, one
+  per finished file (with its path) and one at the end. `done` and `bytes_done` count finished
+  files and never go backwards.
+- **Report**: built at the end in journal order, identical to that of a single thread.
+- **Activity log**: the same lines with the same meaning, in the order in which they finish;
+  one line is added with the threads and the disks ("mecánico o desconocido, 1 a la vez"
+  (mechanical or unknown, 1 at a time) or "SSD, 4 a la vez" (SSD, 4 at a time)).
 
-## Velocidad esperada
+## Expected speed
 
-No se pudo medir en el PC del usuario (había una importación real en curso); la estimación es
-para E: y F: mecánicos de ~120-150 MB/s y archivos de 25 MB.
+It could not be measured on the user's PC (a real import was in progress); the estimate is for
+mechanical E: and F: at ~120-150 MB/s and 25 MB files.
 
-- Antes, por archivo y en serie: leer E: + escribir F: + vaciar, relectura sin caché en
-  bloques de 1 MiB (~25 bloques con casi una vuelta perdida cada uno), `files_equal` (otra
-  lectura de la copia, de F: si ya no estaba en caché, más la del origen) y 4 `fsync` de la
-  base más 4 vaciados de archivo o carpeta, todo esperando al anterior: ~1 s.
-- Ahora el límite es F:, que por archivo debe escribir 25 MB y releer 25 MB sin caché (las dos
-  cosas son obligatorias), más 3 `fsync` de la base. Leer E:, las transacciones de los demás
-  hilos y los vaciados se superponen con eso. Con bloques de 8 MiB el disco lee y escribe de
-  corrido: ~0,35-0,45 s por archivo.
+- Before, per file and in series: read E: + write F: + flush, uncached re-read in 1 MiB blocks
+  (~25 blocks with almost one lost revolution each), `files_equal` (another read of the copy,
+  from F: if it was no longer cached, plus that of the source) and 4 database `fsync`s plus 4
+  file or folder flushes, everything waiting for the previous one: ~1 s.
+- Now the limit is F:, which per file must write 25 MB and re-read 25 MB without cache (both
+  are mandatory), plus 3 database `fsync`s. Reading E:, the other threads' transactions and
+  the flushes overlap with that. With 8 MiB blocks the disk reads and writes continuously:
+  ~0.35-0.45 s per file.
 
-Es decir, **unas 2 a 3 veces más rápido** entre dos discos mecánicos (de ~18 h a ~6-9 h para
-60 000 RAW). El techo lo pone la relectura sin caché del destino, que no se negocia. Copiar sin
-mover, o con origen o biblioteca en SSD, gana más (cuatro turnos y sin relectura sin caché en
-copia). Conviene medirlo en la próxima importación real: el registro de actividad trae la hora
-de cada archivo.
+That is, **about 2 to 3 times faster** between two mechanical drives (from ~18 h to ~6-9 h for
+60,000 RAW files). The ceiling is set by the destination's uncached re-read, which is not
+negotiable. Copying without moving, or with the source or library on an SSD, gains more (four
+turns and no uncached re-read when copying). It is worth measuring on the next real import:
+the activity log carries the time of each file.
 
-## Consecuencias
+## Consequences
 
-- La memoria en vuelo crece a lo sumo a unos 100 MB (búferes de 8 MiB por hilo).
-- Sin dependencias nuevas.
-- `FsOps` gana dos métodos con implementación por defecto (`copy_no_replace_unflushed`,
-  `check_copy`); `WinFs` y `StdFs` usan las versiones de una pasada. `WinFs` ya no usa
+- In-flight memory grows to at most about 100 MB (8 MiB buffers per thread).
+- No new dependencies.
+- `FsOps` gains two methods with a default implementation (`copy_no_replace_unflushed`,
+  `check_copy`); `WinFs` and `StdFs` use the single-pass versions. `WinFs` no longer uses
   `CopyFileExW`.
-- Pruebas (`tests/exec_parallel.rs`, con esperas acotadas y un doble `ParFs` que falla, daña o
-  corta por nombre de archivo y no por orden): resultado idéntico con 1 y 4 hilos en copiar,
-  mover y mover entre volúmenes, con fallas (informe, ítems, familias, compañeros, diario con
-  `seq` y estados, biblioteca y orígenes); compañero después de su principal; una falla no
-  afecta a las demás; el origen nunca se elimina si la copia releída del disco difiere;
-  cancelar a mitad deja el diario consistente y deshacer devuelve todo bit a bit; un corte a
-  mitad se recupera y deshacer devuelve todos los orígenes; el avance no retrocede y sale del
-  hilo que llamó; un disco mecánico hace una operación pesada a la vez y un SSD varias.
-  `tests/exec_pause.rs` se adaptó a la pausa entre unidades. La copia propia y la verificación
-  de una pasada tienen pruebas en `hash.rs` y en `acervo-win/tests/fs_ops.rs`. Las pruebas de
-  cortes en cada operación (`e2e_recover.rs`) y de punta a punta corren ahora con cuatro hilos.
+- Tests (`tests/exec_parallel.rs`, with bounded waits and a `ParFs` double that fails, damages
+  or cuts by file name and not by order): identical result with 1 and 4 threads in copy, move
+  and move between volumes, with failures (report, items, families, companions, journal with
+  `seq` and states, library and sources); companion after its primary; a failure does not
+  affect the others; the source is never deleted if the copy re-read from disk differs;
+  cancelling halfway leaves the journal consistent and undo returns everything bit for bit; a
+  cut halfway is recovered and undo returns all the sources; progress does not go backwards
+  and comes from the calling thread; a mechanical disk does one heavy operation at a time and
+  an SSD several. `tests/exec_pause.rs` was adapted to the pause between units. The own copy
+  and the single-pass verification have tests in `hash.rs` and in
+  `acervo-win/tests/fs_ops.rs`. The cut-in-each-operation tests (`e2e_recover.rs`) and the
+  end-to-end ones now run with four threads.

@@ -1,7 +1,7 @@
-//! Reproducción de videos en el visor (ADR-0021): decide si el original se reproduce tal
-//! cual o si hace falta una copia compatible (H.264 + AAC en MP4), prepara esa copia con
-//! Media Foundation (a pedido o, si el usuario lo activa, en segundo plano) y la guarda en la
-//! caché de la app con un tope de tamaño. Los originales nunca se modifican.
+//! Video playback in the viewer (ADR-0021): decides whether the original plays as
+//! is or a compatible copy (H.264 + AAC in MP4) is needed, prepares that copy with
+//! Media Foundation (on request or, if the user enables it, in the background) and stores it in the
+//! app's cache with a size cap. The originals are never modified.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,23 +18,23 @@ use serde::Serialize;
 use crate::protocol::{cache_entries, prune_selection};
 use crate::state::AppState;
 
-/// Tope de la caché de copias compatibles.
+/// Cap of the compatible-copies cache.
 pub const PROXY_CACHE_CAP: u64 = 10 << 30;
-/// En segundo plano solo se llena hasta esta fracción del tope: nunca se desalojan copias
-/// para hacer otras que nadie pidió.
+/// In the background it only fills up to this fraction of the cap: copies are never evicted
+/// to make others nobody asked for.
 pub const BACKGROUND_FILL: f64 = 0.8;
-/// Conversiones simultáneas como máximo.
+/// Simultaneous conversions at most.
 pub const MAX_RUNNING: usize = 2;
-/// Un temporal abandonado (cierre de la app a mitad) se borra pasado este tiempo.
+/// An abandoned temporary (app closed midway) is deleted after this time.
 const STALE_TMP: Duration = Duration::from_secs(3600);
 
-/// Estado de la copia compatible de un video (contrato `ProxyStatus`).
+/// State of a video's compatible copy (`ProxyStatus` contract).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyStatus {
     /// "none", "running", "ready" o "failed".
     pub state: &'static str,
-    /// Fracción hecha (0..1); negativa si no se conoce la duración.
+    /// Fraction done (0..1); negative if the duration is unknown.
     pub progress: f64,
     pub error: Option<String>,
 }
@@ -45,7 +45,7 @@ impl ProxyStatus {
     }
 }
 
-/// Cómo reproducir un video (contrato `VideoPlayback`).
+/// How to play a video (`VideoPlayback` contract).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackInfo {
@@ -65,20 +65,20 @@ pub fn playback_info(p: &Playback, proxy: ProxyStatus) -> PlaybackInfo {
 
 struct Job {
     cancel: Arc<AtomicBool>,
-    /// Avance en milésimas; `u64::MAX` = desconocido.
+    /// Progress in thousandths; `u64::MAX` = unknown.
     progress: Arc<AtomicU64>,
     error: Mutex<Option<String>>,
     finished: AtomicBool,
     background: bool,
 }
 
-/// Decisiones y conversiones de video de la app.
+/// The app's video decisions and conversions.
 #[derive(Default)]
 pub struct Videos {
     decisions: Mutex<HashMap<Hash32, Playback>>,
     jobs: Mutex<HashMap<Hash32, Arc<Job>>>,
     tmp_seq: AtomicU64,
-    /// Recorrido en segundo plano: (generación, último id visto, cantidad de videos).
+    /// Background scan: (generation, last id seen, number of videos).
     cursor: Mutex<(u64, i64, i64)>,
 }
 
@@ -94,8 +94,8 @@ fn ext_of(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
 
-/// Sondea el archivo y decide. Un MP4/MOV sin caja `moov` se reconoce aparte para dar un
-/// mensaje claro y no intentar convertirlo.
+/// Probes the file and decides. An MP4/MOV without a `moov` box is recognized separately to give a
+/// clear message and not try to convert it.
 pub fn probe_decision(path: &Path) -> Playback {
     let ext = ext_of(path);
     match transcode::probe(path, PROBE_TIMEOUT) {
@@ -108,8 +108,8 @@ pub fn probe_decision(path: &Path) -> Playback {
     }
 }
 
-/// Recorta la caché de copias: borra las `.mp4` más antiguas hasta `cap` (sin tocar
-/// `keep`) y los temporales abandonados.
+/// Trims the copies cache: deletes the oldest `.mp4` files down to `cap` (without touching
+/// `keep`) and the abandoned temporaries.
 pub fn prune_videos_dir(dir: &Path, cap: u64, keep: Option<&Path>) {
     let entries: Vec<_> = cache_entries(dir, "mp4").into_iter().filter(|e| Some(e.path.as_path()) != keep).collect();
     let keep_size = keep.and_then(|k| std::fs::metadata(k).ok()).map(|m| m.len()).unwrap_or(0);
@@ -131,7 +131,7 @@ fn cache_size(dir: &Path) -> u64 {
 }
 
 impl Videos {
-    /// Decisión para este contenido: memoria, archivo en la caché o sondeo.
+    /// Decision for this content: memory, file in the cache or probe.
     pub fn decision(&self, dir: &Path, path: &Path, hash: &Hash32) -> Playback {
         if let Some(d) = lock(&self.decisions).get(hash) {
             return d.clone();
@@ -141,8 +141,8 @@ impl Videos {
             Some(d) => d,
             None => {
                 let d = probe_decision(path);
-                // "No se puede" no se guarda en disco: puede depender de los códecs instalados
-                // (o de un disco que no respondió), y se vuelve a evaluar al reiniciar la app.
+                // "Cannot" is not stored on disk: it may depend on the installed codecs
+                // (or on a disk that did not respond), and it is evaluated again on app restart.
                 if !matches!(d, Playback::Unsupported { .. }) && std::fs::create_dir_all(dir).is_ok() {
                     let tmp = file.with_extension("decision.tmp");
                     if std::fs::write(&tmp, video::decision_to_text(&d)).is_ok() && std::fs::rename(&tmp, &file).is_err() {
@@ -173,7 +173,7 @@ impl Videos {
         }
     }
 
-    /// Marca la copia como recién usada (la poda borra primero las más antiguas).
+    /// Marks the copy as just used (pruning deletes the oldest first).
     pub fn touch(&self, dir: &Path, hash: &Hash32) {
         if let Ok(f) = std::fs::File::options().write(true).open(proxy_path(dir, hash)) {
             let _ = f.set_modified(SystemTime::now());
@@ -184,8 +184,8 @@ impl Videos {
         lock(&self.jobs).values().filter(|j| !j.finished.load(Ordering::SeqCst)).count()
     }
 
-    /// Empieza a preparar la copia si hace falta. Idempotente: si ya está lista o en curso,
-    /// solo devuelve el estado. Un intento fallido anterior se reintenta.
+    /// Starts preparing the copy if needed. Idempotent: if it is already ready or in progress,
+    /// it only returns the state. A previous failed attempt is retried.
     pub fn prepare(self: &Arc<Self>, dir: &Path, src: &Path, hash: Hash32, background: bool) -> Result<ProxyStatus, String> {
         let st = self.status(dir, &hash);
         if st.state == "ready" || st.state == "running" {
@@ -194,7 +194,7 @@ impl Videos {
         let mut jobs = lock(&self.jobs);
         if jobs.values().filter(|j| !j.finished.load(Ordering::SeqCst)).count() >= MAX_RUNNING {
             if !background {
-                // La que pide el usuario tiene prioridad sobre las de segundo plano.
+                // The one the user requests has priority over background ones.
                 if let Some(j) = jobs.values().find(|j| j.background && !j.finished.load(Ordering::SeqCst)) {
                     j.cancel.store(true, Ordering::SeqCst);
                 }
@@ -218,11 +218,11 @@ impl Videos {
         let tmp = dir.join(format!("{}.{}-{seq}.tmp", video::proxy_file_name(&hash), std::process::id()));
         let (me, src, dir) = (self.clone(), src.to_path_buf(), dir.to_path_buf());
         let spawned = std::thread::Builder::new().name("acervo-copia-video".into()).spawn(move || {
-            // Mientras se prepara un video que se está mirando, el equipo no se suspende.
+            // While a video being watched is prepared, the machine does not suspend.
             let _awake = (!background).then(crate::power::KeepAwake::new);
             let progress = job.progress.clone();
             let opts = TranscodeOptions { low_priority: background, ..TranscodeOptions::default() };
-            // Un pánico en la conversión termina como error: el visor no queda esperando.
+            // A panic in the conversion ends as an error: the viewer is not left waiting.
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 transcode::transcode(
                     &src,
@@ -250,8 +250,8 @@ impl Videos {
                     let cancelled = e.kind() == std::io::ErrorKind::Interrupted || job.cancel.load(Ordering::SeqCst);
                     *lock(&job.error) = Some(format!("no se pudo preparar una copia compatible: {e}"));
                     job.finished.store(true, Ordering::SeqCst);
-                    // Una cancelación o un fallo en segundo plano no dejan rastro: abrirlo
-                    // en el visor lo vuelve a intentar.
+                    // A cancellation or a background failure leave no trace: opening it
+                    // in the viewer tries again.
                     if cancelled || job.background {
                         me.forget(&hash, &job);
                     }
@@ -265,7 +265,7 @@ impl Videos {
         Ok(ProxyStatus { state: "running", progress: 0.0, error: None })
     }
 
-    /// Quita el trabajo del mapa si sigue siendo ese.
+    /// Removes the job from the map if it is still that one.
     fn forget(&self, hash: &Hash32, job: &Arc<Job>) {
         let mut jobs = lock(&self.jobs);
         if jobs.get(hash).is_some_and(|j| Arc::ptr_eq(j, job)) {
@@ -292,7 +292,7 @@ impl Videos {
     }
 }
 
-/// Ítem de video por id: (ruta, hash).
+/// Video item by id: (path, hash).
 fn video_item(state: &AppState, id: i64) -> Result<(PathBuf, Hash32), String> {
     match crate::serve::item(state, id) {
         Some((path, MediaKind::Video, hash)) => Ok((path, hash)),
@@ -337,8 +337,8 @@ pub async fn video_prepare(state: St<'_>, id: i64) -> Result<ProxyStatus, String
     .await
 }
 
-// Asíncronos: `video_item` consulta la base, y un comando síncrono la esperaría en el hilo de
-// la ventana (ADR-0024).
+// Asynchronous: `video_item` queries the database, and a synchronous command would wait for it on the
+// window thread (ADR-0024).
 #[tauri::command]
 pub async fn video_status(state: St<'_>, id: i64) -> Result<ProxyStatus, String> {
     let state = state.inner().clone();
@@ -360,9 +360,9 @@ pub async fn video_cancel(state: St<'_>, id: i64) -> Result<(), String> {
     .await
 }
 
-/// Paso del trabajador en segundo plano: si el usuario lo activó, no hay un trabajo largo en
-/// curso ni otra conversión, y la caché tiene lugar, revisa los siguientes videos y empieza
-/// la copia del primero que la necesite (con prioridad baja), en su propio hilo.
+/// Background worker step: if the user enabled it, there is no long job in
+/// progress or other conversion, and the cache has room, it reviews the next videos and starts
+/// the copy of the first one that needs it (with low priority), in its own thread.
 pub fn background_pass(state: &AppState) {
     let videos = &state.videos;
     let enabled = state.settings().video_proxies_background;
@@ -433,7 +433,7 @@ mod tests {
     fn decisions_are_cached_on_disk_and_in_memory() {
         let dir = tempfile::tempdir().unwrap();
         let h = Hash32([9; 32]);
-        // Una decisión guardada se usa sin abrir el archivo (que ni existe).
+        // A stored decision is used without opening the file (which does not even exist).
         std::fs::write(dir.path().join(video::decision_file_name(&h)), video::decision_to_text(&Playback::Proxy { reason: "AVI".into() })).unwrap();
         let v = Videos::default();
         let d = v.decision(dir.path(), Path::new("Z:/no/existe.avi"), &h);
@@ -479,7 +479,7 @@ mod tests {
         let new = dir.path().join("nuevo.mp4");
         std::fs::write(&old, vec![0u8; 600]).unwrap();
         std::fs::write(&new, vec![0u8; 600]).unwrap();
-        // El nuevo es más antiguo en disco, pero es el que se acaba de hacer: no se toca.
+        // The new one is older on disk, but it is the one just made: it is not touched.
         let t = SystemTime::now() - Duration::from_secs(10_000);
         std::fs::File::options().write(true).open(&new).unwrap().set_modified(t).unwrap();
         let stale = dir.path().join("x.mp4.1-0.tmp");
@@ -503,7 +503,7 @@ mod tests {
         std::fs::write(&src, b"basura").unwrap();
         let cache = dir.path().join("cache");
         assert_eq!(v.prepare(&cache, &src, h, false).unwrap().state, "running");
-        // Termina en error enseguida y el estado lo dice, con mensaje.
+        // It ends in error right away and the state says so, with a message.
         let start = std::time::Instant::now();
         loop {
             let s = v.status(&cache, &h);

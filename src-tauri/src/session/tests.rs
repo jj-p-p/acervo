@@ -1,4 +1,4 @@
-//! Pruebas de la sesión de importación: secciones, carpetas y decisiones del usuario.
+//! Tests of the import session: sections, folders and user decisions.
 
 use super::*;
 use acervo_core::model::{FileClass, Hash32, KeepRule, MediaKind, NearGroup, SourceFile, VersionKind};
@@ -33,7 +33,7 @@ fn file(path: &str, content: u32) -> Analyzed {
     }
 }
 
-/// Foto de cámara Sony con fecha, dHash y dimensiones.
+/// Sony camera photo with date, dHash and dimensions.
 fn shot(path: &str, content: u32, d: DateTime, w: u32, h: u32) -> Analyzed {
     let mut a = file(path, content);
     let m = a.meta.as_mut().unwrap();
@@ -65,7 +65,7 @@ fn sources_of(p: &Page<Vec<PlanRow>>) -> Vec<String> {
     p.rows.iter().map(|r| r.source.clone()).collect()
 }
 
-/// RAW + su JPG gemelo + una foto suelta + una copia idéntica de la suelta + una sin fecha.
+/// RAW + its twin JPG + a loose photo + an identical copy of the loose one + one without a date.
 fn sample() -> ImportSession {
     let d = dt(2019, 3, 12, 18, 42, 7);
     session(
@@ -142,19 +142,19 @@ fn keeping_the_twin_and_the_invariant_of_at_least_one_version() {
     assert!(raw.master && raw.kept && !jpg.kept, "por defecto solo la mejor versión");
     let (ri, ji) = (raw.index, jpg.index);
 
-    // Quitar la única versión conservada se rechaza y deja todo como estaba.
+    // Removing the only kept version is rejected and leaves everything as it was.
     let before = s.decisions.clone();
     assert!(s.set_member_kept(ri, Some(false)).is_err());
     assert_eq!(s.decisions, before);
 
-    // Conservar el JPG a mano: entra como versión extra y queda marcado como manual.
+    // Keeping the JPG by hand: it enters as an extra version and is marked as manual.
     s.set_member_kept(ji, Some(true)).unwrap();
     let fam = &s.families(0, 10, None).rows[0];
     let jpg = fam.members.iter().find(|m| m.index == ji).unwrap();
     assert!(jpg.kept && jpg.manual);
-    // Ahora sí se puede quitar el RAW.
+    // Now the RAW can be removed.
     s.set_member_kept(ri, Some(false)).unwrap();
-    // Volver a la política deshace la decisión manual.
+    // Going back to the policy undoes the manual decision.
     s.set_member_kept(ri, None).unwrap();
     s.set_member_kept(ji, None).unwrap();
     assert_eq!(s.decisions.force_keep.len() + s.decisions.force_clone.len(), 0);
@@ -213,7 +213,7 @@ fn near_decisions_are_validated_per_group() {
     assert_eq!(s.plan.summary.near_discarded, 1);
     let g = &s.near_groups()[0];
     assert!(g.members.iter().find(|m| m.index == 1).unwrap().discarded);
-    // Reemplaza la decisión anterior del grupo.
+    // It replaces the group's previous decision.
     s.set_near_decision(7, &[0]).unwrap();
     assert!(s.decisions.discard_near.contains(&0) && !s.decisions.discard_near.contains(&1));
     s.set_near_decision(7, &[]).unwrap();
@@ -222,8 +222,8 @@ fn near_decisions_are_validated_per_group() {
 
 #[test]
 fn companions_of_an_excluded_file_and_discarded_raws_appear_under_excluded() {
-    // El .xmp del JPG gemelo queda fuera con su propia razón; con "Solo el JPG", el RAW
-    // descartado también. Ambos deben verse en "excluded" y la partición seguir completa.
+    // The twin JPG's .xmp is left out with its own reason; with "Solo el JPG", the discarded
+    // RAW too. Both must appear in "excluded" and the partition remain complete.
     let d = dt(2019, 3, 12, 18, 42, 7);
     let mut s = session(
         vec![
@@ -281,7 +281,7 @@ fn families_can_be_filtered_by_clone_class_so_pages_match_the_filter() {
     assert_eq!(s.families(0, 10, Some(ExclusionReason::RawTwin)).total, 1, "el JPG gemelo es clon");
     assert_eq!(s.families(0, 10, Some(ExclusionReason::Export)).total, 0);
     assert!(s.families(0, 10, Some(ExclusionReason::Export)).rows.is_empty());
-    // Conservar el JPG a mano: ya no es clon y la familia deja de aparecer con ese filtro.
+    // Keeping the JPG by hand: it is no longer a clone and the family stops appearing with that filter.
     let ji = s.families(0, 10, None).rows[0].members.iter().find(|m| m.kind == VersionKind::CameraJpeg).unwrap().index;
     s.set_member_kept(ji, Some(true)).unwrap();
     assert_eq!(s.families(0, 10, Some(ExclusionReason::RawTwin)).total, 0);

@@ -1,7 +1,7 @@
-//! Trabajo en segundo plano sobre la biblioteca abierta: lugares (GPS), miniaturas faltantes
-//! y caras (detección, agrupamiento y sugerencias, ADR-0010; videos y asignación automática,
-//! ADR-0020). Avanza por lotes chicos, se puede pausar y se detiene solo al cambiar de
-//! biblioteca.
+//! Background work on the open library: places (GPS), missing thumbnails
+//! and faces (detection, clustering and suggestions, ADR-0010; videos and automatic assignment,
+//! ADR-0020). It advances in small batches, can be paused and stops on its own when the
+//! library changes.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -25,24 +25,24 @@ use acervo_core::video_faces::{self, FrameFace, VIDEO_DEDUP_THRESHOLD};
 use crate::serve::save_face_crop;
 use crate::state::{AppState, JobProgress};
 
-/// Estados de `items.faces_state` y `items.thumb_state` (definidos en el núcleo).
+/// States of `items.faces_state` and `items.thumb_state` (defined in the core).
 pub const STATE_PENDING: i64 = WORK_PENDING;
 pub const STATE_DONE: i64 = WORK_DONE;
 pub const STATE_FAILED: i64 = WORK_FAILED;
-/// En proceso: se confirma antes de decodificar; si la app se cae ahí (un códec que rompe
-/// la memoria), al reabrir queda como fallido y no se reintenta en bucle (ADR-0024).
+/// In process: it is committed before decoding; if the app crashes there (a codec that corrupts
+/// memory), on reopening it is left as failed and is not retried in a loop (ADR-0024).
 pub const STATE_IN_PROGRESS: i64 = WORK_IN_PROGRESS;
 
-/// Lado mayor al decodificar una foto para buscar caras. Con 2048 y mosaicos de 1024 la
-/// segunda pasada ve las caras al doble de resolución que la versión 1 (ADR-0020).
+/// Long side when decoding a photo to search for faces. With 2048 and tiles of 1024 the
+/// second pass sees faces at twice the resolution of version 1 (ADR-0020).
 pub const FACES_DECODE_PX: u32 = 2048;
-/// Lado mayor de los fotogramas de video (la mayoría son de 1080 p o menos).
+/// Long side of video frames (most are 1080 p or less).
 pub const VIDEO_FRAME_PX: u32 = 1280;
-/// Cuánto antes del instante pedido se acepta un fotograma al muestrear un video.
+/// How much earlier than the requested instant a frame is accepted when sampling a video.
 pub const VIDEO_TOLERANCE_MS: u64 = 1_000;
 
-/// Grupo para cada cara nueva (sin persona, sin grupo, no descartada), continuando los grupos
-/// existentes. Devuelve las asignaciones `(cara, grupo)`.
+/// Group for each new face (without person, without group, not dismissed), continuing the
+/// existing groups. Returns the `(face, group)` assignments.
 pub fn assign_clusters(rows: &[FaceRow]) -> Vec<(i64, Option<i64>)> {
     let mut by_id: HashMap<i64, FaceCluster> = HashMap::new();
     let mut next_id = 1;
@@ -75,8 +75,8 @@ pub fn assign_clusters(rows: &[FaceRow]) -> Vec<(i64, Option<i64>)> {
         .collect()
 }
 
-/// Centroides de las personas a partir de sus caras confirmadas por el usuario (las
-/// asignadas solas no cuentan, para que un error no arrastre a otras), por id de persona.
+/// Centroids of the people from their faces confirmed by the user (those
+/// assigned automatically do not count, so a mistake does not drag in others), by person id.
 fn person_centroids(rows: &[FaceRow]) -> Vec<(i64, Vec<f32>)> {
     let mut people: HashMap<i64, Vec<&[f32]>> = HashMap::new();
     for r in rows {
@@ -90,8 +90,8 @@ fn person_centroids(rows: &[FaceRow]) -> Vec<(i64, Vec<f32>)> {
     centroids
 }
 
-/// Similitud de una cara con cada persona no rechazada para ella, de mayor a menor (a
-/// igualdad, por id de persona).
+/// Similarity of a face to each person not rejected for it, from highest to lowest (ties
+/// by person id).
 fn ranked(r: &FaceRow, centroids: &[(i64, Vec<f32>)], rejected: &dyn Fn(i64, i64) -> bool) -> Vec<(i64, f32)> {
     let Some(e) = faces::normalize(&r.embedding) else { return Vec::new() };
     let mut out: Vec<(i64, f32)> = centroids
@@ -103,8 +103,8 @@ fn ranked(r: &FaceRow, centroids: &[(i64, Vec<f32>)], rejected: &dyn Fn(i64, i64
     out
 }
 
-/// Persona sugerida para cada cara libre: la de centroide más parecido si supera el umbral
-/// (ADR-0010). `rejected(cara, persona)` excluye las combinaciones que el usuario rechazó.
+/// Suggested person for each free face: the one with the most similar centroid if it exceeds the threshold
+/// (ADR-0010). `rejected(face, person)` excludes the combinations the user rejected.
 pub fn suggestions(rows: &[FaceRow], rejected: &dyn Fn(i64, i64) -> bool) -> Vec<(i64, Option<i64>)> {
     let centroids = person_centroids(rows);
     rows.iter()
@@ -116,9 +116,9 @@ pub fn suggestions(rows: &[FaceRow], rejected: &dyn Fn(i64, i64) -> bool) -> Vec
         .collect()
 }
 
-/// Caras libres que se asignan solas (ADR-0020): la persona más parecida supera
-/// [`AUTO_ASSIGN_THRESHOLD`] contra el centroide de sus caras confirmadas y le saca al menos
-/// [`AUTO_ASSIGN_MARGIN`] a la segunda. Nunca una persona rechazada para esa cara.
+/// Free faces assigned automatically (ADR-0020): the most similar person exceeds
+/// [`AUTO_ASSIGN_THRESHOLD`] against the centroid of their confirmed faces and beats the second
+/// by at least [`AUTO_ASSIGN_MARGIN`]. Never a person rejected for that face.
 pub fn auto_assignments(rows: &[FaceRow], rejected: &dyn Fn(i64, i64) -> bool) -> Vec<(i64, i64)> {
     let centroids = person_centroids(rows);
     rows.iter()
@@ -132,12 +132,12 @@ pub fn auto_assignments(rows: &[FaceRow], rejected: &dyn Fn(i64, i64) -> bool) -
         .collect()
 }
 
-/// Un solo reagrupamiento a la vez: el trabajador y los comandos de personas lo piden, y dos
-/// a la vez se pisarían los grupos.
+/// Only one regrouping at a time: the worker and the people commands request it, and two
+/// at once would overwrite each other's groups.
 static RECLUSTER: Mutex<()> = Mutex::new(());
 
-/// Asigna solas las caras inequívocas, reagrupa y recalcula sugerencias con lo que hay en la
-/// base. Reescribe los `.xmp` de los ítems que ganaron una persona.
+/// Automatically assigns unambiguous faces, regroups and recomputes suggestions with what is in the
+/// database. Rewrites the `.xmp` files of the items that gained a person.
 pub fn recluster(lib: &Library) -> acervo_core::db::Result<()> {
     let _one = RECLUSTER.lock().unwrap_or_else(|e| e.into_inner());
     let db = lib.db();
@@ -161,14 +161,14 @@ pub fn recluster(lib: &Library) -> acervo_core::db::Result<()> {
     Ok(())
 }
 
-/// Borra los recortes en caché de esas caras (ids que dejan de existir o que se reusan).
+/// Deletes the cached crops of those faces (ids that cease to exist or are reused).
 fn forget_crops(faces_dir: &Path, ids: &[i64]) {
     for id in ids {
         let _ = std::fs::remove_file(faces_dir.join(format!("{id}.jpg")));
     }
 }
 
-/// Busca caras en un ítem (foto o video) y las guarda. Devuelve cuántas encontró.
+/// Searches for faces in an item (photo or video) and stores them. Returns how many it found.
 pub fn faces_for_item(
     lib: &Library,
     platform: &dyn Platform,
@@ -194,8 +194,8 @@ pub fn faces_for_item(
     Ok(new.len())
 }
 
-/// Caras de un video (ADR-0020): fotogramas repartidos, detección en cada uno y una cara
-/// por persona. Los recortes salen del fotograma y se guardan ya en la caché.
+/// Faces of a video (ADR-0020): spread-out frames, detection in each one and one face
+/// per person. The crops come from the frame and are stored directly in the cache.
 fn faces_for_video(
     lib: &Library,
     platform: &dyn Platform,
@@ -252,8 +252,8 @@ fn thumb_pass(lib: &Library, platform: &dyn Platform, thumbs: &Path) -> usize {
         let state = if out.is_file() {
             STATE_DONE
         } else {
-            // Si no se puede anotar "en proceso", no se decodifica: un fallo del códec
-            // repetiría la caída en cada arranque.
+            // If "in process" cannot be noted, it is not decoded: a codec failure
+            // would repeat the crash on every startup.
             if let Err(e) = lib.db().set_thumb_state(it.id, STATE_IN_PROGRESS) {
                 crate::crashlog::line(&format!("miniaturas: la base no responde: {e}"));
                 return 0;
@@ -275,13 +275,13 @@ fn thumb_pass(lib: &Library, platform: &dyn Platform, thumbs: &Path) -> usize {
     items.len()
 }
 
-/// Espera tras un pánico del trabajador: crece hasta [`MAX_BACKOFF`] si se repite.
+/// Wait after a worker panic: grows up to [`MAX_BACKOFF`] if repeated.
 const FIRST_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
-/// Bucle del trabajador. Corre durante toda la vida de la app. Un pánico en un paso no lo
-/// mata (ADR-0024): se anota, lo que estaba en proceso queda fallido y se espera antes de
-/// seguir, cada vez más si se repite.
+/// Worker loop. It runs during the whole life of the app. A panic in a step does not kill it
+/// (ADR-0024): it is noted, what was in process is left failed and it waits before
+/// continuing, more each time if repeated.
 pub fn run(state: Arc<AppState>) {
     let mut backoff = FIRST_BACKOFF;
     loop {
@@ -301,8 +301,8 @@ pub fn run(state: Arc<AppState>) {
     }
 }
 
-/// Tras un pánico en un paso: el ítem en proceso queda fallido (no se reintenta en bucle) y
-/// el indicador de caras se apaga.
+/// After a panic in a step: the item in process is left failed (it is not retried in a loop) and
+/// the faces indicator is turned off.
 fn recover_from_panic(state: &AppState) {
     state.faces_running.store(false, Ordering::Relaxed);
     let failed = state.library().map(|lib| lib.db().fail_interrupted_work());
@@ -316,7 +316,7 @@ fn recover_from_panic(state: &AppState) {
     ));
 }
 
-/// Apaga el indicador de caras al salir del lote, también ante un pánico.
+/// Turns off the faces indicator on leaving the batch, also on a panic.
 struct FacesRunning<'a>(&'a AppState);
 
 impl Drop for FacesRunning<'_> {
@@ -325,14 +325,14 @@ impl Drop for FacesRunning<'_> {
     }
 }
 
-/// Ítems por lote de caras. La cola entrega primero las fotos y después los videos. Con
-/// varios hilos un lote de fotos dura segundos; reagrupar entre lotes cuesta ~0,1 s.
+/// Items per faces batch. The queue delivers photos first and then videos. With
+/// several threads a batch of photos lasts seconds; regrouping between batches costs ~0.1 s.
 const FACES_BATCH: u32 = 32;
 
-/// Hilos que buscan caras en fotos a la vez (ADR-0025). Decodificar un RAW toma ~0,55 s de
-/// CPU y detectar ~0,06 s de GPU: con un solo hilo la GPU pasa casi todo el tiempo
-/// esperando. El motor atiende una evaluación a la vez; los hilos solo superponen la
-/// decodificación.
+/// Threads that search for faces in photos at once (ADR-0025). Decoding a RAW takes ~0.55 s of
+/// CPU and detecting ~0.06 s of GPU: with a single thread the GPU spends almost all its time
+/// waiting. The engine serves one evaluation at a time; the threads only overlap the
+/// decoding.
 fn photo_threads() -> usize {
     std::thread::available_parallelism().map_or(2, |n| (n.get() / 4).clamp(2, 4))
 }
@@ -360,29 +360,29 @@ pub fn run_parallel<T: Sync>(
         }
     });
 }
-/// Videos por lote: cada uno cuesta una docena de fotos, así que el lote se acorta para que
-/// el agrupamiento y el avance se actualicen seguido (ADR-0020).
+/// Videos per batch: each costs a dozen photos, so the batch is shortened so that
+/// clustering and progress update often (ADR-0020).
 const VIDEO_BATCH: usize = 2;
 
-/// Recorta un lote de la cola a lo sumo a [`VIDEO_BATCH`] videos (las fotos van antes).
+/// Trims a batch from the queue to at most [`VIDEO_BATCH`] videos (photos go first).
 pub fn limit_videos(items: &mut Vec<WorkItem>) {
     if let Some(first) = items.iter().position(|i| i.kind == MediaKind::Video) {
         items.truncate(first + VIDEO_BATCH);
     }
 }
 
-/// Si el trabajo en segundo plano (lugares, miniaturas, caras) puede avanzar: no mientras
-/// corre un trabajo sobre los archivos (ADR-0023).
+/// Whether the background work (places, thumbnails, faces) can advance: not while
+/// a job runs over the files (ADR-0023).
 pub fn background_allowed(job_running: bool) -> bool {
     !job_running
 }
 
-/// Un paso de trabajo. `true` si hizo algo (para seguir sin esperar).
+/// One work step. `true` if it did something (to continue without waiting).
 fn step(state: &AppState) -> bool {
     let Some((lib, generation)) = state.library_with_generation() else { return false };
-    // Mientras corre un trabajo (análisis, importación, deshacer, liberar espacio), nada en
-    // segundo plano: leer fotos y videos de la biblioteca o escribir en su base movería el
-    // cabezal del disco de la biblioteca y frenaría el trabajo (ADR-0023). Se retoma solo.
+    // While a job runs (analysis, import, undo, freeing space), nothing in the
+    // background: reading photos and videos from the library or writing to its database would move the
+    // head of the library's disk and slow the job down (ADR-0023). It resumes on its own.
     if !background_allowed(state.is_busy()) {
         crate::video::background_pass(state);
         return false;
@@ -392,8 +392,8 @@ fn step(state: &AppState) -> bool {
         did |= place_pass(&lib, geo) > 0;
     }
     did |= thumb_pass(&lib, &state.platform, &state.thumbs_dir()) > 0;
-    // Copias compatibles de videos, solo si el usuario lo activó (ADR-0021). Empieza una
-    // conversión en su propio hilo y no cuenta como trabajo hecho: el bucle sigue a su ritmo.
+    // Compatible copies of videos, only if the user enabled it (ADR-0021). It starts a
+    // conversion in its own thread and does not count as work done: the loop continues at its own pace.
     crate::video::background_pass(state);
 
     let settings = state.settings();
@@ -401,7 +401,7 @@ fn step(state: &AppState) -> bool {
         return did;
     }
     let Some(engine) = state.face_engine(settings.face_device == "auto") else { return did };
-    // Un detector más nuevo vuelve a mirar toda la biblioteca, conservando los nombres.
+    // A newer detector looks at the whole library again, keeping the names.
     if let Err(e) = lib.db().requeue_faces_for_detector(DETECTOR_VERSION) {
         crate::crashlog::line(&format!("caras: no se pudo volver a encolar para el detector nuevo: {e}"));
     }
@@ -435,7 +435,7 @@ fn step(state: &AppState) -> bool {
         }
         true
     };
-    // Fotos en paralelo; los videos, de a uno (cada uno ya reparte su trabajo en fotogramas).
+    // Photos in parallel; videos one at a time (each one already spreads its work over frames).
     let (videos, photos): (Vec<WorkItem>, Vec<WorkItem>) = items.into_iter().partition(|i| i.kind == MediaKind::Video);
     run_parallel(&photos, photo_threads(), &go, &one);
     run_parallel(&videos, 1, &go, &one);
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn faces_in_a_group_already_assigned_to_a_person_do_not_count_for_the_group() {
-        // El grupo 5 tiene solo una cara con persona: no atrae a una cara nueva parecida.
+        // Group 5 has only one face with a person: it does not attract a similar new face.
         let rows = vec![row(1, &A, Some(1), Some(5), false), row(2, &A2, None, None, false)];
         let got = assign_clusters(&rows);
         assert_eq!(got, vec![(2, Some(6))]);
@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(got[&3], None, "nunca se sugiere una persona rechazada");
     }
 
-    /// Vector unitario a `deg` grados en el plano de los dos primeros ejes.
+    /// Unit vector at `deg` degrees in the plane of the first two axes.
     fn at_angle(deg: f32) -> [f32; 3] {
         let r = deg.to_radians();
         [r.cos(), r.sin(), 0.0]
@@ -518,8 +518,8 @@ mod tests {
 
     #[test]
     fn a_face_clearly_like_a_named_person_is_assigned_without_asking() {
-        // Ana: dos caras confirmadas. Cara 3 a 20° de su centroide (coseno 0,94): se asigna.
-        // Cara 4 a 70° (coseno 0,34): ni asignación ni sugerencia.
+        // Ana: two confirmed faces. Face 3 at 20° from her centroid (cosine 0.94): it is assigned.
+        // Face 4 at 70° (cosine 0.34): neither assignment nor suggestion.
         let rows = vec![
             row(1, &at_angle(-5.0), Some(10), None, false),
             row(2, &at_angle(5.0), Some(10), None, false),
@@ -536,8 +536,8 @@ mod tests {
 
     #[test]
     fn ambiguous_faces_are_only_suggested() {
-        // Dos personas parecidas (a 10° entre sí): la cara queda casi en medio, sin ventaja
-        // suficiente sobre la segunda.
+        // Two similar people (10° apart): the face lands almost in the middle, without enough
+        // margin over the second.
         let rows = vec![
             row(1, &at_angle(0.0), Some(10), None, false),
             row(2, &at_angle(10.0), Some(20), None, false),
@@ -550,8 +550,8 @@ mod tests {
 
     #[test]
     fn auto_assigned_faces_do_not_pull_the_person_centroid() {
-        // La única cara de Ana es automática: no hay centroide confirmado, nada se asigna ni
-        // se sugiere por ella.
+        // Ana's only face is automatic: there is no confirmed centroid, nothing is assigned or
+        // suggested because of her.
         let mut auto = row(1, &at_angle(0.0), Some(10), None, false);
         auto.auto_assigned = true;
         let rows = vec![auto, row(2, &at_angle(1.0), None, None, false)];
@@ -577,7 +577,7 @@ mod tests {
         seen.sort();
         assert_eq!(seen, items, "cada ítem exactamente una vez");
         assert!(peak.load(Ordering::SeqCst) > 1, "los hilos trabajan a la vez");
-        // Un solo hilo y sin ítems también funcionan.
+        // A single thread and no items also work.
         let count = AtomicUsize::new(0);
         run_parallel(&items, 1, &|| true, &|_| {
             count.fetch_add(1, Ordering::SeqCst);
@@ -590,7 +590,7 @@ mod tests {
     #[test]
     fn parallel_pass_stops_on_pause_and_when_the_database_fails() {
         let items: Vec<u32> = (0..100).collect();
-        // Pausa: tras 10 ítems `go` se niega y nadie toma otro.
+        // Pause: after 10 items `go` refuses and nobody takes another.
         let done = AtomicUsize::new(0);
         run_parallel(&items, 4, &|| done.load(Ordering::SeqCst) < 10, &|_| {
             done.fetch_add(1, Ordering::SeqCst);
@@ -598,7 +598,7 @@ mod tests {
         });
         let n = done.load(Ordering::SeqCst);
         assert!((10..=13).contains(&n), "se detuvo al pausar, a lo sumo un ítem en vuelo por hilo: {n}");
-        // La base falla en el ítem 5: los demás hilos terminan el que tenían y paran.
+        // The database fails on item 5: the other threads finish the one they had and stop.
         let done = AtomicUsize::new(0);
         run_parallel(&items, 4, &|| true, &|&i| {
             done.fetch_add(1, Ordering::SeqCst);

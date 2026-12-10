@@ -1,13 +1,13 @@
-//! Registro de diagnóstico en `%LOCALAPPDATA%\com.kakas.acervo\registro.log`: inicio, cierre
-//! normal, cualquier pánico con su traza y las caídas nativas (un códec que rompe la memoria).
-//! Sin él, un cierre inesperado no deja rastro, porque un pánico en Rust termina el proceso sin
-//! pasar por el informe de errores de Windows.
+//! Diagnostic log in `%LOCALAPPDATA%\com.kakas.acervo\registro.log`: startup, normal
+//! shutdown, any panic with its trace and native crashes (a codec that corrupts memory).
+//! Without it, an unexpected close leaves no trace, because a panic in Rust ends the process without
+//! going through the Windows error report.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Tope del archivo: al superarlo se renombra a `registro.old.log` y se empieza otro.
+/// File cap: when exceeded it is renamed to `registro.old.log` and another is started.
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 fn path() -> Option<PathBuf> {
@@ -15,9 +15,9 @@ fn path() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("com.kakas.acervo").join("registro.log"))
 }
 
-/// Agrega una línea con marca de tiempo (segundos Unix, UTC). Nunca falla hacia afuera.
+/// Adds a line with a timestamp (Unix seconds, UTC). It never fails outwardly.
 pub fn line(msg: &str) {
-    // Las pruebas no escriben en el registro real del usuario.
+    // The tests do not write to the user's real log.
     if cfg!(test) {
         return;
     }
@@ -35,8 +35,8 @@ pub fn line(msg: &str) {
     }
 }
 
-/// Instala el gancho de pánico: escribe hilo, mensaje, ubicación y traza, y luego deja actuar
-/// al gancho por defecto.
+/// Installs the panic hook: writes thread, message, location and trace, and then lets the
+/// default hook act.
 pub fn install() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -51,8 +51,8 @@ pub fn install() {
     line(&format!("inicio de Acervo {}", env!("CARGO_PKG_VERSION")));
 }
 
-/// Texto de una excepción nativa: código con su nombre conocido, dirección y, en una
-/// violación de acceso, la operación y la dirección a la que se quiso acceder.
+/// Text of a native exception: code with its known name, address and, in an
+/// access violation, the operation and the address that was being accessed.
 pub fn describe_exception(code: u32, address: usize, module: Option<(&str, usize)>, params: &[usize]) -> String {
     let name = match code {
         0xC000_0005 => " (violación de acceso)",
@@ -79,9 +79,9 @@ pub fn describe_exception(code: u32, address: usize, module: Option<(&str, usize
     out
 }
 
-/// Filtro de excepciones no manejadas: una caída dentro de un códec del sistema (WIC, Media
-/// Foundation, el Shell) no es un pánico de Rust y no dejaba rastro. Escribe el código, la
-/// dirección y el módulo en el registro y deja seguir al manejo de Windows (ADR-0024).
+/// Unhandled exception filter: a crash inside a system codec (WIC, Media
+/// Foundation, the Shell) is not a Rust panic and used to leave no trace. It writes the code, the
+/// address and the module to the log and lets Windows' handling continue (ADR-0024).
 #[cfg(windows)]
 mod native {
     use std::ffi::c_void;
@@ -114,12 +114,12 @@ mod native {
 
     const FROM_ADDRESS: u32 = 0x4;
     const UNCHANGED_REFCOUNT: u32 = 0x2;
-    /// `EXCEPTION_CONTINUE_SEARCH`: que siga el manejo normal (informe de errores de Windows).
+    /// `EXCEPTION_CONTINUE_SEARCH`: let normal handling continue (Windows error report).
     const CONTINUE_SEARCH: i32 = 0;
 
     static PREVIOUS: OnceLock<Option<Filter>> = OnceLock::new();
 
-    /// Módulo (nombre del archivo) y base que contienen `address`.
+    /// Module (file name) and base containing `address`.
     unsafe fn module_of(address: *const c_void) -> Option<(String, usize)> {
         let mut module: *mut c_void = std::ptr::null_mut();
         if unsafe { GetModuleHandleExW(FROM_ADDRESS | UNCHANGED_REFCOUNT, address, &mut module) } == 0 {
@@ -133,7 +133,7 @@ mod native {
     }
 
     unsafe extern "system" fn filter(info: *const ExceptionPointers) -> i32 {
-        // SAFETY: Windows entrega punteros válidos durante el filtro; se leen sin escribir.
+        // SAFETY: Windows hands over valid pointers during the filter; they are read without writing.
         let record = unsafe { info.as_ref().and_then(|p| p.record.as_ref()) };
         if let Some(r) = record {
             let n = (r.params_len as usize).min(r.params.len());
@@ -152,7 +152,7 @@ mod native {
     }
 
     pub fn install() {
-        // SAFETY: registra una función `extern "system"` con la firma que espera Windows.
+        // SAFETY: registers an `extern "system"` function with the signature Windows expects.
         let prev = unsafe { SetUnhandledExceptionFilter(Some(filter)) };
         let _ = PREVIOUS.set(prev);
     }

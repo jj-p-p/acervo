@@ -33,7 +33,7 @@ fn a_burst_keeps_only_the_newest_lines_and_says_how_many_were_left_out() {
     assert_eq!(out[0].level, LogLevel::Warn);
     assert!(out[0].text.starts_with("7 líneas no se muestran"), "{}", out[0].text);
     assert_eq!(&out[1..], &[line(8), line(9), line(10)]);
-    // El conteo de omitidas se reinicia con cada lote.
+    // The omitted count resets with each batch.
     b.push(line(11));
     assert_eq!(b.take_all(), Some(vec![line(11)]));
 }

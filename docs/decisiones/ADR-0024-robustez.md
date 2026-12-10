@@ -1,135 +1,134 @@
-# ADR-0024: robustez ante trabajos vivos, cierres abruptos y códecs que fallan
+# ADR-0024: robustness against live jobs, abrupt closes and failing codecs
 
-Estado: aceptada. Fecha: 2026-10-29. Complementa ADR-0007, ADR-0010, ADR-0017, ADR-0018 y
+Status: accepted. Date: 2026-10-29. Complements ADR-0007, ADR-0010, ADR-0017, ADR-0018 and
 ADR-0021.
 
-## Contexto
+## Context
 
-Una auditoría de solo lectura encontró caminos por los que Acervo podía perder el rastro de un
-original, congelar la ventana o caerse sin dejar registro:
+A read-only audit found paths through which Acervo could lose track of an original, freeze the
+window or crash without leaving a record:
 
-- Reabrir, crear o cerrar una biblioteca con un trabajo en curso corría la recuperación
-  (ADR-0007) sobre ese trabajo vivo: podía dejar un original movido dentro de la biblioteca sin
-  su ítem o borrar un `.acervo-parcial` que se estaba escribiendo.
-- Las alertas graves de la recuperación (un origen eliminado cuya copia falta o no coincide)
-  solo iban a `eprintln!`, que en la versión publicada no se ve.
-- Tras un error grave a mitad de una importación se volvía a ofrecer el mismo plan, ya
-  parcialmente ejecutado; la sesión de importación tampoco sabía de qué biblioteca era.
-- Comandos síncronos (hilo de la ventana) esperaban la base o hacían trabajo pesado.
-- Sin tope de tiempo para WIC y el Shell, sin tope de píxeles, un hilo por petición del
-  protocolo y pánicos que mataban hilos de fondo en silencio. Una violación de acceso dentro
-  de un códec cerraba la app sin rastro y, al reiniciar, volvía a caer con el mismo archivo.
+- Reopening, creating or closing a library with a job in progress ran recovery (ADR-0007) on
+  that live job: it could leave an original moved inside the library without its item or
+  delete an `.acervo-parcial` that was being written.
+- Recovery's serious alerts (a deleted source whose copy is missing or does not match) only
+  went to `eprintln!`, which is not visible in the published version.
+- After a serious error halfway through an import, the same plan, already partially executed,
+  was offered again; the import session also did not know which library it belonged to.
+- Synchronous commands (window thread) waited on the database or did heavy work.
+- No time cap for WIC and the Shell, no pixel cap, one thread per protocol request and panics
+  that silently killed background threads. An access violation inside a codec closed the app
+  without a trace and, on restart, it crashed again with the same file.
 
-## Decisión
+## Decision
 
-### 1. Una biblioteca, una instancia (núcleo)
+### 1. One library, one instance (core)
 
-`Library` mantiene un bloqueo exclusivo de `.acervo/lock` (`File::try_lock`, que en Windows
-es `LockFileEx`) mientras vive. `Library::open` y `Library::create` fallan con
-`Error::Locked` si otra instancia lo tiene, antes de abrir la base y de recuperar. En la app,
-abrir, crear y cerrar reservan el trabajo (`begin_job`): con uno en curso se niegan con un
-mensaje claro. Al abrir se suelta primero la biblioteca actual y se espera hasta 15 s a que el
-trabajador o el protocolo suelten la instancia anterior.
+`Library` holds an exclusive lock on `.acervo/lock` (`File::try_lock`, which on Windows is
+`LockFileEx`) while it lives. `Library::open` and `Library::create` fail with `Error::Locked`
+if another instance holds it, before opening the database and recovering. In the app, opening,
+creating and closing reserve the job (`begin_job`): with one in progress they refuse with a
+clear message. When opening, the current library is released first and it waits up to 15 s for
+the worker or the protocol to release the previous instance.
 
-### 2. La recuperación se ve
+### 2. Recovery is visible
 
-`LibraryInfo` trae el informe de la recuperación (`recovery`) cuando hay alertas o problemas;
-la interfaz muestra un diálogo bloqueante con texto breve y la lista (hasta 8; el resto queda
-en `registro.log`). Todo lo que la recuperación hizo se anota en `registro.log`.
+`LibraryInfo` carries the recovery report (`recovery`) when there are alerts or problems; the
+interface shows a blocking dialog with a short text and the list (up to 8; the rest remains in
+`registro.log`). Everything recovery did is noted in `registro.log`.
 
-### 3. Importación interrumpida
+### 3. Interrupted import
 
-Un error grave después de crear el lote devuelve `Error::Interrupted`: antes, con todos los
-hilos terminados, se corre la misma recuperación de la apertura para cerrar el lote. La app no
-restaura el plan en ese caso (sí cuando el error fue previo a empezar) y la interfaz vuelve al
-paso de origen con el error a la vista. La sesión guarda la raíz y la generación de la apertura
-de la biblioteca; un plan nunca se ejecuta en otra.
+A serious error after the batch was created returns `Error::Interrupted`: before that, with all
+threads finished, the same recovery as on opening is run to close the batch. The app does not
+restore the plan in that case (it does when the error came before starting) and the interface
+goes back to the source step with the error in view. The session stores the root and the
+generation of the library opening; a plan is never executed in another one.
 
-### 4. Nada pesado en el hilo de la ventana
+### 4. Nothing heavy on the window thread
 
-Los comandos de la sesión de importación, `video_status`, `video_cancel`, cerrar biblioteca y
-guardar ajustes son asíncronos (`spawn_blocking`). El espacio libre se guarda 30 s. Una prueba
-revisa el código y falla si un comando síncrono toca la base, la biblioteca o la sesión. El
-protocolo busca los archivos de la revisión por hash con un índice, no recorriendo el análisis.
+The commands of the import session, `video_status`, `video_cancel`, closing the library and
+saving settings are asynchronous (`spawn_blocking`). Free space is cached for 30 s. A test
+reviews the code and fails if a synchronous command touches the database, the library or the
+session. The protocol looks up review files by hash with an index, not by walking the
+analysis.
 
-### 5. Códecs con tope
+### 5. Codecs with caps
 
-- WIC y el Shell corren en un hilo propio con tope de 90 s; pasado el tope se abandona el hilo
-  y el archivo queda sin miniatura. En el análisis eso implica copiar el contenido leído para
-  ese hilo (no puede apuntar a memoria de quien llama si se abandona).
-- WIC rechaza imágenes de más de 250 MP antes de decodificarlas enteras (salvo que el códec
-  las reduzca por sí mismo); se cae a la vista previa incrustada o al Shell.
-- La resolución completa del visor baja a 12000 px de lado; una imagen nativa de más de 64 MB
-  no se carga entera para el zoom (se sirve la versión decodificada en caché).
+- WIC and the Shell run on their own thread with a 90 s cap; past the cap the thread is
+  abandoned and the file is left without a thumbnail. In the analysis this implies copying the
+  content read for that thread (it cannot point to the caller's memory if it is abandoned).
+- WIC rejects images of more than 250 MP before decoding them whole (unless the codec reduces
+  them itself); it falls back to the embedded preview or to the Shell.
+- The viewer's full resolution is lowered to 12000 px per side; a native image of more than
+  64 MB is not loaded whole for zoom (the cached decoded version is served).
 
-### 6. Cierres abruptos y pánicos
+### 6. Abrupt closes and panics
 
-- El trabajador marca `thumb_state`/`faces_state` como "en proceso" (3), confirmado, antes de
-  decodificar; al abrir la biblioteca lo que quedó así pasa a fallido. Un códec que rompe la
-  memoria no provoca un bucle de caídas en cada arranque.
-- Un filtro de excepciones no manejadas (`SetUnhandledExceptionFilter`) escribe en
-  `registro.log` el código, la dirección y el módulo de una caída nativa antes de que Windows
-  cierre la app.
-- Pánicos: el trabajador sobrevive a un paso que falla (lo anota, marca fallido lo que estaba
-  en proceso y espera, con espera creciente); el análisis convierte un pánico con un archivo en
-  un error de ese archivo y devuelve su memoria reservada con un guardián; el protocolo
-  siempre responde (500); el registro de actividad y las conversiones de video no mueren por un
-  pánico; los comandos síncronos que quedan devuelven error en vez de cerrar la app.
-- La versión publicada lleva tablas de líneas (`debug = "line-tables-only"`) para que las trazas
-  de `registro.log` digan archivo y línea. El PDB no va en el instalador: este solo lleva lo
-  que lista `bundle.resources`.
+- The worker marks `thumb_state`/`faces_state` as "in process" (3), committed, before decoding;
+  when opening the library, what was left that way becomes failed. A codec that corrupts memory
+  does not cause a crash loop at every startup.
+- An unhandled exception filter (`SetUnhandledExceptionFilter`) writes to `registro.log` the
+  code, address and module of a native crash before Windows closes the app.
+- Panics: the worker survives a step that fails (it notes it, marks as failed what was in
+  process and waits, with growing wait); the analysis turns a panic on one file into an error
+  for that file and returns its reserved memory with a guard; the protocol always responds
+  (500); the activity log and the video conversions do not die from a panic; the synchronous
+  commands that remain return an error instead of closing the app.
+- The published version carries line tables (`debug = "line-tables-only"`) so that the traces
+  in `registro.log` say file and line. The PDB is not in the installer: it only carries what
+  `bundle.resources` lists.
 
-### 7. Protocolo acotado
+### 7. Bounded protocol
 
-Dos grupos fijos de hilos (4 para vistas previas, resolución completa y caras; 8 para
-miniaturas y video), como mucho dos decodificaciones grandes a la vez y una sola preparación
-por recurso (la segunda petición espera y lo toma de la caché). Toda respuesta de video, sea
-cual sea la forma del `Range`, se recorta a un bloque de 4 MB.
+Two fixed thread pools (4 for previews, full resolution and faces; 8 for thumbnails and
+video), at most two large decodings at a time and a single preparation per resource (the
+second request waits and takes it from the cache). Every video response, whatever the shape of
+the `Range`, is trimmed to a 4 MB block.
 
-### 8. Menos esperas y menos ruido
+### 8. Fewer waits and less noise
 
-- El motor de caras se crea fuera del candado que consulta su estado.
-- Reagrupar caras carga los rechazos una vez (antes, una consulta por cara y persona) y no
-  corre dos veces a la vez.
-- Los eventos `job-progress` se limitan a unos 10 por segundo; los cambios de etapa, el final
-  de la etapa y la pausa siempre pasan, y al terminar el trabajo se emite el último retenido.
-- Los errores que antes se descartaban (miniaturas y caras fallidas con su motivo, reagrupar)
-  van a `registro.log`. Una configuración dañada se aparta como `config.json.bad` y al guardar
-  se sincroniza al disco antes de reemplazar.
+- The face engine is created outside the lock that queries its state.
+- Re-clustering faces loads the rejections once (before, one query per face and person) and
+  does not run twice at the same time.
+- `job-progress` events are limited to about 10 per second; stage changes, the end of the stage
+  and the pause always get through, and when the job ends the last retained one is emitted.
+- Errors that were previously discarded (failed thumbnails and faces with their reason,
+  re-clustering) go to `registro.log`. A damaged configuration is set aside as
+  `config.json.bad` and when saving it is synced to disk before replacing.
 
-### 9. Interfaz
+### 9. Interface
 
-Cada vista tiene su propio límite de errores; Importar retoma, al montarse de nuevo, el
-análisis o la importación en curso o el plan pendiente (`app_state` devuelve `busyJob`, `busy`
-y `hasSession`); una promesa rechazada sin atender muestra un aviso.
+Each view has its own error boundary; Import resumes, when mounted again, the analysis or
+import in progress or the pending plan (`app_state` returns `busyJob`, `busy` and
+`hasSession`); an unhandled rejected promise shows a notice.
 
-## Lo que no se hizo
+## What was not done
 
-- Marca de "intentando" en la caché del análisis: el análisis no se reintenta solo (lo inicia
-  el usuario) y anotar cada archivo antes de leerlo costaría una escritura confirmada por
-  archivo. La caída nativa queda en `registro.log` con el módulo culpable.
-- Servir la resolución completa por partes: el protocolo de Tauri entrega el cuerpo entero; se
-  acota por tamaño.
+- An "attempting" mark in the analysis cache: the analysis is not retried on its own (the user
+  starts it) and noting each file before reading it would cost a committed write per file. The
+  native crash is left in `registro.log` with the culprit module.
+- Serving the full resolution in parts: Tauri's protocol delivers the whole body; it is bounded
+  by size.
 
-## Verificación
+## Verification
 
-Automática: bloqueo de la biblioteca y fallido al abrir (`library.rs`), importación
-interrumpida sin huérfanos (`tests/exec_import.rs`), pánico por archivo en el análisis
-(`pipeline/io_tests.rs`), tope de píxeles (`acervo-win/tests/imaging.rs`), tope de tiempo
-(`acervo-win/src/platform.rs`), rangos, grupos de hilos, semáforo y peticiones repetidas
-(`protocol.rs`), limitador de avance (`state.rs`), sesión con dueño e índice por hash
-(`session/tests.rs`), revisión de comandos síncronos y de las reservas de trabajo
-(`commands.rs`), descripción de excepciones nativas (`crashlog.rs`), configuración dañada
-(`config.rs`), rechazos de caras (`db/faces.rs`) y, en la interfaz, el aviso de recuperación
-y la rehidratación de Importar (`recovery.test.ts`, `importFlow.test.ts`).
+Automatic: library lock and failed-on-open (`library.rs`), interrupted import without orphans
+(`tests/exec_import.rs`), panic per file in the analysis (`pipeline/io_tests.rs`), pixel cap
+(`acervo-win/tests/imaging.rs`), time cap (`acervo-win/src/platform.rs`), ranges, thread pools,
+semaphore and repeated requests (`protocol.rs`), progress limiter (`state.rs`), session with
+owner and hash index (`session/tests.rs`), review of synchronous commands and job reservations
+(`commands.rs`), description of native exceptions (`crashlog.rs`), damaged configuration
+(`config.rs`), face rejections (`db/faces.rs`) and, in the interface, the recovery notice and
+the rehydration of Import (`recovery.test.ts`, `importFlow.test.ts`).
 
-`AppState` no se puede crear en una prueba (arrastra la ventana de Tauri y el ejecutable de
-pruebas no carga sin el manifiesto de la app), así que el trabajador ante un pánico y la
-negativa a cambiar de biblioteca con un trabajo en curso se verifican a mano:
+`AppState` cannot be created in a test (it drags in the Tauri window and the test executable
+does not load without the app manifest), so the worker facing a panic and the refusal to switch
+libraries with a job in progress are verified by hand:
 
-1. Abrir una biblioteca de prueba, empezar un análisis grande y pulsar "Cambiar de
-   biblioteca": aparece el aviso de que hay un trabajo en curso y la biblioteca sigue abierta.
-2. Con una importación en curso, recargar la ventana y pulsar "Cambiar de biblioteca" otra
-   vez: se niega igual (la reserva vive en el backend, no en la pantalla).
-3. Durante un análisis, recargar la ventana (Ctrl+R en desarrollo): Importar vuelve a mostrar
-   el avance y, al terminar, el plan.
+1. Open a test library, start a large analysis and press "Cambiar de biblioteca" (Switch
+   library): the notice that a job is in progress appears and the library stays open.
+2. With an import in progress, reload the window and press "Cambiar de biblioteca" again: it
+   is refused the same way (the reservation lives in the backend, not on the screen).
+3. During an analysis, reload the window (Ctrl+R in development): Import shows the progress
+   again and, when finished, the plan.

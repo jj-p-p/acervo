@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 MIN_AGE_DAYS = 7
 MAX_ROUNDS = 6
-USER_AGENT = "acervo-cargo-cooldown (juanpbarrigaq@gmail.com)"
+USER_AGENT = "acervo-cargo-cooldown (+https://github.com/jj-p-p/acervo)"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Acervo workspace root: a single Cargo.lock for all crates.
@@ -112,14 +112,16 @@ def age_days(created_at, now):
     return (now - dt).total_seconds() / 86400.0
 
 
-def newest_old_enough(current, versions, now):
+def newest_old_enough(current, versions, now, allow_newer=False):
+    """Newest compatible, published (not yanked) version old enough to use. Only older ones
+    unless `allow_newer` (a yanked version may have to move up to a fixed release)."""
     cur = parse_semver(current)
     best = None
     for num, created in versions.items():
         sv = parse_semver(num)
         if sv is None or sv[3] is not None:  # skip pre-releases
             continue
-        if not compatible(cur, sv) or sv >= cur:
+        if not compatible(cur, sv) or sv == cur or (sv > cur and not allow_newer):
             continue
         if age_days(created, now) < MIN_AGE_DAYS:
             continue
@@ -134,7 +136,10 @@ def one_round(apply, cache, now):
         versions = fetch_versions(name, cache)
         created = versions.get(version)
         if created is None:
-            print(f"  aviso: {name}@{version} no aparece en crates.io (yanked?)")
+            # Not among the published, non-yanked versions: it was yanked. Cargo keeps using a
+            # yanked version that is already in the lockfile, which is exactly why it must not pass.
+            target = newest_old_enough(version, versions, now, allow_newer=True)
+            offenders.append((name, version, None, target))
             continue
         age = age_days(created, now)
         if age < MIN_AGE_DAYS:
@@ -142,10 +147,11 @@ def one_round(apply, cache, now):
             offenders.append((name, version, age, target))
     if not offenders:
         return 0
-    print(f"  {len(offenders)} crate(s) con menos de {MIN_AGE_DAYS} dias:")
+    print(f"  {len(offenders)} crate(s) retirados (yanked) o con menos de {MIN_AGE_DAYS} dias:")
     for name, version, age, target in offenders:
-        fix = f"-> {target}" if target else "-> sin version compatible más antigua"
-        print(f"    {name}@{version} ({age:.1f} d) {fix}")
+        fix = f"-> {target}" if target else "-> sin version compatible utilizable"
+        why = "retirada (yanked)" if age is None else f"{age:.1f} d"
+        print(f"    {name}@{version} ({why}) {fix}")
     if not apply:
         return len(offenders)
     stubborn = []
@@ -163,11 +169,16 @@ def one_round(apply, cache, now):
         print(f"    {len(stubborn)} crate(s) se bajan en grupo editando el lockfile:")
         for name, version, target in stubborn:
             print(f"      {name} {version} -> {target}")
+        original = open(LOCK, encoding="utf-8").read()
         rewrite_lock(stubborn)
         r = subprocess.run(["cargo", "fetch"], cwd=CRATE_DIR, capture_output=True, text=True)
         if r.returncode != 0:
-            print("    cargo fetch rechazo el lockfile editado:")
+            # The edited lockfile is not a valid graph (an exact pin in a Cargo.toml, for example):
+            # put the original back and fail, instead of reporting a lockfile cargo cannot use.
+            open(LOCK, "w", encoding="utf-8", newline="\n").write(original)
+            print("    cargo fetch rechazo el lockfile editado; se restauro el original:")
             print("      " + "\n      ".join(r.stderr.strip().splitlines()[-6:]))
+            sys.exit(1)
     return len(offenders)
 
 

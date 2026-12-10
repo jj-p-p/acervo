@@ -330,6 +330,46 @@ fn from_name_moves_a_family_with_the_master_date() {
 }
 
 #[test]
+fn versions_keep_their_numbering_when_the_database_order_differs() {
+    // The import names versions by quality, but the database ids follow the order in which the
+    // copies finished. The adjustment must keep each version's current number, not renumber
+    // them by id.
+    let env = Env::new();
+    let mut b = PlanBuilder::default();
+    let raw = env.file("DSC1.ARW", b"raw");
+    let second = env.file("export/second.jpg", b"second");
+    let first = env.file("export/first.jpg", b"first");
+    let r =
+        b.import(analyzed(&raw, MediaKind::Raw, None), "2020/05/2020-05-01 10.00.00.arw", Category::Dated, Some(dt(2020, 5, 1, 10, 0, 0)));
+    let e2 = b.import(
+        analyzed(&second, MediaKind::Image, None),
+        "2020/05/2020-05-01 10.00.00 (export 2).jpg",
+        Category::Dated,
+        Some(dt(2020, 5, 1, 10, 0, 0)),
+    );
+    let e1 = b.import(
+        analyzed(&first, MediaKind::Image, None),
+        "2020/05/2020-05-01 10.00.00 (export).jpg",
+        Category::Dated,
+        Some(dt(2020, 5, 1, 10, 0, 0)),
+    );
+    b.family(r, 3, VersionKind::Raw, true);
+    b.family(e2, 3, VersionKind::Export, false);
+    b.family(e1, 3, VersionKind::Export, false);
+    run(&env, &b, ImportMode::Copy, &StdFs);
+    let raw_id = id_of(&env, "2020/05/2020-05-01 10.00.00.arw");
+    let second_id = id_of(&env, "2020/05/2020-05-01 10.00.00 (export 2).jpg");
+    let first_id = id_of(&env, "2020/05/2020-05-01 10.00.00 (export).jpg");
+    assert!(second_id < first_id, "the scenario needs (export 2) to have the lower id");
+
+    let rep = adjust_dates(&env.lib, &[raw_id], &DateAdjustment::Shift { seconds: 3600 }, &StdFs).unwrap();
+    assert!(rep.problems.is_empty(), "{:?}", rep.problems);
+    assert_eq!(rel_of(&env, first_id), "2020/05/2020-05-01 11.00.00 (export).jpg");
+    assert_eq!(rel_of(&env, second_id), "2020/05/2020-05-01 11.00.00 (export 2).jpg");
+    assert_eq!(std::fs::read(env.lib.abs("2020/05/2020-05-01 11.00.00 (export).jpg")).unwrap(), b"first");
+}
+
+#[test]
 fn shift_and_set_still_record_manual() {
     let env = Env::new();
     let mut b = PlanBuilder::default();

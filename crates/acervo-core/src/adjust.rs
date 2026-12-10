@@ -114,6 +114,19 @@ pub fn version_label(kind: Option<VersionKind>) -> &'static str {
     }
 }
 
+/// Number of a version in its current name: `stem (label)` is 1, `stem (label n)` is n. A name
+/// without a version label sorts after the numbered ones.
+fn version_number(rel: &str) -> u32 {
+    let stem = rel_stem(rel);
+    let Some(inner) = stem.strip_suffix(')').and_then(|s| s.rfind(" (").map(|i| &s[i + 2..])) else {
+        return u32::MAX;
+    };
+    match inner.rsplit_once(' ') {
+        Some((_, n)) => n.parse().unwrap_or(1),
+        None => 1,
+    }
+}
+
 fn family_members(lib: &Library, fid: i64) -> Result<Vec<i64>> {
     let conn = lib.db().conn();
     let mut stmt = conn.prepare("SELECT id FROM items WHERE family_id = ?1 AND pending = 0 ORDER BY id")?;
@@ -288,8 +301,10 @@ pub fn adjust_dates(lib: &Library, ids: &[i64], adj: &DateAdjustment, fs: &dyn F
             None => units.push(vec![it]),
         }
     }
+    // Versions keep their current numbering: the import numbers them by quality, while ids
+    // follow the order in which the copies finished.
     for u in &mut units {
-        u.sort_by_key(|it| (!it.is_master, it.id));
+        u.sort_by_key(|it| (!it.is_master, version_number(&it.rel), it.id));
     }
 
     // New dates; if a member does not accept the adjustment, the whole family stays as is. With
@@ -579,6 +594,17 @@ mod tests {
         assert_eq!(dated_dir(&dt, Category::Dated), "2019/03");
         assert_eq!(dated_dir(&dt, Category::Undated), "2019/03");
         assert_eq!(dated_dir(&dt, Category::Screenshot), "Capturas/2019/03");
+    }
+
+    #[test]
+    fn version_number_reads_the_label_suffix() {
+        assert_eq!(version_number("2020/05/2020-05-01 10.00.00 (export).jpg"), 1);
+        assert_eq!(version_number("2020/05/2020-05-01 10.00.00 (export 2).jpg"), 2);
+        assert_eq!(version_number("2020/05/2020-05-01 10.00.00 (export 10).jpg"), 10);
+        assert_eq!(version_number("2020/05/2020-05-01 10.00.00 (mejorada).jpg"), 1);
+        assert_eq!(version_number("2020/05/2020-05-01 10.00.00 (mejorada 3).jpg"), 3);
+        assert_eq!(version_number("2020/05/2020-05-01 10.00.00.jpg"), u32::MAX);
+        assert_eq!(version_number("Sin fecha/DSC1-Edit.jpg"), u32::MAX);
     }
 
     #[test]

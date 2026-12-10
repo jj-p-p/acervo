@@ -1,133 +1,133 @@
-# Acervo: plan de implementación
+# Acervo: implementation plan
 
-Convenciones: "principal" es la sesión que coordina; "pista X" es un subagente que trabaja en
-su propio worktree y rama sin tocar archivos de otra pista. Una tarea está lista cuando
-cumple su criterio, tiene pruebas que fallan si el código se rompe (validadas por mutación) y
-fue revisada.
+Conventions: "main" is the session that coordinates; "track X" is a subagent that works in
+its own worktree and branch without touching files from another track. A task is done when
+it meets its criterion, has tests that fail if the code is broken (validated by mutation) and
+has been reviewed.
 
-## Fase 0: cimientos (principal)
+## Phase 0: foundations (main)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Visión, arquitectura, ADR-0001 a ADR-0013 | En `docs/`. |
-| Prueba de concepto de Windows ML con YuNet y SFace | Corre en CPU y GPU (hecho: ver ADR-0010). |
-| Workspace de Cargo y contratos: `acervo-meta/src/lib.rs`, `acervo-core/src/{model,platform,hash}.rs` | `cargo test --workspace` en verde. |
-| Contrato de la interfaz: `src/api/types.ts`, `src/api/backend.ts` | Tipos y comandos definidos. |
+| Vision, architecture, ADR-0001 to ADR-0013 | In `docs/`. |
+| Windows ML proof of concept with YuNet and SFace | Runs on CPU and GPU (done: see ADR-0010). |
+| Cargo workspace and contracts: `acervo-meta/src/lib.rs`, `acervo-core/src/{model,platform,hash}.rs` | `cargo test --workspace` green. |
+| Interface contract: `src/api/types.ts`, `src/api/backend.ts` | Types and commands defined. |
 
-## Fase 1: pistas paralelas
+## Phase 1: parallel tracks
 
-Cada pista es dueña exclusiva de sus archivos. Si una pista necesita cambiar un contrato,
-no lo cambia: lo anota en su informe y el principal decide.
+Each track exclusively owns its files. If a track needs to change a contract, it does not
+change it: it notes it in its report and main decides.
 
-### Pista A: lector de metadatos (`crates/acervo-meta/`)
+### Track A: metadata reader (`crates/acervo-meta/`)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Detección por firma de todos los `Format` | Pruebas por formato con cabeceras mínimas. |
-| TIFF/EXIF: IFD0, ExifIFD, GPS, SubIFDs, vistas previas, `UserComment`, subsegundos, `OffsetTime*` | EXIF construidos byte a byte en ambos órdenes de bytes. |
-| JPEG (APP1, SOF), PNG (`eXIf`, IHDR), WebP (VP8/VP8L/VP8X, `EXIF`), GIF, BMP | Pruebas con archivos mínimos. |
-| ISO-BMFF: HEIF/AVIF (`iinf`/`iloc`, `ispe`), CR3 (`CMT1-4`), MP4/MOV (`mvhd`, `tkhd`, `©xyz`, `keys`/`ilst` creationdate) | Pruebas con cajas construidas. |
-| RAF, ORF/RW2 (firmas especiales), AVCHD MDPM, AVI `IDIT`, XML de Sony | Pruebas con bytes construidos. |
-| Robustez: entradas truncadas, offsets fuera de rango, bucles de IFD, tamaños enormes | Prueba de "fuzz" determinista sin pánicos. |
+| Signature detection of all `Format`s | Per-format tests with minimal headers. |
+| TIFF/EXIF: IFD0, ExifIFD, GPS, SubIFDs, previews, `UserComment`, subseconds, `OffsetTime*` | EXIF built byte by byte in both byte orders. |
+| JPEG (APP1, SOF), PNG (`eXIf`, IHDR), WebP (VP8/VP8L/VP8X, `EXIF`), GIF, BMP | Tests with minimal files. |
+| ISO-BMFF: HEIF/AVIF (`iinf`/`iloc`, `ispe`), CR3 (`CMT1-4`), MP4/MOV (`mvhd`, `tkhd`, `©xyz`, `keys`/`ilst` creationdate) | Tests with constructed boxes. |
+| RAF, ORF/RW2 (special signatures), AVCHD MDPM, AVI `IDIT`, Sony XML | Tests with constructed bytes. |
+| Robustness: truncated inputs, out-of-range offsets, IFD loops, huge sizes | Deterministic "fuzz" test with no panics. |
 
-### Pista B: análisis y plan (`acervo-core`: `scan`, `dedupe`, `dates`, `naming`, `phash`, `plan`, `pipeline`)
+### Track B: analysis and plan (`acervo-core`: `scan`, `dedupe`, `dates`, `naming`, `phash`, `plan`, `pipeline`)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Escaneo con exclusiones, sin seguir enlaces ni uniones | Pruebas sobre árboles temporales. |
-| Fechas: prioridades ADR-0006, patrones de nombre, validación | Tabla de casos. |
-| Nombres y reparto de sufijos determinista (ADR-0003) | Pruebas de colisión y de orden. |
-| Duplicados con confirmación byte a byte (ADR-0004) | Incluye biblioteca existente y grupo con hash igual y bytes distintos (doble de `FsOps`). |
-| dHash y grupos de parecidas con índice por bloques | Pruebas de distancia y de no comparar todo contra todo. |
-| Plan: parejas RAW + JPG, compañeros, categorías, decisiones, carpetas excluidas, resumen | Pruebas por regla de ADR-0005. |
-| `pipeline::analyze` paralelo con progreso y cancelación | Prueba con `Platform` falso. |
+| Scan with exclusions, without following links or junctions | Tests on temporary trees. |
+| Dates: ADR-0006 priorities, name patterns, validation | Table of cases. |
+| Names and deterministic suffix assignment (ADR-0003) | Collision and ordering tests. |
+| Duplicates with byte-by-byte confirmation (ADR-0004) | Includes the existing library and a group with equal hash and different bytes (`FsOps` double). |
+| dHash and similar groups with a block index | Distance tests and a test that it does not compare everything against everything. |
+| Plan: RAW + JPG pairs, companions, categories, decisions, excluded folders, summary | Tests per ADR-0005 rule. |
+| Parallel `pipeline::analyze` with progress and cancellation | Test with a fake `Platform`. |
 
-### Pista C: persistencia y ejecución (`acervo-core`: `db`, `library`, `query`, `execute`, `adjust`, `xmp`)
+### Track C: persistence and execution (`acervo-core`: `db`, `library`, `query`, `execute`, `adjust`, `xmp`)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Esquema SQLite con migraciones, WAL, `synchronous=FULL` | Prueba de creación y reapertura. |
-| `Library::create/open`, `index()`, recuperación al abrir | Pruebas con diario a medias. |
-| `execute` copiar/mover con verificación, cuarentena, espacio libre, cancelación | Pruebas de punta a punta con planes construidos a mano y `FsOps` con fallas inyectadas. |
-| `undo_batch` | Deja el origen bit a bit como estaba. |
-| `adjust` (desfase y fecha fija) con renombre de compañeros y `.xmp` | Pruebas y su deshacer. |
-| Consultas y facetas | Pruebas de cada filtro. |
-| XMP: escritura, lectura, XMP ajeno intacto | Pruebas de ida y vuelta. |
-| Etiquetas, calificación, personas y caras en la base | Pruebas de API de `db`. |
+| SQLite schema with migrations, WAL, `synchronous=FULL` | Creation and reopen test. |
+| `Library::create/open`, `index()`, recovery on open | Tests with a half-written journal. |
+| `execute` copy/move with verification, quarantine, free space, cancellation | End-to-end tests with hand-built plans and `FsOps` with injected failures. |
+| `undo_batch` | Leaves the source bit for bit as it was. |
+| `adjust` (offset and fixed date) with renaming of companions and `.xmp` | Tests and their undo. |
+| Queries and facets | Tests for each filter. |
+| XMP: writing, reading, foreign XMP left intact | Round-trip tests. |
+| Tags, rating, people and faces in the database | `db` API tests. |
 
-### Pista D: Windows (`crates/acervo-win/`) y matemática de caras (`acervo-core::faces`)
+### Track D: Windows (`crates/acervo-win/`) and face math (`acervo-core::faces`)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| `FsOps` con `CopyFileExW`/`MoveFileExW` sin reemplazo, espacio libre, mismo volumen | Pruebas: falla si existe, preserva fecha. |
-| `Platform` con WIC (escala, orientación, JPEG) y Shell para video; zona horaria | Pruebas de ida y vuelta y de orientación. |
-| `FaceEngine` con Windows ML (GPU con caída a CPU) | Prueba con los modelos reales. |
-| `faces`: tensores de entrada, decodificación YuNet, NMS, alineación, coseno, agrupamiento | Pruebas numéricas. |
+| `FsOps` with `CopyFileExW`/`MoveFileExW` without replacement, free space, same volume | Tests: fails if it exists, preserves date. |
+| `Platform` with WIC (scale, orientation, JPEG) and Shell for video; time zone | Round-trip and orientation tests. |
+| `FaceEngine` with Windows ML (GPU with fallback to CPU) | Test with the real models. |
+| `faces`: input tensors, YuNet decoding, NMS, alignment, cosine, clustering | Numerical tests. |
 
-### Pista E: interfaz (`src/`, `index.html`, `package.json`, `vite.config.ts`)
+### Track E: interface (`src/`, `index.html`, `package.json`, `vite.config.ts`)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Vetado e instalación de dependencias de frontend | Informe en `docs/seguridad/`. |
-| `Icon` SVG, tema claro/oscuro, layout | Sin emojis, `currentColor`. |
-| Bienvenida, Biblioteca (cuadrícula virtual, línea de tiempo, filtros), Visor | Funciona contra `mock.ts`. |
-| Asistente de importación y revisión del plan (todas las secciones, parecidas lado a lado) | Funciona contra `mock.ts`. |
-| Personas, Historial (deshacer), Ajustes, ajuste de fecha | Funciona contra `mock.ts`. |
-| Lógica TS probada con `node --test` | Pruebas en verde y validadas por mutación. |
+| Vetting and installation of frontend dependencies | Report in `docs/seguridad/`. |
+| SVG `Icon`, light/dark theme, layout | No emojis, `currentColor`. |
+| Welcome, Library (virtual grid, timeline, filters), Viewer | Works against `mock.ts`. |
+| Import wizard and plan review (all sections, similar ones side by side) | Works against `mock.ts`. |
+| People, History (undo), Settings, date adjustment | Works against `mock.ts`. |
+| TS logic tested with `node --test` | Tests green and validated by mutation. |
 
-### Pista F: lugares, supply chain, identidad y scripts
+### Track F: places, supply chain, identity and scripts
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| `acervo-core::geo` y datos en `resources/geo/` con atribución | Pruebas de ciudades conocidas. |
-| Vetado de crates (Rust) | Informe en `docs/seguridad/`. |
-| `scripts/fetch-models.py`, `scripts/cargo-cooldown.py` | Hash verificado; lockfile limpio. |
-| Ícono SVG, arte de instaladores | En `branding/`. |
+| `acervo-core::geo` and data in `resources/geo/` with attribution | Tests with known cities. |
+| Crate vetting (Rust) | Report in `docs/seguridad/`. |
+| `scripts/fetch-models.py`, `scripts/cargo-cooldown.py` | Hash verified; clean lockfile. |
+| SVG icon, installer artwork | In `branding/`. |
 
-## Fase 2: integración (principal)
+## Phase 2: integration (main)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Fusionar las ramas de las pistas | `cargo test --workspace` y `node --test` en verde. |
-| `src-tauri`: comandos, trabajos, protocolo `acervo://`, cola de caras y miniaturas | La app abre, importa, filtra y deshace. |
-| Pruebas de punta a punta del núcleo completo (análisis + plan + ejecución + deshacer) | `crates/acervo-core/tests/` en verde. |
-| `scripts/mutation-check.sh` | Todas las mutaciones detectadas. |
-| Revisión de código | Hallazgos resueltos. |
-| Instaladores NSIS y MSI | Se instalan y la app arranca. |
-| Verificación manual con archivos reales | `docs/03-verificacion-manual.md` completado. |
+| Merge the track branches | `cargo test --workspace` and `node --test` green. |
+| `src-tauri`: commands, jobs, `acervo://` protocol, faces and thumbnails queue | The app opens, imports, filters and undoes. |
+| End-to-end tests of the whole core (analysis + plan + execution + undo) | `crates/acervo-core/tests/` green. |
+| `scripts/mutation-check.sh` | All mutations detected. |
+| Code review | Findings resolved. |
+| NSIS and MSI installers | They install and the app starts. |
+| Manual verification with real files | `docs/03-verificacion-manual.md` completed. |
 
-## Pista P1: pausa, caché de análisis y registro de actividad (ADR-0017)
+## Track P1: pause, analysis cache and activity log (ADR-0017)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| `JobControl`: cancelar, pausar entre archivos y destino de registro | Pruebas de pausa, reanudar y cancelar en pausa en verde, con esperas acotadas. |
-| Caché persistente del análisis | Plan idéntico con y sin caché; la segunda pasada no lee nada; caché dañada o vieja se descarta. |
-| Registro de actividad (archivo por trabajo, lotes de 200 ms, rotación) | Pruebas de lotes, tope y rotación en verde. |
-| Interfaz: Pausar/Reanudar, "En pausa", panel "Registro" | `pnpm test` y `pnpm build` en verde. |
+| `JobControl`: cancel, pause between files and log destination | Pause, resume and cancel-while-paused tests green, with bounded waits. |
+| Persistent analysis cache | Identical plan with and without cache; the second pass reads nothing; a damaged or old cache is discarded. |
+| Activity log (one file per job, 200 ms batches, rotation) | Batching, cap and rotation tests green. |
+| Interface: `Pausar`/`Reanudar` (Pause/Resume), `En pausa` (Paused), `Registro` (Log) panel | `pnpm test` and `pnpm build` green. |
 
-## Pista X1: importación en paralelo (ADR-0018)
+## Track X1: parallel import (ADR-0018)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Hilos por unidad (principal y compañeros) con turnos por disco y diario en transacciones cortas | Resultado idéntico con 1 y 4 hilos; compañero después de su principal; fallas aisladas. |
-| Copia propia en bloques de 8 MiB y salvaguarda de una pasada (relectura sin caché + comparación) | El origen nunca se elimina si la copia del disco difiere; pruebas de `hash.rs` y `fs_ops.rs`. |
-| Pausa y cancelación entre unidades; cortes a mitad | Diario consistente, recuperación y deshacer devuelven todo; esperas acotadas. |
+| Threads per unit (primary and companions) with turns per disk and journal in short transactions | Identical result with 1 and 4 threads; companion after its primary; isolated failures. |
+| Own copy in 8 MiB blocks and a single-pass safeguard (uncached re-read + comparison) | The source is never deleted if the copy on disk differs; `hash.rs` and `fs_ops.rs` tests. |
+| Pause and cancellation between units; mid-way cuts | Consistent journal, recovery and undo return everything; bounded waits. |
 
-## Pista V1: reproducción de videos (ADR-0021)
+## Track V1: video playback (ADR-0021)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Decisión pura (contenedor, códecs, tamaño, caché) en `acervo-core::video` | Pruebas de decisión, tamaño, rotación y nombres en verde. |
-| Sondeo y copia compatible con Media Foundation (`acervo-win::transcode`) | Prueba de integración: MP4, MOV girado y WMV convertidos a H.264 legibles; dañados fallan rápido. |
-| Comandos `video_*`, ruta `/proxy/<id>`, caché con tope y modo en segundo plano | Pruebas de `src-tauri` en verde. |
-| Visor: estado de reproducción, avance, cancelación y respaldo con la app de Windows | `pnpm test` y `pnpm build` en verde; verificación manual 7. |
+| Pure decision (container, codecs, size, cache) in `acervo-core::video` | Decision, size, rotation and name tests green. |
+| Probing and Media Foundation-compatible copy (`acervo-win::transcode`) | Integration test: MP4, rotated MOV and WMV converted to readable H.264; damaged ones fail fast. |
+| `video_*` commands, `/proxy/<id>` route, capped cache and background mode | `src-tauri` tests green. |
+| Viewer: playback state, progress, cancellation and fallback to the Windows app | `pnpm test` and `pnpm build` green; manual verification 7. |
 
-## Pista V2: mejorar la calidad de videos (ADR-0022)
+## Track V2: video quality enhancement (ADR-0022)
 
-| Tarea | Listo cuando |
+| Task | Done when |
 |---|---|
-| Plan puro (tamaños, escalador, mínimo de RTX, estimaciones, nombres) en `acervo-core::enhance` | Pruebas unitarias en verde. |
-| Cadena D3D11 con superresolución RTX/Intel, desentrelazado y ruido (`acervo-win::enhance`) | Prueba de integración: sale el tamaño pedido con audio y la superresolución actúa en la RTX. |
-| Versión `enhanced` con diario, recuperación y deshacer (`acervo-core::derived`, esquema v5) | `exec_derived` y la prueba de punta a punta en verde; original byte a byte igual. |
-| Trabajo largo `video_enhance` y diálogo "Mejorar calidad" en visor y selección | `pnpm test` y `pnpm build` en verde; verificación manual 8. |
-| Etapa de modelo ONNX (Real-ESRGAN realesr-general-x4v3) | Pendiente de aprobar la exportación del modelo. |
+| Pure plan (sizes, scaler, RTX minimum, estimates, names) in `acervo-core::enhance` | Unit tests green. |
+| D3D11 chain with RTX/Intel super-resolution, deinterlacing and noise (`acervo-win::enhance`) | Integration test: the requested size comes out with audio and super-resolution acts on the RTX. |
+| `enhanced` version with journal, recovery and undo (`acervo-core::derived`, schema v5) | `exec_derived` and the end-to-end test green; original byte for byte equal. |
+| Long-running `video_enhance` job and `Mejorar calidad` (Improve quality) dialog in the viewer and selection | `pnpm test` and `pnpm build` green; manual verification 8. |
+| ONNX model stage (Real-ESRGAN realesr-general-x4v3) | Pending approval of the model export. |

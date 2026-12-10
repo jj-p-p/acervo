@@ -1,47 +1,47 @@
-# Avisos de terceros
+# Third-party notices
 
-Acervo se distribuye bajo la licencia MIT (`LICENSE`). Incluye o usa los siguientes
-componentes de terceros.
+Acervo is distributed under the MIT license (`LICENSE`). It includes or uses the following
+third-party components.
 
-## Datos y modelos incluidos en el instalador
+## Data and models included in the installer
 
-| Componente | Origen | Licencia | Detalle |
+| Component | Source | License | Details |
 |---|---|---|---|
 | YuNet `face_detection_yunet_2023mar.onnx` | OpenCV Zoo, Shiqi Yu | MIT | `resources/models/LICENSES.md` |
-| SFace `face_recognition_sface_2021dec.onnx` | OpenCV Zoo, Yaoyao Zhong; conversión de Chengrui Wang | Apache-2.0 | `resources/models/LICENSES.md` |
-| Ciudades (`resources/geo/cities.tsv`) | GeoNames `cities15000`, `admin1CodesASCII` | CC BY 4.0 | `resources/geo/ATTRIBUTION.md` |
-| Nombres de países (`resources/geo/countries-es.tsv`) | Unicode CLDR 48.0.0 | Unicode License v3 | `resources/geo/ATTRIBUTION.md` |
+| SFace `face_recognition_sface_2021dec.onnx` | OpenCV Zoo, Yaoyao Zhong; conversion by Chengrui Wang | Apache-2.0 | `resources/models/LICENSES.md` |
+| Cities (`resources/geo/cities.tsv`) | GeoNames `cities15000`, `admin1CodesASCII` | CC BY 4.0 | `resources/geo/ATTRIBUTION.md` |
+| Country names (`resources/geo/countries-es.tsv`) | Unicode CLDR 48.0.0 | Unicode License v3 | `resources/geo/ATTRIBUTION.md` |
 
-Atribución requerida por CC BY 4.0: datos de ciudades © GeoNames (https://www.geonames.org/),
-https://creativecommons.org/licenses/by/4.0/. Se conservan solo nombre, región, país y
-coordenadas redondeadas a 4 decimales.
+Attribution required by CC BY 4.0: city data © GeoNames (https://www.geonames.org/),
+https://creativecommons.org/licenses/by/4.0/. Only name, region, country and coordinates
+rounded to 4 decimals are kept.
 
-## Crates de Rust (enlazados en el ejecutable)
+## Rust crates (linked into the executable)
 
-| Crate | Licencia |
+| Crate | License |
 |---|---|
 | `tauri`, `tauri-build`, `tauri-plugin-dialog`, `tauri-plugin-opener`, `tauri-plugin-single-instance` | Apache-2.0 OR MIT |
 | `windows` (Microsoft) | MIT OR Apache-2.0 |
 | `rusqlite`, `libsqlite3-sys` | MIT |
-| SQLite (amalgamado incluido por `libsqlite3-sys`) | Dominio público |
+| SQLite (amalgamation bundled by `libsqlite3-sys`) | Public domain |
 | `blake3` | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception |
 | `serde`, `serde_json`, `thiserror` | MIT OR Apache-2.0 |
 
-La lista completa de crates transitivos está en `Cargo.lock`; su vetado, en
+The full list of transitive crates is in `Cargo.lock`; its vetting is in
 `docs/seguridad/vetado-rust-2026-10-27.md`.
 
-## Paquetes npm (incluidos en la interfaz)
+## npm packages (included in the interface)
 
-| Paquete | Licencia |
+| Package | License |
 |---|---|
 | `react`, `react-dom` | MIT |
 | `@tauri-apps/api`, `@tauri-apps/plugin-dialog`, `@tauri-apps/plugin-opener` | Apache-2.0 OR MIT |
 
-Las herramientas de compilación (Vite, TypeScript, `@vitejs/plugin-react`, `@tauri-apps/cli`)
-no se distribuyen con la app. Vetado en `docs/seguridad/`.
+The build tools (Vite, TypeScript, `@vitejs/plugin-react`, `@tauri-apps/cli`) are not
+distributed with the app. Vetting in `docs/seguridad/`.
 
-## Componentes del sistema (no incluidos)
+## System components (not included)
 
-Acervo usa componentes de Windows que no redistribuye: Windows Imaging Component, las
-extensiones de códec de Microsoft (Raw Image Extension, HEIF, WebP), Media Foundation,
-Windows ML (`Windows.AI.MachineLearning`) y WebView2.
+Acervo uses Windows components that it does not redistribute: Windows Imaging Component, the
+Microsoft codec extensions (Raw Image Extension, HEIF, WebP), Media Foundation, Windows ML
+(`Windows.AI.MachineLearning`) and WebView2.

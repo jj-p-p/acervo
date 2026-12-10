@@ -129,8 +129,6 @@ never with sole originals:
    or People show the device: GPU or CPU).
 3. Uninstall from Windows Settings: the app folder disappears; the library and
    `%APPDATA%\Acervo` are kept.
-4. Repeat with `Acervo_0.1.0_x64_es-ES.msi` (asks for administrator, installs in Program
-   Files).
 
 ## 7. Video playback (ADR-0021)
 

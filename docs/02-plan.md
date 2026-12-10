@@ -93,7 +93,7 @@ change it: it notes it in its report and main decides.
 | End-to-end tests of the whole core (analysis + plan + execution + undo) | `crates/acervo-core/tests/` green. |
 | `scripts/mutation-check.sh` | All mutations detected. |
 | Code review | Findings resolved. |
-| NSIS and MSI installers | They install and the app starts. |
+| Per-user NSIS installer | They install and the app starts. |
 | Manual verification with real files | `docs/03-verificacion-manual.md` completed. |
 
 ## Track P1: pause, analysis cache and activity log (ADR-0017)

@@ -39,7 +39,7 @@ cargo test --workspace                    # Rust tests (unit, end-to-end, Window
 pnpm test                                 # UI logic with node --test
 bash scripts/mutation-check.sh            # mutation check: every mutation must be detected
 pnpm tauri dev                            # app in development mode
-pnpm tauri build                          # NSIS (.exe) and MSI installers
+pnpm tauri build                          # per-user NSIS setup (.exe)
 ```
 
 Run `bash` commands from Git Bash at the repository root. `pnpm test` runs

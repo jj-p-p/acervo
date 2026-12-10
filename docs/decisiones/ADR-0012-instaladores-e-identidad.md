@@ -1,6 +1,8 @@
 # ADR-0012: installers and identity
 
-Status: accepted. Date: 2026-10-27.
+Status: accepted. Date: 2026-10-27. Amended 2026-12-10: only the per-user NSIS installer is
+shipped; the MSI target and its `wix` configuration were removed (the MSI notes below are
+historical, and the `upgradeCode` stays reserved in case an MSI is ever shipped again).
 
 ## Decision
 

@@ -71,7 +71,7 @@ A local, offline desktop application for Windows that:
 | Place from GPS with offline reverse geocoding | |
 | Date adjustment (clock offset or manual date) that renames | |
 | Import history and undo | |
-| NSIS and MSI installers | |
+| Per-user NSIS installer | |
 
 ## User
 

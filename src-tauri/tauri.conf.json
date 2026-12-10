@@ -29,7 +29,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",
@@ -56,12 +56,6 @@
         "languages": ["Spanish"],
         "displayLanguageSelector": false,
         "startMenuFolder": "Acervo"
-      },
-      "wix": {
-        "language": "es-ES",
-        "bannerPath": "../branding/installer/wix-banner.bmp",
-        "dialogImagePath": "../branding/installer/wix-dialog.bmp",
-        "upgradeCode": "15917D2F-95E4-5642-8823-95A04662F7BC"
       }
     },
     "publisher": "JP",

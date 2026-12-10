@@ -1,199 +1,200 @@
-# ADR-0020: caras en videos, más alcance del detector y asignación automática
+# ADR-0020: faces in videos, wider detector reach and automatic assignment
 
-Estado: aceptada. Fecha: 2026-10-29. Complementa ADR-0010 (reconocimiento facial).
+Status: accepted. Date: 2026-10-29. Complements ADR-0010 (face recognition).
 
-## Contexto
+## Context
 
-Hasta ahora las caras se buscaban solo en fotos: el trabajador marcaba los videos como
-procesados sin mirarlos, así que una persona nunca aparecía en sus videos y el filtro
-"videos de Ana" no devolvía nada. Además, el usuario reportó dos problemas en fotos:
+Until now faces were searched only in photos: the worker marked videos as processed without
+looking at them, so a person never appeared in their videos and the "videos of Ana" filter
+returned nothing. In addition, the user reported two problems with photos:
 
-- El detector **no ve caras** en algunas fotos (grupos, caras chicas o de perfil).
-- La app **vuelve a preguntar el nombre** de alguien ya nombrado: caras muy parecidas a
-  "Alexandra Velis" seguían saliendo como grupos "Sin nombre".
+- The detector **does not see faces** in some photos (groups, small or profile faces).
+- The app **asks again for the name** of someone already named: faces very similar to
+  "Alexandra Velis" kept coming out as "Sin nombre" (Unnamed) groups.
 
-Restricciones: sin dependencias nuevas (se usa Media Foundation del crate `windows`, ya
-presente), nunca colgarse con videos dañados (la biblioteca tiene MP4/MOV sin `moov`) y no
-perder nunca un nombre que puso el usuario.
+Constraints: no new dependencies (Media Foundation from the `windows` crate is used, already
+present), never hang on damaged videos (the library has MP4/MOV files without `moov`) and
+never lose a name that the user set.
 
-## Decisión
+## Decision
 
-### 1. Fotogramas de video con Media Foundation
+### 1. Video frames with Media Foundation
 
-`Platform::video_frames(ruta, max_px, tolerancia_ms, elegir)` (`acervo-win/src/video.rs`)
-abre el archivo con `IMFSourceReader` y su procesador de video (`MF_SOURCE_READER_ENABLE_
-VIDEO_PROCESSING`, salida RGB32), informa la duración (`MF_PD_DURATION`) para que el núcleo
-elija los instantes, y por cada uno busca (`SetCurrentPosition`) y decodifica hacia adelante
-hasta llegar (máximo 45 muestras tras el cuadro clave). Cada fotograma:
+`Platform::video_frames(path, max_px, tolerance_ms, choose)` (`acervo-win/src/video.rs`) opens
+the file with `IMFSourceReader` and its video processor (`MF_SOURCE_READER_ENABLE_VIDEO_
+PROCESSING`, RGB32 output), reports the duration (`MF_PD_DURATION`) so that the core chooses
+the instants, and for each one it seeks (`SetCurrentPosition`) and decodes forward until it
+arrives (at most 45 samples after the key frame). Each frame:
 
-- se recorta a la apertura visible (`MF_MT_MINIMUM_DISPLAY_APERTURE`, p. ej. 1080 de 1088),
-- se ensancha según la relación de aspecto del píxel (HDV 1440x1080 se ve 1920x1080),
-- se reduce a 1280 px de lado mayor,
-- se gira según `MF_MT_VIDEO_ROTATION` (90 = girar en sentido horario, como un video
-  vertical de teléfono). El sentido se comprobó contra la miniatura del Shell de un MP4
-  escrito con esa rotación (prueba `rotated_video_frames_match_the_shell_thumbnail`).
+- is cropped to the visible aperture (`MF_MT_MINIMUM_DISPLAY_APERTURE`, e.g. 1080 of 1088),
+- is widened according to the pixel aspect ratio (HDV 1440x1080 looks like 1920x1080),
+- is reduced to 1280 px on the longer side,
+- is rotated according to `MF_MT_VIDEO_ROTATION` (90 = rotate clockwise, like a vertical phone
+  video). The direction was checked against the Shell thumbnail of an MP4 written with that
+  rotation (test `rotated_video_frames_match_the_shell_thumbnail`).
 
-**Robustez.** Todo corre en un hilo propio en modo de fondo (`THREAD_MODE_BACKGROUND_BEGIN`:
-menos prioridad de CPU y de disco) con un tope total de 90 s por video. Si se pasa, se pide
-al hilo que se detenga, el ítem queda como fallido y el trabajador sigue (Media Foundation no
-se puede abortar desde afuera: en el peor caso queda un hilo terminando por su cuenta). Un
-archivo sin `moov`, basura, vacío o inexistente falla al abrirse, en milisegundos. Si un
-video truncado entrega algunos fotogramas y luego falla, se usan los que hubo.
+**Robustness.** Everything runs on its own thread in background mode
+(`THREAD_MODE_BACKGROUND_BEGIN`: lower CPU and disk priority) with a total cap of 90 s per
+video. If it is exceeded, the thread is asked to stop, the item is left as failed and the
+worker continues (Media Foundation cannot be aborted from outside: in the worst case a thread
+is left finishing on its own). A file without `moov`, garbage, empty or nonexistent fails when
+opened, in milliseconds. If a truncated video delivers some frames and then fails, the ones
+obtained are used.
 
-`tolerancia_ms`: al muestrear se acepta un cuadro hasta 1 s antes del instante pedido (no se
-decodifica de más tras cada cuadro clave). Con 0 se entrega el primer cuadro en o después del
-instante: así se vuelve exactamente al fotograma de una cara para regenerar su recorte.
+`tolerance_ms`: when sampling, a frame up to 1 s before the requested instant is accepted (no
+extra decoding after each key frame). With 0, the first frame at or after the instant is
+delivered: this is how it goes back exactly to a face's frame to regenerate its crop.
 
-### 2. Qué fotogramas mirar
+### 2. Which frames to look at
 
-`video_faces::frame_times(duración)`: se salta el 5 % de cada borde (fundidos, cámara
-apuntando al piso), el tramo central se divide en `n = ceil(tramo / 4 s)` partes, con `n`
-entre 1 y **12**, y se toma el centro de cada parte. Un clip de 2 s da 1 fotograma; uno de
-20 s, 5; uno de 1 min o más, 12. Sin duración conocida se mira el primer cuadro.
+`video_faces::frame_times(duration)`: 5 % of each edge is skipped (fades, camera pointing at
+the floor), the central stretch is divided into `n = ceil(stretch / 4 s)` parts, with `n`
+between 1 and **12**, and the center of each part is taken. A 2 s clip gives 1 frame; a 20 s
+one, 5; one of 1 min or more, 12. With unknown duration, the first frame is looked at.
 
-Por qué 12 y 4 s: una persona que aparece en un video casero suele estar varios segundos;
-cada 4 s es suficiente para verla de frente al menos una vez. El tope acota el costo de un
-video al de una docena de fotos, sea cual sea su duración (los videos largos son pocos).
+Why 12 and 4 s: a person who appears in a home video is usually there for several seconds;
+every 4 s is enough to see them from the front at least once. The cap bounds the cost of a
+video to that of a dozen photos, whatever its duration (long videos are few).
 
-### 3. Una cara por persona y por video
+### 3. One face per person and per video
 
-La misma persona sale en muchos fotogramas. `video_faces::dedup` agrupa las detecciones de
-todo el video por líder, en orden de calidad descendente (calidad = puntaje de YuNet por el
-lado de la caja, saturado en 112 px, la entrada de SFace): cada cara se une al grupo de
-centroide más parecido si el coseno alcanza **0,40** (el mismo umbral de agrupamiento
-general; dentro de un video la luz y la cámara se mantienen y la misma persona suele superarlo
-de lejos), **y si ese grupo no tiene ya una cara del mismo fotograma** (dos caras simultáneas
-son dos personas, aunque se parezcan: gemelos). Cada grupo se guarda como una sola cara:
-caja y fotograma de su mejor cara, y como vector el **centroide** de todas (más estable frente
-a gestos y perfiles que un solo fotograma).
+The same person appears in many frames. `video_faces::dedup` groups the detections of the
+whole video by leader, in descending order of quality (quality = YuNet score times the box
+side, saturated at 112 px, SFace's input): each face joins the group with the most similar
+centroid if the cosine reaches **0.40** (the same general clustering threshold; within a video
+the light and the camera stay the same and the same person usually exceeds it by far), **and
+if that group does not already have a face from the same frame** (two simultaneous faces are
+two people, even if they look alike: twins). Each group is stored as a single face: box and
+frame of its best face, and as vector the **centroid** of all of them (more stable against
+expressions and profiles than a single frame).
 
-En la base, `faces.frame_ms` (migración 4, NULL en fotos) guarda el instante del fotograma.
-El recorte de la cara se guarda en la caché al detectarla (sale del fotograma ya
-decodificado); si la caché se borra, `acervo://face/<id>` vuelve a extraer ese mismo
-fotograma con tolerancia 0.
+In the database, `faces.frame_ms` (migration 4, NULL for photos) stores the frame's instant.
+The face crop is stored in the cache when detected (it comes from the already decoded frame);
+if the cache is deleted, `acervo://face/<id>` extracts that same frame again with tolerance 0.
 
-### 4. Cola: fotos primero, videos después
+### 4. Queue: photos first, videos after
 
-La cola de caras entrega primero todas las fotos pendientes y después los videos (`ORDER BY
-kind = 'video', id`), y un lote lleva a lo sumo 2 videos (cada uno cuesta una docena de fotos;
-así el agrupamiento y el avance se actualizan seguido y la pausa responde rápido). Se eligió
-"después" y no intercalado porque el usuario nombra personas a partir de las fotos, que son
-la mayoría y dan más caras por segundo de cómputo; cuando llegan los videos, sus caras ya
-encuentran personas con nombre. La pausa, `faces_enabled` y el cambio de biblioteca se
-respetan entre ítems, igual que con fotos.
+The face queue delivers all pending photos first and then the videos (`ORDER BY kind =
+'video', id`), and a batch carries at most 2 videos (each one costs a dozen photos; this way
+clustering and progress are updated often and pause responds quickly). "After" was chosen
+rather than interleaved because the user names people from photos, which are the majority and
+give more faces per second of compute; when the videos arrive, their faces already find named
+people. Pause, `faces_enabled` and library switching are honored between items, as with
+photos.
 
-La migración 4 también devuelve a la cola los videos que las versiones anteriores marcaron
-como procesados sin mirarlos (los que no tienen caras).
+Migration 4 also puts back in the queue the videos that earlier versions marked as processed
+without looking at them (those with no faces).
 
-### 5. Más alcance del detector (fotos y fotogramas)
+### 5. Wider detector reach (photos and frames)
 
-Antes: una sola pasada de YuNet (entrada fija de 640x640) sobre la foto decodificada a 1280
-px. En una foto de 6000 px, eso es una escala de ~0,11: una cara de menos de ~150 px reales
-queda por debajo de lo que YuNet ve (~15 px en su entrada).
+Before: a single YuNet pass (fixed 640x640 input) over the photo decoded at 1280 px. In a
+6000 px photo, that is a scale of ~0.11: a face of less than ~150 real px falls below what
+YuNet sees (~15 px in its input).
 
-Ahora (`faces::detect_faces_tiled`):
+Now (`faces::detect_faces_tiled`):
 
-- La foto se decodifica a **2048 px** (orientada según EXIF, como antes: `decode_still`
-  aplica la orientación y no gira dos veces lo que el códec ya enderezó).
-- **Pasada entera** (caras grandes) y **segunda pasada por mosaicos** de 1024 px con 160 px
-  de solape (2048x1365 da 3x2 mosaicos), solo si la imagen supera 1280 px. Cada mosaico se ve
-  a escala 0,625: el doble de resolución que antes. En un mosaico se descartan las caras
-  cortadas por un borde interior (otro mosaico o la pasada entera las ve enteras) y al final
-  todo se une con NMS (IoU 0,3). Costo: 7 evaluaciones de YuNet en vez de 1 por foto; YuNet es
-  liviano (unos milisegundos en GPU, decenas en CPU) y el vector de SFace por cara no cambia.
-- **Umbral de puntaje 0,75** (antes 0,8). Recupera caras de perfil o con poca luz; las
-  detecciones falsas que entren se descartan desde Personas ("No es una cara").
-- Lado mínimo de caja: 24 px de la imagen decodificada (sin cambio; por debajo el vector de
-  SFace no es confiable y ensucia los grupos).
+- The photo is decoded at **2048 px** (oriented according to EXIF, as before: `decode_still`
+  applies the orientation and does not rotate twice what the codec already straightened).
+- **Whole pass** (large faces) and a **second pass by tiles** of 1024 px with 160 px overlap
+  (2048x1365 gives 3x2 tiles), only if the image exceeds 1280 px. Each tile is seen at scale
+  0.625: twice the resolution as before. In a tile, faces cut by an inner edge are discarded
+  (another tile or the whole pass sees them whole) and at the end everything is merged with
+  NMS (IoU 0.3). Cost: 7 YuNet evaluations instead of 1 per photo; YuNet is light (a few
+  milliseconds on GPU, tens on CPU) and the SFace vector per face does not change.
+- **Score threshold 0.75** (before 0.8). It recovers profile or low-light faces; the false
+  detections that get in are discarded from People ("No es una cara", Not a face).
+- Minimum box side: 24 px of the decoded image (unchanged; below that the SFace vector is not
+  reliable and pollutes the groups).
 
-Las pruebas lo miden con un motor falso que solo "ve" caras de al menos 12 px del tensor: una
-cara de 30 px en una foto de 2048 no se encuentra en una pasada y sí con mosaicos, una sola
-vez y en el lugar correcto; una cara de 300 px que cruza mosaicos sale una sola vez.
+The tests measure this with a fake engine that only "sees" faces of at least 12 px of the
+tensor: a 30 px face in a 2048 photo is not found in a single pass but is found with tiles,
+exactly once and in the right place; a 300 px face that crosses tiles comes out only once.
 
-**Volver a analizar la biblioteca.** `faces::DETECTOR_VERSION` (ahora 2) se guarda en
-`settings.faces_detector_version`. Al empezar cada paso, si la biblioteca se analizó con una
-versión menor (sin marca = 1), todos los ítems vuelven a la cola una sola vez.
+**Re-analyzing the library.** `faces::DETECTOR_VERSION` (now 2) is stored in
+`settings.faces_detector_version`. At the start of each step, if the library was analyzed with
+a lower version (no mark = 1), all items return to the queue once.
 
-**Sin perder nombres.** `Db::replace_faces` empareja cada cara anterior con la nueva que mejor
-le corresponde, uno a uno: en fotos por solape de cajas (IoU ≥ 0,4); en videos, donde la cara
-puede salir de otro fotograma, por similitud de vectores (coseno ≥ 0,5). La nueva hereda la
-persona, el descarte y los rechazos. Una cara con nombre que la nueva búsqueda no encuentra
-**se conserva tal cual**. Las caras sin nombre y sin pareja se borran, y sus recortes en caché
-también.
+**Without losing names.** `Db::replace_faces` pairs each previous face with the new one that
+corresponds best to it, one to one: in photos by box overlap (IoU >= 0.4); in videos, where
+the face can come from another frame, by vector similarity (cosine >= 0.5). The new one
+inherits the person, the dismissal and the rejections. A named face that the new search does
+not find **is kept as it is**. Unnamed faces without a match are deleted, and so are their
+cached crops.
 
-### 6. No volver a preguntar por alguien con nombre
+### 6. Not asking again about someone who has a name
 
-Causa del problema: las caras libres se agrupaban entre sí sin mirar a las personas con
-nombre; la sugerencia (coseno ≥ 0,45 contra el centroide de la persona) se calculaba, pero
-"Sin nombre" mostraba igual el grupo y preguntaba "¿Quién es?".
+Cause of the problem: free faces were grouped among themselves without looking at the named
+people; the suggestion (cosine >= 0.45 against the person's centroid) was computed, but
+"Sin nombre" still showed the group and asked "¿Quién es?" (Who is this?).
 
-Ahora:
+Now:
 
-- **Asignación automática** (`worker::auto_assignments`, al reagrupar): una cara libre se
-  asigna sola a una persona si el coseno contra el centroide de sus caras **confirmadas** es
-  ≥ **0,55** y le saca ≥ **0,10** a la segunda persona más parecida. Nunca a una persona
-  rechazada para esa cara, nunca sobre una cara descartada o ya nombrada. Se marca
-  `faces.auto_assigned = 1` (migración 4): esas caras no cuentan para el centroide (un error no
-  arrastra a otros) y vuelven a "confirmadas" si el usuario las asigna a mano. Se reescriben
-  los `.xmp` de los ítems afectados. 0,55 es estricto: SFace recomienda 0,363 para "misma
-  persona" entre dos caras sueltas, y contra un centroide la misma persona da valores más
-  altos que entre pares.
-- **Las caras con sugerencia ya no forman grupos "Sin nombre"**: se resuelven desde la ficha de
-  la persona sugerida ("¿Es Alexandra?"). Nombrar o descartar un grupo solo toca sus caras sin
-  sugerencia.
-- Tras nombrar un grupo, `after_people_change` reagrupa: los grupos restantes que se parecen a
-  esa persona pasan a sugerencia o asignación automática en el mismo momento.
-- Los rechazos se respetan siempre: ni sugerencia ni asignación automática para una persona
-  rechazada en esa cara (probado).
+- **Automatic assignment** (`worker::auto_assignments`, when re-clustering): a free face is
+  assigned by itself to a person if the cosine against the centroid of their **confirmed**
+  faces is >= **0.55** and it beats the second most similar person by >= **0.10**. Never to a
+  person rejected for that face, never over a dismissed or already named face. It is marked
+  `faces.auto_assigned = 1` (migration 4): those faces do not count toward the centroid (an
+  error does not drag others along) and return to "confirmed" if the user assigns them by
+  hand. The `.xmp` files of the affected items are rewritten. 0.55 is strict: SFace recommends
+  0.363 for "same person" between two single faces, and against a centroid the same person
+  gives higher values than between pairs.
+- **Faces with a suggestion no longer form "Sin nombre" groups**: they are resolved from the
+  suggested person's card ("¿Es Alexandra?", Is it Alexandra?). Naming or dismissing a group
+  only touches its faces without a suggestion.
+- After naming a group, `after_people_change` re-clusters: the remaining groups that look like
+  that person become a suggestion or automatic assignment at that same moment.
+- Rejections are always honored: neither suggestion nor automatic assignment for a person
+  rejected on that face (tested).
 
-### 7. Interfaz
+### 7. Interface
 
-- Personas: las caras de video llevan una marca (ícono de cámara de video, con el momento del
-  video en el título) en grupos, sugerencias y caras de la persona.
-- Detalle de un video: la sección Personas lista las caras encontradas con el momento en que
-  aparecen; no se dibujan cajas sobre el reproductor.
-- Biblioteca: el filtro por persona ya buscaba en la tabla de caras, así que devuelve los
-  videos donde aparece, combinable con el filtro de tipo ("videos de Ana": persona + Videos).
+- People: video faces carry a mark (video camera icon, with the moment in the video in the
+  title) in groups, suggestions and the person's faces.
+- Video detail: the People section lists the faces found with the moment at which they
+  appear; no boxes are drawn over the player.
+- Library: the person filter already searched the faces table, so it returns the videos where
+  the person appears, combinable with the type filter ("videos of Ana": person + Videos).
 
-## Consecuencias
+## Consequences
 
-- Analizar caras cuesta más: unas 7 pasadas de YuNet por foto y hasta 12 fotogramas por
-  video. Corre en segundo plano, con pausa, y los videos al final.
-- La primera vez que se abra una biblioteca con esta versión se vuelve a buscar caras en todo;
-  los nombres, descartes y rechazos se conservan.
-- Puede haber más detecciones falsas por el umbral más bajo; se descartan desde Personas.
-- Una asignación automática equivocada se corrige con "No es esta persona" (queda como
-  rechazo y no se repite).
+- Analyzing faces costs more: about 7 YuNet passes per photo and up to 12 frames per video. It
+  runs in the background, with pause, and the videos at the end.
+- The first time a library is opened with this version, faces are searched again in
+  everything; names, dismissals and rejections are kept.
+- There may be more false detections because of the lower threshold; they are discarded from
+  People.
+- A wrong automatic assignment is corrected with "No es esta persona" (Not this person) (it
+  is left as a rejection and is not repeated).
 
-## Verificación
+## Verification
 
-Automática (`cargo test --workspace`):
+Automatic (`cargo test --workspace`):
 
-- `acervo-core/src/video_faces.rs`: instantes de muestreo (bordes, reparto, tope, duración
-  desconocida) y deduplicación (una persona en varios fotogramas, personas distintas, caras
-  del mismo fotograma, umbral, vectores nulos).
-- `acervo-core/src/faces.rs`: mosaicos y detección con mosaicos.
-- `acervo-core/src/db.rs` y `db/faces.rs`: migración 4, orden de la cola, `frame_ms`,
-  reemplazo que conserva nombres, rechazos y descartes, versión del detector, grupos sin las
-  caras sugeridas, asignación automática guardada.
-- `acervo-core/tests/exec_query.rs`: filtro por persona que devuelve el video, combinado con el
-  tipo, faceta y detalle.
-- `src-tauri/src/worker.rs`: asignación automática (umbral, margen, rechazos, centroide solo
-  con caras confirmadas) y tope de videos por lote.
-- `acervo-win/tests/video.rs`: genera MP4 H.264 reales con el `SinkWriter` de Media Foundation
-  en una carpeta temporal y comprueba instantes y orientación de los fotogramas, que no se
-  repita un cuadro clave, que tolerancia 0 vuelva al mismo cuadro, la rotación contra el
-  Shell, que un archivo basura, cortado (sin `moov`), vacío o inexistente falle en menos de
-  10 s, y que un tope de tiempo mínimo devuelva `TimedOut` sin esperar.
+- `acervo-core/src/video_faces.rs`: sampling instants (edges, split, cap, unknown duration)
+  and deduplication (one person in several frames, different people, faces from the same
+  frame, threshold, null vectors).
+- `acervo-core/src/faces.rs`: tiles and detection with tiles.
+- `acervo-core/src/db.rs` and `db/faces.rs`: migration 4, queue order, `frame_ms`, replacement
+  that keeps names, rejections and dismissals, detector version, groups without the suggested
+  faces, stored automatic assignment.
+- `acervo-core/tests/exec_query.rs`: person filter that returns the video, combined with the
+  type, facet and detail.
+- `src-tauri/src/worker.rs`: automatic assignment (threshold, margin, rejections, centroid
+  only with confirmed faces) and cap of videos per batch.
+- `acervo-win/tests/video.rs`: generates real H.264 MP4 files with Media Foundation's
+  `SinkWriter` in a temporary folder and checks the instants and orientation of the frames,
+  that a key frame is not repeated, that tolerance 0 returns to the same frame, the rotation
+  against the Shell, that a garbage, cut (without `moov`), empty or nonexistent file fails in
+  under 10 s, and that a minimal time cap returns `TimedOut` without waiting.
 
-Manual (no se puede automatizar sin modelos y caras reales):
+Manual (it cannot be automated without models and real faces):
 
-1. Con una biblioteca de prueba (nunca la real) que tenga una foto de grupo con caras chicas,
-   un video vertical de teléfono con una persona y un MP4 dañado: abrir Acervo y esperar a que
-   Personas termine.
-2. Comprobar que la foto de grupo tiene más caras que con la versión anterior, que el video
-   aporta una sola cara de esa persona (con la marca de video) y que el recorte está derecho,
-   y que el MP4 dañado no detuvo el avance.
-3. Nombrar a la persona en una foto: sus caras parecidas de otras fotos y del video pasan a
-   ella o a sus sugerencias, y no aparece otro grupo "Sin nombre" con su cara.
-4. Filtrar la biblioteca por esa persona y por tipo Videos: aparece el video.
+1. With a test library (never the real one) that has a group photo with small faces, a
+   vertical phone video with a person and a damaged MP4: open Acervo and wait for People to
+   finish.
+2. Check that the group photo has more faces than with the previous version, that the video
+   contributes a single face of that person (with the video mark) and that the crop is
+   upright, and that the damaged MP4 did not stop the progress.
+3. Name the person in a photo: their similar faces in other photos and in the video go to them
+   or to their suggestions, and no other "Sin nombre" group with their face appears.
+4. Filter the library by that person and by type Videos: the video appears.

@@ -1,81 +1,83 @@
-# ADR-0019: mover en el mismo volumen sin releer, y Verificar biblioteca
+# ADR-0019: moving within the same volume without re-reading, and Verificar biblioteca
 
-Estado: aceptada. Fecha: 2026-10-29. Complementa ADR-0007, ADR-0017 y ADR-0018.
+Status: accepted. Date: 2026-10-29. Complements ADR-0007, ADR-0017 and ADR-0018.
 
-## Contexto
+## Context
 
-En modo mover, cuando el origen y la biblioteca están en el mismo volumen, la importación
-renombra el archivo (`MoveFileExW` sin reemplazo: en NTFS es instantáneo y no toca los datos)
-y después lo releía completo (`hash_file`) para comparar su BLAKE3 con el del análisis,
-tomando el turno del disco de la biblioteca. En el disco mecánico del usuario eso rindió 2 a
-3 archivos por segundo con RAW de 25 a 50 MB: importar de `F:\Fotoss` a `F:\Acervo` tardó unas
-cinco horas, todas de lectura.
+In move mode, when the source and the library are on the same volume, import renames the file
+(`MoveFileExW` without replacement: on NTFS it is instantaneous and does not touch the data)
+and then re-read it in full (`hash_file`) to compare its BLAKE3 with the analysis one, taking
+the library disk's turn. On the user's mechanical disk this yielded 2 to 3 files per second
+with 25 to 50 MB RAW files: importing from `F:\Fotoss` to `F:\Acervo` took about five hours,
+all of it reading.
 
-Esa relectura no protege la operación: el renombre no copia ni reescribe bytes, y el original
-nunca se elimina (sigue siendo el mismo archivo, con otro nombre). Lo único que detecta es que
-el archivo haya cambiado entre el análisis y la importación (el usuario lo editó, otro programa
-lo reescribió). En ese caso la regla es no importarlo: el plan describe un contenido que ya no
-es el que hay.
+That re-read does not protect the operation: the rename neither copies nor rewrites bytes, and
+the original is never deleted (it remains the same file, with another name). The only thing it
+detects is that the file changed between analysis and import (the user edited it, another
+program rewrote it). In that case the rule is not to import it: the plan describes content
+that is no longer what is there.
 
-## Decisión
+## Decision
 
-### Mover en el mismo volumen
+### Move within the same volume
 
-- El análisis ya registra, por cada archivo, su tamaño y su fecha de modificación (segundos
-  Unix, `SourceFile.mtime`, la misma que usa la caché del análisis de ADR-0017).
-- Antes de renombrar se leen tamaño y fecha del origen (`FsOps::file_stamp`, solo metadatos y
-  sin seguir enlaces). Si no coinciden con los del análisis, el archivo **no se mueve** y se
-  informa el problema de siempre: "el archivo cambió desde el análisis; se dejó en su lugar".
-- Si coinciden, se renombra sin reemplazo y se vuelven a leer tamaño y fecha del archivo ya
-  movido. El renombre conserva la fecha, así que si difieren es que el archivo cambió en el
-  instante entre la comprobación y el renombre: se devuelve a su lugar, igual que antes cuando
-  el hash no coincidía.
-- Si el análisis no tiene la fecha del archivo (no se pudo leer), se hace lo de antes: renombre
-  y relectura completa con el turno del disco de la biblioteca.
-- El renombre con comprobación de tamaño y fecha **no toma turno de disco**: solo toca
-  metadatos y no compite con las lecturas y escrituras largas de ADR-0018.
-- El diario no cambia: operación `move` `pending` antes de tocar el disco y `done` después,
-  en la misma transacción que el ítem; deshacer renombra de vuelta; la recuperación tras un
-  corte sigue comprobando el hash del archivo movido (es un caso raro y ahí no hay prisa).
-- Copiar y mover entre volúmenes no cambian: la copia escribe bytes nuevos y siempre se
-  verifica releyéndola, y el original solo se elimina tras compararlo byte a byte con la copia
-  releída del disco físico (ADR-0018).
+- The analysis already records, for each file, its size and modification date (Unix seconds,
+  `SourceFile.mtime`, the same one used by the ADR-0017 analysis cache).
+- Before renaming, the source's size and date are read (`FsOps::file_stamp`, metadata only and
+  without following links). If they do not match those of the analysis, the file is **not
+  moved** and the usual problem is reported: "el archivo cambió desde el análisis; se dejó en
+  su lugar" (the file changed since the analysis; it was left in place).
+- If they match, it is renamed without replacement and the size and date of the already moved
+  file are read again. The rename preserves the date, so if they differ the file changed in
+  the instant between the check and the rename: it is returned to its place, as before when
+  the hash did not match.
+- If the analysis does not have the file's date (it could not be read), what was done before
+  is done: rename and full re-read with the library disk's turn.
+- The rename with size and date check **does not take a disk turn**: it only touches metadata
+  and does not compete with the long reads and writes of ADR-0018.
+- The journal does not change: `move` operation `pending` before touching the disk and `done`
+  afterwards, in the same transaction as the item; undo renames back; recovery after a cut
+  still checks the moved file's hash (it is a rare case and there is no hurry there).
+- Copying and moving between volumes do not change: the copy writes new bytes and is always
+  verified by re-reading it, and the original is only deleted after comparing it byte by byte
+  with the copy re-read from the physical disk (ADR-0018).
 
-### Qué se pierde y por qué es aceptable
+### What is lost and why it is acceptable
 
-Tamaño y fecha detectan cualquier edición normal: al guardar, los programas cambian la fecha
-de modificación y casi siempre el tamaño. No detectan:
+Size and date detect any normal edit: when saving, programs change the modification date and
+almost always the size. They do not detect:
 
-- una edición que conserve el tamaño **y** deje la fecha en el mismo segundo (por ejemplo, un
-  programa que reescribe el archivo y restaura la fecha original a propósito sin cambiar su
-  largo);
-- en FAT32 o exFAT, cuya fecha tiene una resolución de 2 segundos, una edición del mismo
-  tamaño dentro de esos 2 segundos.
+- an edit that keeps the size **and** leaves the date in the same second (for example, a
+  program that rewrites the file and deliberately restores the original date without changing
+  its length);
+- on FAT32 or exFAT, whose date has a 2-second resolution, an edit of the same size within
+  those 2 seconds.
 
-En ambos casos el archivo que entra a la biblioteca es el que el usuario tiene: no se pierde
-ni se daña ningún dato, porque el renombre no toca los bytes. Lo único que puede quedar
-desactualizado es lo que el análisis leyó de ese archivo (hash, metadatos, miniatura). Para
-detectarlo existe Verificar biblioteca.
+In both cases the file that enters the library is the one the user has: no data is lost or
+damaged, because the rename does not touch the bytes. The only thing that can become outdated
+is what the analysis read from that file (hash, metadata, thumbnail). Verificar biblioteca
+(Verify library) exists to detect that.
 
 ### Verificar biblioteca
 
-- Trabajo a pedido, desde Historial: relee del disco cada archivo de la biblioteca (ítems y
-  compañeros, sin los pendientes de una importación a medias) y compara su BLAKE3 con el de la
-  base. Informa los que faltan, los que no coinciden y los que no se pudieron leer.
-- **Solo lee**: no modifica, mueve, repara ni elimina nada, ni en el disco ni en la base. El
-  usuario decide qué hacer con cada problema.
-- Lee de a un archivo, en el orden de las rutas (lectura secuencial, lo mejor para un disco
-  mecánico) y sin la caché del sistema (`hash_file_uncached`), para que el resultado refleje
-  lo que hay en el disco y no lo que quedó en memoria.
-- Tiene avance, pausa y cancelación entre archivos y registro de actividad, como los demás
-  trabajos largos (ADR-0017). Mientras corre, ningún trabajo que modifique archivos de la
-  biblioteca puede empezar, para que el resultado no se mezcle con una importación en curso.
+- An on-demand job, from History: it re-reads from disk each file of the library (items and
+  companions, excluding those pending from a half-finished import) and compares its BLAKE3
+  with the one in the database. It reports those that are missing, those that do not match and
+  those that could not be read.
+- **It only reads**: it does not modify, move, repair or delete anything, neither on disk nor
+  in the database. The user decides what to do with each problem.
+- It reads one file at a time, in path order (sequential reading, best for a mechanical disk)
+  and without the system cache (`hash_file_uncached`), so the result reflects what is on the
+  disk and not what remained in memory.
+- It has progress, pause and cancellation between files, and an activity log, like the other
+  long jobs (ADR-0017). While it runs, no job that modifies library files can start, so the
+  result is not mixed with an import in progress.
 
-## Consecuencias
+## Consequences
 
-- Importar moviendo dentro del mismo disco pasa de horas de lectura a lo que tarda escribir
-  el diario: unas pocas operaciones de metadatos por archivo.
-- La garantía principal no cambia: ningún original se elimina en el mismo volumen, ningún
-  destino se reemplaza, y todo movimiento queda en el diario y se puede deshacer.
-- La comprobación completa del contenido deja de hacerse en cada importación y pasa a estar
-  disponible a pedido, para toda la biblioteca y no solo para lo recién importado.
+- Importing by moving within the same drive goes from hours of reading to the time it takes to
+  write the journal: a few metadata operations per file.
+- The main guarantee does not change: no original is deleted on the same volume, no
+  destination is replaced, and every move is in the journal and can be undone.
+- The full content check stops being done in every import and becomes available on demand, for
+  the whole library and not just for what was just imported.

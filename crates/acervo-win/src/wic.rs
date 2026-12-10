@@ -44,6 +44,7 @@ fn factory() -> io::Result<IWICImagingFactory> {
             return Ok(existing.clone());
         }
         let created: IWICImagingFactory =
+            // SAFETY: factory() ran ensure_com on this thread, so COM is initialized here; the class id is a constant and the created interface is owned by the result.
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.map_err(to_io)?;
         *f.borrow_mut() = Some(created.clone());
         Ok(created)
@@ -77,6 +78,7 @@ fn stride_for(w: u32) -> usize {
 }
 
 fn read_orientation(frame: &IWICBitmapFrameDecode) -> u16 {
+    // SAFETY: frame is a live IWICBitmapFrameDecode borrowed from the caller; the metadata reader is an owned interface and the calls only read metadata.
     unsafe {
         let Ok(reader) = frame.GetMetadataQueryReader() else {
             return 1;
@@ -98,6 +100,7 @@ fn read_orientation(frame: &IWICBitmapFrameDecode) -> u16 {
 
 /// Copies the whole `source` as 24-bit BGR through a format converter.
 fn copy_bgr(f: &IWICImagingFactory, source: &IWICBitmapSource) -> io::Result<RgbImage> {
+    // SAFETY: f and source are live interfaces borrowed for the call; the converter is owned here and released when it goes out of scope.
     unsafe {
         let conv = f.CreateFormatConverter().map_err(to_io)?;
         conv.Initialize(source, &GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)
@@ -116,6 +119,7 @@ fn copy_bgr(f: &IWICImagingFactory, source: &IWICBitmapSource) -> io::Result<Rgb
 /// to avoid decoding the full resolution, and the rest is finished with an area
 /// average. Otherwise, WIC's Fant scaler.
 fn decode_frame(f: &IWICImagingFactory, decoder: &IWICBitmapDecoder, max_px: u32, max_pixels: u64) -> io::Result<Decoded> {
+    // SAFETY: decoder is a live interface borrowed from the caller; frame and the other interfaces are owned by this function and released when it returns.
     unsafe {
         let frame = decoder.GetFrame(0).map_err(to_io)?;
         let orientation = read_orientation(&frame);
@@ -172,6 +176,7 @@ pub fn decode_file(path: &Path, max_px: u32) -> io::Result<Decoded> {
     let f = factory()?;
     let p = long_path(path)?;
     let decoder =
+        // SAFETY: p is a NUL-terminated wide path alive for the call; the decoder returned is owned by the caller's binding.
         unsafe { f.CreateDecoderFromFilename(PCWSTR(p.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand) }.map_err(to_io)?;
     decode_frame(&f, &decoder, max_px, MAX_DECODE_PIXELS)
 }
@@ -184,6 +189,7 @@ pub fn decode_memory(bytes: &[u8], max_px: u32) -> io::Result<Decoded> {
 /// [`decode_memory`] with its own source-pixel cap.
 pub fn decode_memory_limited(bytes: &[u8], max_px: u32, max_pixels: u64) -> io::Result<Decoded> {
     let f = factory()?;
+    // SAFETY: bytes is a slice that is alive until the function returns and the stream and decoder are dropped before that; the stream references it without copying.
     unsafe {
         let stream = f.CreateStream().map_err(to_io)?;
         // `bytes` outlives the decoder: it is released on leaving the function.
@@ -225,6 +231,7 @@ fn write_jpeg(img: &RgbImage, path: &Path, quality: u8) -> io::Result<()> {
     for px in img.data.chunks_exact(3) {
         bgr.extend_from_slice(&[px[2], px[1], px[0]]);
     }
+    // SAFETY: p is a NUL-terminated wide path alive for the call; the stream is owned here and released when the function returns, after the encoder is done with it.
     unsafe {
         let stream = f.CreateStream().map_err(to_io)?;
         stream.InitializeFromFilename(PCWSTR(p.as_ptr()), GENERIC_WRITE.0).map_err(to_io)?;

@@ -41,6 +41,7 @@ impl VolumeHandle {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "el volumen no tiene nombre GUID"));
         }
         let w: Vec<u16> = dev.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: w is a NUL-terminated wide path alive for the call; the returned handle is owned by the VolumeHandle built from it and closed in Drop.
         let h = unsafe {
             CreateFileW(PCWSTR(w.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None)
         }
@@ -51,6 +52,7 @@ impl VolumeHandle {
 
 impl Drop for VolumeHandle {
     fn drop(&mut self) {
+        // SAFETY: self.0 is the handle opened in open(); Drop runs once, so it is closed exactly once and not used afterwards.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
@@ -61,6 +63,7 @@ fn disk_numbers(path: &Path) -> io::Result<Vec<u32>> {
     // Header (8 bytes with padding) + up to 32 extents of 24 bytes.
     let mut buf = vec![0u64; (8 + 32 * 24) / 8];
     let mut returned = 0u32;
+    // SAFETY: vol.0 is an open handle; buf is a live buffer whose byte length is passed as the output size, and returned is a live out-parameter.
     unsafe {
         DeviceIoControl(
             vol.0,
@@ -74,6 +77,7 @@ fn disk_numbers(path: &Path) -> io::Result<Vec<u32>> {
         )
     }
     .map_err(to_io)?;
+    // SAFETY: buf is a Vec<u64> of buf.len()*8 bytes, so viewing it as bytes stays inside the allocation and is only read after the IOCTL filled it.
     let bytes: &[u8] = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast(), buf.len() * 8) };
     let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
     let mut disks: Vec<u32> = (0..count.min(32)).map(|i| u32::from_le_bytes(bytes[8 + i * 24..12 + i * 24].try_into().unwrap())).collect();
@@ -103,6 +107,7 @@ pub fn is_rotational(path: &Path) -> Option<bool> {
     };
     let mut desc = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
     let mut returned = 0u32;
+    // SAFETY: query and desc are live #[repr(C)] values of the sizes passed; vol.0 is an open handle; the output is read only when the call succeeds.
     unsafe {
         DeviceIoControl(
             vol.0,
@@ -123,6 +128,7 @@ pub fn is_rotational(path: &Path) -> Option<bool> {
 /// entry itself, not a link target, with no access rights: only metadata is read.
 fn identity_and_change_time(path: &Path) -> io::Result<(acervo_core::platform::FileIdentity, u64)> {
     let w = long_path(path)?;
+    // SAFETY: w is a NUL-terminated path alive for the call; the handle returned is owned by this function and closed on every path below.
     let h = unsafe {
         CreateFileW(
             PCWSTR(w.as_ptr()),
@@ -138,12 +144,14 @@ fn identity_and_change_time(path: &Path) -> io::Result<(acervo_core::platform::F
     // The handle is closed on every path below.
     let read = || -> io::Result<(acervo_core::platform::FileIdentity, u64)> {
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: h is the handle opened above, alive until CloseHandle at the end; info is a live BY_HANDLE_FILE_INFORMATION out-parameter.
         unsafe { GetFileInformationByHandle(h, &mut info) }.map_err(to_io)?;
         let identity = acervo_core::platform::FileIdentity {
             volume: info.dwVolumeSerialNumber as u64,
             index: ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
         };
         let mut basic = FILE_BASIC_INFO::default();
+        // SAFETY: h is still open; basic is a live FILE_BASIC_INFO and the size passed matches it, so the call writes only inside it.
         unsafe {
             GetFileInformationByHandleEx(
                 h,
@@ -156,6 +164,7 @@ fn identity_and_change_time(path: &Path) -> io::Result<(acervo_core::platform::F
         Ok((identity, basic.ChangeTime as u64))
     };
     let result = read();
+    // SAFETY: h was opened above and is closed exactly once here, after the reads that use it.
     let _ = unsafe { CloseHandle(h) };
     result
 }
@@ -182,8 +191,10 @@ fn volume_id(path: &Path) -> io::Result<String> {
     let existing = nearest_existing(path)?;
     let w = long_path(&existing)?;
     let mut root = vec![0u16; 1024];
+    // SAFETY: w is a NUL-terminated path alive for the call; root is a 1024-element buffer that the call fills and that is read up to its NUL.
     unsafe { GetVolumePathNameW(PCWSTR(w.as_ptr()), &mut root) }.map_err(to_io)?;
     let mut guid = vec![0u16; 64];
+    // SAFETY: root holds the NUL-terminated volume root written by the previous call; guid is a live 64-element out-buffer.
     if unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(root.as_ptr()), &mut guid) }.is_ok() {
         let end = guid.iter().position(|&c| c == 0).unwrap_or(guid.len());
         return Ok(String::from_utf16_lossy(&guid[..end]).to_lowercase());
@@ -210,6 +221,7 @@ pub fn volume_root(path: &Path) -> Option<PathBuf> {
     let existing = nearest_existing(path).ok()?;
     let w = long_path(&existing).ok()?;
     let mut root = vec![0u16; 1024];
+    // SAFETY: w is a NUL-terminated path alive for the call; root is a live 1024-element out-buffer.
     unsafe { GetVolumePathNameW(PCWSTR(w.as_ptr()), &mut root) }.ok()?;
     let end = root.iter().position(|&c| c == 0).unwrap_or(root.len());
     let s = strip_verbatim(&String::from_utf16_lossy(&root[..end]));
@@ -219,10 +231,12 @@ pub fn volume_root(path: &Path) -> Option<PathBuf> {
 /// Adds the hidden attribute to an existing file or folder, keeping the others.
 pub fn set_hidden(path: &Path) -> io::Result<()> {
     let w = long_path(path)?;
+    // SAFETY: w is a NUL-terminated path alive for the call; the call only reads it and returns attributes.
     let attrs = unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) };
     if attrs == INVALID_FILE_ATTRIBUTES {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: w is a NUL-terminated path alive for the call; the new attribute value is a plain u32 combining the read attributes with HIDDEN.
     unsafe { SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attrs | FILE_ATTRIBUTE_HIDDEN.0)) }.map_err(to_io)
 }
 
@@ -253,6 +267,7 @@ impl FsOps for WinFs {
         // Without MOVEFILE_REPLACE_EXISTING: fails if the destination exists. Without
         // MOVEFILE_COPY_ALLOWED: across volumes it fails (ERROR_NOT_SAME_DEVICE) instead of
         // copying and deleting the original on its own.
+        // SAFETY: s and d are NUL-terminated wide paths alive for the call; no REPLACE_EXISTING flag is passed, so an existing destination is not replaced.
         unsafe { MoveFileExW(PCWSTR(s.as_ptr()), PCWSTR(d.as_ptr()), MOVEFILE_WRITE_THROUGH) }.map_err(to_io)
     }
 
@@ -266,6 +281,7 @@ impl FsOps for WinFs {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "solo se elimina un archivo regular (no carpetas ni enlaces)"));
         }
         let w = long_path(path)?;
+        // SAFETY: w is a NUL-terminated wide path alive for the call; the call deletes one entry (never recursive); the entry was checked as a regular file just above, so this is not a race-free guarantee.
         unsafe { DeleteFileW(PCWSTR(w.as_ptr())) }.map_err(to_io)
     }
 
@@ -282,6 +298,7 @@ impl FsOps for WinFs {
         let dir = if existing.is_dir() { existing } else { existing.parent().map(Path::to_path_buf).unwrap_or(existing) };
         let w = wide(dir.as_os_str());
         let mut free = 0u64;
+        // SAFETY: w is a NUL-terminated path alive for the call; the free-bytes out-parameter is a live u64, the others are optional and left None.
         unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), None, None) }.map_err(to_io)?;
         Ok(free)
     }

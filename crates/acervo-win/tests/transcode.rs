@@ -1,8 +1,9 @@
 //! Compatible video copy with Media Foundation (ADR-0021): real videos are generated in
 //! a temporary folder (H.264 + AAC in MP4, with and without rotation, and WMV), converted, and it is
 //! checked that the copy is a readable H.264 MP4 with the expected duration, size and orientation.
-//! Damaged files must fail fast. If the machine does not have the
-//! encoders to generate the test videos, the test says so and does not fail.
+//! Damaged files must fail fast. Generating the test videos needs the Media Foundation encoders,
+//! so those tests are `#[ignore]`d with the requirement in the reason (run them with
+//! `--include-ignored`); missing encoders make them fail, never pass.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -133,17 +134,14 @@ fn make_video(path: &Path, video_out: &GUID, audio_out: Option<&GUID>) -> window
     Ok(())
 }
 
-/// Generates the video or explains why the test is skipped.
-fn source(dir: &Path, name: &str, video_out: GUID, audio_out: Option<GUID>) -> Option<PathBuf> {
+/// Generates the test video; without the encoders the (hardware) test fails.
+fn source(dir: &Path, name: &str, video_out: GUID, audio_out: Option<GUID>) -> PathBuf {
     let p = dir.join(name);
     let p2 = p.clone();
-    match within(TEST_TIMEOUT, move || make_video(&p2, &video_out, audio_out.as_ref()).map_err(|e| e.to_string())) {
-        Ok(()) => Some(p),
-        Err(e) => {
-            eprintln!("OMITIDA: este equipo no puede generar {name} con Media Foundation ({e})");
-            None
-        }
+    if let Err(e) = within(TEST_TIMEOUT, move || make_video(&p2, &video_out, audio_out.as_ref()).map_err(|e| e.to_string())) {
+        panic!("this hardware test needs Media Foundation to generate {name}: {e}");
     }
+    p
 }
 
 /// Sets in the `tkhd` matrix the rotation of `deg` clockwise degrees with which
@@ -229,9 +227,10 @@ fn assert_seconds(d_100ns: u64, expected: f64) {
 }
 
 #[test]
+#[ignore = "hardware: needs the Media Foundation H.264, AAC and WMV encoders; run with --include-ignored"]
 fn h264_aac_mp4_converts_to_a_readable_h264_aac_copy() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(src) = source(dir.path(), "clip.mp4", MFVideoFormat_H264, Some(MFAudioFormat_AAC)) else { return };
+    let src = source(dir.path(), "clip.mp4", MFVideoFormat_H264, Some(MFAudioFormat_AAC));
     let before = std::fs::read(&src).unwrap();
 
     let p = probe(&src, PROBE_TIMEOUT).unwrap();
@@ -257,9 +256,10 @@ fn h264_aac_mp4_converts_to_a_readable_h264_aac_copy() {
 }
 
 #[test]
+#[ignore = "hardware: needs the Media Foundation H.264, AAC and WMV encoders; run with --include-ignored"]
 fn rotated_phone_videos_come_out_upright() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(base) = source(dir.path(), "base.mov", MFVideoFormat_H264, None) else { return };
+    let base = source(dir.path(), "base.mov", MFVideoFormat_H264, None);
     for deg in [90, 180, 270] {
         let src = dir.path().join(format!("girado-{deg}.mov"));
         std::fs::copy(&base, &src).unwrap();
@@ -286,9 +286,10 @@ fn rotated_phone_videos_come_out_upright() {
 }
 
 #[test]
+#[ignore = "hardware: needs the Media Foundation H.264, AAC and WMV encoders; run with --include-ignored"]
 fn wmv_needs_a_proxy_and_converts() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(src) = source(dir.path(), "viejo.wmv", MFVideoFormat_WMV3, None) else { return };
+    let src = source(dir.path(), "viejo.wmv", MFVideoFormat_WMV3, None);
     let p = probe(&src, PROBE_TIMEOUT).unwrap();
     assert_eq!(p.video, Some(VideoCodec::Wmv));
     assert!(matches!(decide("wmv", &p), Playback::Proxy { .. }));
@@ -301,24 +302,33 @@ fn wmv_needs_a_proxy_and_converts() {
 }
 
 #[test]
-fn garbage_and_truncated_files_fail_quickly() {
+fn garbage_and_empty_files_fail_quickly() {
     let dir = tempfile::tempdir().unwrap();
     let garbage = dir.path().join("basura.mp4");
     let bytes: Vec<u8> = (0..2_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
     std::fs::write(&garbage, &bytes).unwrap();
     let empty = dir.path().join("vacio.mov");
     std::fs::write(&empty, b"").unwrap();
-    let mut files = vec![garbage, empty];
-    if let Some(src) = source(dir.path(), "entero.mp4", MFVideoFormat_H264, None) {
-        // Without the end (where the moov box goes): a cut-off copy.
-        let full = std::fs::read(&src).unwrap();
-        let cut = dir.path().join("cortado.mp4");
-        std::fs::write(&cut, &full[..full.len() / 2]).unwrap();
-        files.push(cut);
-    }
+    assert_fail_quickly(dir.path(), vec![garbage, empty]);
+}
+
+#[test]
+#[ignore = "hardware: needs the Media Foundation H.264, AAC and WMV encoders; run with --include-ignored"]
+fn a_truncated_video_fails_quickly() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(dir.path(), "entero.mp4", MFVideoFormat_H264, None);
+    // Without the end (where the moov box goes): a cut-off copy.
+    let full = std::fs::read(&src).unwrap();
+    let cut = dir.path().join("cortado.mp4");
+    std::fs::write(&cut, &full[..full.len() / 2]).unwrap();
+    assert_fail_quickly(dir.path(), vec![cut]);
+}
+
+/// Every file must fail fast, without leaving a partial copy and with a message.
+fn assert_fail_quickly(dir: &Path, files: Vec<PathBuf>) {
     for f in files {
         let t = Instant::now();
-        let dst = dir.path().join("salida.mp4");
+        let dst = dir.join("salida.mp4");
         let r = run_transcode(&f, &dst);
         assert!(r.is_err(), "{}: debió fallar", f.display());
         assert!(t.elapsed() < Duration::from_secs(30), "{}: tardó {:?}", f.display(), t.elapsed());
@@ -328,9 +338,10 @@ fn garbage_and_truncated_files_fail_quickly() {
 }
 
 #[test]
+#[ignore = "hardware: needs the Media Foundation H.264, AAC and WMV encoders; run with --include-ignored"]
 fn a_cancelled_conversion_stops_without_output() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(src) = source(dir.path(), "c.mp4", MFVideoFormat_H264, None) else { return };
+    let src = source(dir.path(), "c.mp4", MFVideoFormat_H264, None);
     let dst = dir.path().join("c-copia.mp4");
     let d2 = dst.clone();
     let r =
@@ -340,9 +351,10 @@ fn a_cancelled_conversion_stops_without_output() {
 }
 
 #[test]
+#[ignore = "hardware: needs the Media Foundation H.264, AAC and WMV encoders; run with --include-ignored"]
 fn progress_is_reported_and_increasing() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(src) = source(dir.path(), "p.mp4", MFVideoFormat_H264, None) else { return };
+    let src = source(dir.path(), "p.mp4", MFVideoFormat_H264, None);
     let dst = dir.path().join("p-copia.mp4");
     let seen = Arc::new(std::sync::Mutex::new(Vec::<f64>::new()));
     let s2 = seen.clone();

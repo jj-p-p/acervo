@@ -187,3 +187,11 @@ With a test library (never the real one) that has a 1080i MTS, a 576i AVI or MPG
    super-resolution did not change the image.
 6. History: undo the "Mejora de videos" (Video enhancement) batch: the versions disappear and
    the originals stay the same (compare their hash with `certutil -hashfile`).
+
+## Hardware tests before a release
+
+On the development machine (GPU, Media Foundation encoders, Developer Mode on or an
+administrator shell), run `cargo test --workspace -- --include-ignored`. Every ignored test must
+pass: they fail, never skip, when the hardware is missing. `rtx_super_resolution_acts_from_the_measured_minimum_input`
+also needs that no other app (a browser playing video, for example) is using RTX Video Super
+Resolution at the same time, because the driver serves one video at a time.

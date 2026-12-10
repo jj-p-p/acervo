@@ -100,17 +100,15 @@ fn remove_file_refuses_directories_and_deletes_only_one_file() {
 }
 
 #[test]
+#[ignore = "needs permission to create symbolic links (Developer Mode or an administrator shell); run with --include-ignored"]
 fn remove_file_refuses_symbolic_links() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("original.jpg");
     write(&target, b"original");
     let link = dir.path().join("enlace.jpg");
-    // Creating symbolic links requires developer mode or privileges; without them
-    // the safeguard cannot be exercised here and is covered in the manual verification.
-    if std::os::windows::fs::symlink_file(&target, &link).is_err() {
-        eprintln!("sin permiso para crear enlaces simbólicos: se omite esta comprobación");
-        return;
-    }
+    // Creating symbolic links needs Developer Mode or an administrator shell (CI runs it as admin).
+    std::os::windows::fs::symlink_file(&target, &link)
+        .expect("this test needs permission to create symbolic links: enable Developer Mode or run it as administrator");
     assert_eq!(WinFs.remove_file(&link).unwrap_err().kind(), ErrorKind::InvalidInput);
     assert!(link.exists() && target.exists());
 }

@@ -2,8 +2,9 @@
 //! Foundation (edges and noise, so that super resolution has
 //! something to act on), it is enhanced and it is checked that the output is a readable MP4 of the requested size,
 //! duration and codec, with audio, and that the original did not change. It reports whether
-//! RTX super resolution acted on this machine. Without a GPU with a video processor or without
-//! encoders, the test says so ("OMITIDA") and does not fail.
+//! RTX super resolution acted on this machine. They need real hardware, so they are `#[ignore]`d
+//! with the requirement in the reason: run them with `cargo test -p acervo-win --test enhance --
+//! --include-ignored` on a machine with a GPU. Missing hardware makes them fail, never pass.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -139,16 +140,13 @@ fn make_video(path: &Path, video_out: &GUID) -> windows::core::Result<()> {
     Ok(())
 }
 
-fn source(dir: &Path) -> Option<PathBuf> {
+fn source(dir: &Path) -> PathBuf {
     let p = dir.join("viejo.mp4");
     let p2 = p.clone();
-    match within(TEST_TIMEOUT, move || make_video(&p2, &MFVideoFormat_H264).map_err(|e| e.to_string())) {
-        Ok(()) => Some(p),
-        Err(e) => {
-            eprintln!("OMITIDA: este equipo no puede generar el video de prueba ({e})");
-            None
-        }
+    if let Err(e) = within(TEST_TIMEOUT, move || make_video(&p2, &MFVideoFormat_H264).map_err(|e| e.to_string())) {
+        panic!("this hardware test needs Media Foundation to generate the source video: {e}");
     }
+    p
 }
 
 /// GPU turn: the driver applies RTX super resolution to a single video at a time, so
@@ -158,14 +156,11 @@ fn gpu_turn() -> std::sync::MutexGuard<'static, ()> {
     GPU.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn caps() -> Option<EnhanceCaps> {
+fn caps() -> EnhanceCaps {
     let c = within(TEST_TIMEOUT, capabilities).expect("el sondeo de capacidades no debe fallar");
     eprintln!("capacidades: {c:?}");
-    if !c.video_processor {
-        eprintln!("OMITIDA: este equipo no tiene procesador de video D3D11");
-        return None;
-    }
-    Some(c)
+    assert!(c.video_processor, "this hardware test needs a D3D11 video processor");
+    c
 }
 
 fn run(src: &Path, dst: &Path, opts: EnhanceOptions, caps: &EnhanceCaps) -> std::io::Result<acervo_win::enhance::EnhanceReport> {
@@ -188,11 +183,12 @@ fn probe_reports_what_the_machine_can_do() {
 }
 
 #[test]
+#[ignore = "hardware: needs a GPU with a D3D11 video processor and Media Foundation encoders; run with --include-ignored"]
 fn low_res_video_is_upscaled_to_1080p_with_audio_and_original_untouched() {
     let _gpu = gpu_turn();
     let dir = tempfile::tempdir().unwrap();
-    let Some(src) = source(dir.path()) else { return };
-    let Some(c) = caps() else { return };
+    let src = source(dir.path());
+    let c = caps();
     let before = std::fs::read(&src).unwrap();
     let dst = dir.path().join("mejorada.mp4");
     let started = Instant::now();
@@ -215,17 +211,20 @@ fn low_res_video_is_upscaled_to_1080p_with_audio_and_original_untouched() {
     assert!((secs - 2.0).abs() < 0.3, "duración {secs}");
     assert_eq!(std::fs::read(&src).unwrap(), before, "el original no debe cambiar");
     if c.rtx_vsr {
+        // Whether the driver really applied it is checked by
+        // `rtx_super_resolution_acts_from_the_measured_minimum_input`: the driver serves one video at a
+        // time system-wide, so another app playing video can take it, and that is not this code's fault.
         assert_eq!(r.upscaler, Upscaler::RtxVsr);
-        assert!(r.super_resolution_engaged(), "el controlador aceptó RTX VSR pero el cuadro salió igual al escalado común");
     }
 }
 
 #[test]
+#[ignore = "hardware: needs a GPU with a D3D11 video processor and Media Foundation encoders; run with --include-ignored"]
 fn super_resolution_off_uses_standard_scaling_and_no_measurement() {
     let _gpu = gpu_turn();
     let dir = tempfile::tempdir().unwrap();
-    let Some(src) = source(dir.path()) else { return };
-    let Some(c) = caps() else { return };
+    let src = source(dir.path());
+    let c = caps();
     let dst = dir.path().join("comun.mp4");
     let opts = EnhanceOptions { super_resolution: false, size: OutputSize::Double, denoise: Denoise::High, ..EnhanceOptions::default() };
     let r = run(&src, &dst, opts, &c).unwrap();
@@ -236,15 +235,13 @@ fn super_resolution_off_uses_standard_scaling_and_no_measurement() {
 }
 
 #[test]
+#[ignore = "hardware: needs a GPU with a D3D11 video processor and Media Foundation encoders; run with --include-ignored"]
 fn hevc_output_when_the_machine_has_an_encoder() {
     let _gpu = gpu_turn();
     let dir = tempfile::tempdir().unwrap();
-    let Some(src) = source(dir.path()) else { return };
-    let Some(c) = caps() else { return };
-    if !c.hevc_encoder {
-        eprintln!("OMITIDA: sin codificador HEVC");
-        return;
-    }
+    let src = source(dir.path());
+    let c = caps();
+    assert!(c.hevc_encoder, "this hardware test needs an HEVC encoder");
     let dst = dir.path().join("hevc.mp4");
     let opts = EnhanceOptions { codec: OutputCodec::Hevc, ..EnhanceOptions::default() };
     let r = run(&src, &dst, opts, &c).unwrap();
@@ -254,11 +251,12 @@ fn hevc_output_when_the_machine_has_an_encoder() {
 }
 
 #[test]
+#[ignore = "hardware: needs a GPU with a D3D11 video processor and Media Foundation encoders; run with --include-ignored"]
 fn cancelling_stops_without_output_and_progress_grows() {
     let _gpu = gpu_turn();
     let dir = tempfile::tempdir().unwrap();
-    let Some(src) = source(dir.path()) else { return };
-    let Some(c) = caps() else { return };
+    let src = source(dir.path());
+    let c = caps();
     let s = probe_source(&src, PROBE_TIMEOUT).unwrap();
     let p = plan(&s, &c, &EnhanceOptions::default()).unwrap();
     let dst = dir.path().join("cancelada.mp4");
@@ -281,9 +279,10 @@ fn cancelling_stops_without_output_and_progress_grows() {
 }
 
 #[test]
+#[ignore = "hardware: needs a GPU with a D3D11 video processor and Media Foundation encoders; run with --include-ignored"]
 fn garbage_fails_fast_without_output() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(c) = caps() else { return };
+    let c = caps();
     let src = dir.path().join("basura.mts");
     std::fs::write(&src, vec![0x5Au8; 50_000]).unwrap();
     assert!(probe_source(&src, PROBE_TIMEOUT).is_err());
@@ -347,6 +346,7 @@ fn gpu_frame(gpu: &acervo_win::enhance::Gpu, w: u32, h: u32) -> acervo_win::enha
 /// comes out different from common scaling) and below `RTX_VSR_MIN_PIXELS` it does not. If a new
 /// driver changes the minimum, this test warns about it.
 #[test]
+#[ignore = "hardware: NVIDIA RTX GPU with Video Super Resolution, and no other app playing video; run with --include-ignored"]
 fn rtx_super_resolution_acts_from_the_measured_minimum_input() {
     let _gpu = gpu_turn();
     use acervo_core::enhance::{GpuVendor, RTX_VSR_MIN_PIXELS};
@@ -380,10 +380,7 @@ fn rtx_super_resolution_acts_from_the_measured_minimum_input() {
             Some(stage.super_resolution_effect().unwrap().unwrap())
         })
     };
-    let Some(big) = effect(480, 360) else {
-        eprintln!("OMITIDA: sin GPU NVIDIA con RTX Video Super Resolution");
-        return;
-    };
+    let big = effect(480, 360).expect("this hardware test needs an NVIDIA GPU with RTX Video Super Resolution");
     const { assert!(480 * 360 >= RTX_VSR_MIN_PIXELS) };
     assert!(big > acervo_core::enhance::ENGAGED_DIFF, "480x360: efecto {big}");
     let small = effect(320, 240).unwrap();
@@ -395,6 +392,7 @@ fn rtx_super_resolution_acts_from_the_measured_minimum_input() {
 /// two very different fields) comes out without combing if marked interlaced and deinterlaced, and with
 /// combing if not.
 #[test]
+#[ignore = "hardware: needs a GPU with a D3D11 video processor and Media Foundation encoders; run with --include-ignored"]
 fn deinterlacing_removes_combing() {
     let _gpu = gpu_turn();
     use acervo_win::enhance::{read_texture, EnhanceStage, FieldOrder, Gpu, GpuFrame, VideoProcessorStage, VpConfig};
@@ -460,10 +458,7 @@ fn deinterlacing_removes_combing() {
             Some(sum / n)
         })
     };
-    let Some(with) = comb(true) else {
-        eprintln!("OMITIDA: sin procesador de video D3D11");
-        return;
-    };
+    let with = comb(true).expect("this hardware test needs a D3D11 video processor");
     let without = comb(false).unwrap();
     eprintln!("peine: desentrelazado = {with:.1}, sin desentrelazar = {without:.1}");
     assert!(without > 100.0, "sin desentrelazar el peine debe seguir: {without}");
@@ -473,6 +468,7 @@ fn deinterlacing_removes_combing() {
 /// End to end: a video from a temporary library is really enhanced, enters as a
 /// "(mejorada)" version of its original, and undoing removes it leaving the original identical.
 #[test]
+#[ignore = "hardware: needs a GPU with a D3D11 video processor and Media Foundation encoders; run with --include-ignored"]
 fn enhanced_video_is_stored_as_a_version_and_undo_removes_it() {
     let _gpu = gpu_turn();
     use acervo_core::derived::{begin_batch, commit, finish_batch, reserve, GeneratedMeta};
@@ -481,8 +477,8 @@ fn enhanced_video_is_stored_as_a_version_and_undo_removes_it() {
     use acervo_core::platform::StdFs;
 
     let dir = tempfile::tempdir().unwrap();
-    let Some(made) = source(dir.path()) else { return };
-    let Some(c) = caps() else { return };
+    let made = source(dir.path());
+    let c = caps();
     let lib = Library::create(&dir.path().join("Biblioteca")).unwrap();
     let rel = "2008/05/2008-05-10 14.00.00.mp4";
     std::fs::create_dir_all(lib.abs("2008/05")).unwrap();

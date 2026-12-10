@@ -36,11 +36,18 @@ Full vision in [`docs/00-vision.md`](docs/00-vision.md).
 pnpm install                              # supply-chain policy: pnpm-workspace.yaml
 python -I scripts/fetch-models.py         # ONNX face models, verified by SHA-256
 cargo test --workspace                    # Rust tests (unit, end-to-end, Windows)
+cargo test --workspace -- --include-ignored   # also the hardware tests (GPU, Media Foundation, symlinks)
 pnpm test                                 # UI logic with node --test
 bash scripts/mutation-check.sh            # mutation check: every mutation must be detected
 pnpm tauri dev                            # app in development mode
 pnpm tauri build                          # per-user NSIS setup (.exe)
 ```
+
+Tests that need hardware (a GPU with a D3D11 video processor, the Media Foundation encoders,
+permission to create symbolic links) are `#[ignore]`d with the requirement in the reason, so CI
+reports them as ignored instead of passing them. They never skip themselves: run them with
+`--include-ignored` on a machine that has the hardware (symbolic links need Developer Mode or an
+administrator shell) before every release.
 
 Run `bash` commands from Git Bash at the repository root. `pnpm test` runs
 `node --test "src/**/*.test.ts"` (see the `scripts` section of `package.json`).

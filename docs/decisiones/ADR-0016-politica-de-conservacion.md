@@ -1,78 +1,79 @@
-# ADR-0016: política de conservación de versiones
+# ADR-0016: version retention policy
 
-Estado: aceptada. Fecha: 2026-10-27. Complementa ADR-0015.
+Status: accepted. Date: 2026-10-27. Complements ADR-0015.
 
-## Contexto
+## Context
 
-Una misma toma puede existir como RAW, JPG de cámara, una o varias exportaciones y versiones
-reescaladas. El usuario quiere decidir qué conservar: "solo el RAW", "el RAW y también el
-JPG", "1 clon si existe", o incluso "solo el JPG". Debe ser configurable para cualquier
-necesidad, por específica que sea.
+A single shot can exist as a RAW, a camera JPG, one or several exports and rescaled versions.
+The user wants to decide what to keep: "only the RAW", "the RAW and also the JPG", "1 clone if
+there is one", or even "only the JPG". It must be configurable for any need, however specific.
 
-## Decisión
+## Decision
 
-### Tipos de versión
+### Version types
 
-Dentro de una familia (ADR-0015) cada miembro tiene un tipo:
+Within a family (ADR-0015) each member has a type:
 
-| Tipo | Qué es |
+| Type | What it is |
 |---|---|
 | `raw` | RAW |
-| `camera_jpeg` | JPG/HEIC original de cámara (el gemelo del RAW, o el original si no hay RAW) |
-| `export` | exportación o edición derivada (misma captura y cámara) |
-| `resized` | versión reescalada o recomprimida sin EXIF en común |
+| `camera_jpeg` | Original camera JPG/HEIC (the RAW's twin, or the original if there is no RAW) |
+| `export` | Derived export or edit (same capture and camera) |
+| `resized` | Rescaled or recompressed version without EXIF in common |
 
-Las copias idénticas byte a byte no son un tipo: nunca se guardan dos veces.
+Byte-for-byte identical copies are not a type: they are never stored twice.
 
-### Política
+### Policy
 
 ```
 RetentionPolicy {
-  priority:   [raw, camera_jpeg, export, resized]   // orden de preferencia
-  rules:      { raw: never|as_extra|always, ... }   // por tipo
-  max_extras: none | N                              // versiones extra además del maestro
+  priority:   [raw, camera_jpeg, export, resized]   // order of preference
+  rules:      { raw: never|as_extra|always, ... }   // per type
+  max_extras: none | N                              // extra versions besides the master
 }
 ```
 
-1. **Maestro**: el primer tipo de `priority` presente en la familia (entre varios del mismo
-   tipo: más píxeles, luego más bytes, luego ruta más corta).
-2. **`always`**: se conservan todos los miembros de ese tipo.
-3. **`as_extra`**: se conservan en orden de `priority` (y de calidad dentro del tipo) hasta
-   completar `max_extras`; los `always` también cuentan en el total.
-4. **`never`**: es clon, salvo que sea el maestro.
-5. **Invariante**: toda familia conserva al menos un miembro. Ninguna política puede dejar una
-   foto sin ninguna versión.
+1. **Master**: the first type in `priority` present in the family (among several of the same
+   type: more pixels, then more bytes, then shorter path).
+2. **`always`**: all members of that type are kept.
+3. **`as_extra`**: they are kept in `priority` order (and by quality within the type) until
+   `max_extras` is filled; the `always` ones also count toward the total.
+4. **`never`**: it is a clone, unless it is the master.
+5. **Invariant**: every family keeps at least one member. No policy can leave a photo without
+   any version.
 
-### Ajustes rápidos (la interfaz los ofrece; todos son políticas)
+### Quick settings (the interface offers them; all of them are policies)
 
-| Ajuste | priority | reglas | max_extras |
+The names are the Spanish interface labels, with their meaning in parentheses.
+
+| Setting | priority | rules | max_extras |
 |---|---|---|---|
-| Solo la mejor versión (por defecto) | raw, camera_jpeg, export, resized | todas `never` | 0 |
-| RAW + JPG de cámara | raw, camera_jpeg, export, resized | raw y camera_jpeg `always`, resto `never` | sin límite |
-| La mejor + 1 versión si existe | raw, camera_jpeg, export, resized | todas `as_extra` | 1 |
-| Solo el JPG | camera_jpeg, export, raw, resized | todas `never` | 0 |
-| Todas las versiones (solo quitar duplicados exactos) | raw, camera_jpeg, export, resized | todas `always` | sin límite |
-| Personalizado | lo que el usuario arme | | |
+| Solo la mejor versión (Only the best version; default) | raw, camera_jpeg, export, resized | all `never` | 0 |
+| RAW + JPG de cámara (RAW + camera JPG) | raw, camera_jpeg, export, resized | raw and camera_jpeg `always`, rest `never` | unlimited |
+| La mejor + 1 versión si existe (The best + 1 version if any) | raw, camera_jpeg, export, resized | all `as_extra` | 1 |
+| Solo el JPG (Only the JPG) | camera_jpeg, export, raw, resized | all `never` | 0 |
+| Todas las versiones (solo quitar duplicados exactos) (All versions (only remove exact duplicates)) | raw, camera_jpeg, export, resized | all `always` | unlimited |
+| Personalizado (Custom) | whatever the user builds | | |
 
-### Niveles de decisión
+### Decision levels
 
-- **Global**: la política por defecto se guarda en Ajustes.
-- **Por importación**: se puede cambiar en la revisión del plan y el plan se recalcula.
-- **Por familia**: en la revisión, el usuario puede elegir el maestro y marcar o desmarcar
-  cualquier versión. Esto manda sobre la política.
+- **Global**: the default policy is stored in Settings.
+- **Per import**: it can be changed in the plan review and the plan is recomputed.
+- **Per family**: in the review, the user can choose the master and check or uncheck any
+  version. This takes precedence over the policy.
 
-### Versiones en la biblioteca
+### Versions in the library
 
-Las versiones extra conservadas comparten la raíz del maestro con una etiqueta legible:
+The extra versions that are kept share the master's stem with a readable label:
 `2019-03-12 18.42.07.arw`, `2019-03-12 18.42.07 (jpg).jpg`,
 `2019-03-12 18.42.07 (export).jpg`, `2019-03-12 18.42.07 (export 2).jpg`,
-`2019-03-12 18.42.07 (reducida).jpg`. Cada una tiene su `.xmp`. En la base comparten
-`family_id`; la cuadrícula puede agruparlas (una tarjeta con "3 versiones") y el visor permite
-pasar de una a otra.
+`2019-03-12 18.42.07 (reducida).jpg` (`reducida` means reduced, i.e. the rescaled version).
+Each one has its `.xmp`. In the database they share `family_id`; the grid can group them (one
+card with "3 versiones", 3 versions) and the viewer allows switching from one to another.
 
-## Consecuencias
+## Consequences
 
-- Cambia el contrato: `VersionKind`, `KeepRule`, `RetentionPolicy` en `PlanDecisions`; cada
-  `PlanEntry` sabe su familia, su tipo y si es maestro; la UI recibe la política y las
-  versiones.
-- Lo que una política deja como clon pasa a "Eliminar clones" (ADR-0014/0015), con su revisión.
+- The contract changes: `VersionKind`, `KeepRule`, `RetentionPolicy` in `PlanDecisions`; each
+  `PlanEntry` knows its family, its type and whether it is the master; the UI receives the
+  policy and the versions.
+- What a policy leaves as a clone goes to "Eliminar clones" (ADR-0014/0015), with its review.

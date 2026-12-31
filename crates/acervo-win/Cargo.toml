@@ -9,7 +9,7 @@ authors.workspace = true
 [dependencies]
 acervo-core = { path = "../acervo-core" }
 acervo-meta = { path = "../acervo-meta" }
-windows = { version = "=0.61.3", features = [
+windows = { version = "=0.62.2", features = [
     "AI_MachineLearning",
     "Foundation",
     "Foundation_Collections",
@@ -42,7 +42,7 @@ tempfile = "=3.27.0"
 
 # Tests only: generate a real MP4 with Media Foundation.
 [dev-dependencies.windows]
-version = "=0.61.3"
+version = "=0.62.2"
 features = [
     "Win32_Media_MediaFoundation",
     "Win32_Security",
